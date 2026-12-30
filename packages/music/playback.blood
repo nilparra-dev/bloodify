@@ -79,11 +79,14 @@ pub fn Playback.is_advancing(p: Playback) -> bool {
     p.status == .Playing && p.synced_at_ms != 0u64 && p.speed > 0.0
 }
 
-/// Soloist shares at most this many previous and upcoming queue items.
-pub const QUEUE_SHARED_LIMIT: u64 = 10
+/// Most previous queue items kept.
+pub const QUEUE_PREVIOUS_LIMIT: u64 = 10
 
-/// The queue as Soloist reports it: the current track, up to [[QUEUE_SHARED_LIMIT]] previous
-/// items (most recent first) and up to [[QUEUE_SHARED_LIMIT]] upcoming items (next first).
+/// Most upcoming queue items kept: all that Soloist shares.
+pub const QUEUE_UPCOMING_LIMIT: u64 = 80
+
+/// The queue as Soloist reports it: the current track, up to [[QUEUE_PREVIOUS_LIMIT]] previous
+/// items (most recent first) and up to [[QUEUE_UPCOMING_LIMIT]] upcoming items (next first).
 /// There is no command to reorder or remove queue items.
 @derive(Eq, Show)
 pub struct Queue {

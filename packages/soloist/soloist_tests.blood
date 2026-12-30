@@ -189,6 +189,15 @@ test "protocol folds auth and playback events into snapshots and extrapolates po
     let d4 = state.apply(queue_json, 9400u64)
     assert d4.queue_changed && state.queue.previous.len() == 10u64 && state.queue.upcoming.len() == 2u64
     assert state.queue.previous[0].uri.identifier() == "p0"
+    let many = "{\"type\":\"queue_changed\",\"upcoming\":["
+    for i in 0..90u64 {
+        if i > 0u64 { many.push(",") }
+        many.push("{\"uid\":\"m${i}\",\"item\":{\"uri\":\"spotify:track:m${i}\",\"entity_type\":\"track\"}}")
+    }
+    many.push("]}")
+    let long = soloist.protocol.FoldState.new()
+    let _ = long.apply(many, 1u64)
+    assert long.queue.upcoming.len() == music.QUEUE_UPCOMING_LIMIT
     assert state.queue.upcoming[1].uri.identifier() == "n2"
     if state.queue.current is .Some(t) { assert t.name == "My Song" } else { assert false }
     if state.queue.context is .Some(c) { assert c.name == "Today's Top Hits" } else { assert false }

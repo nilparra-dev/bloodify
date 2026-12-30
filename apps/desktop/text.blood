@@ -111,7 +111,6 @@ pub fn tray_now_playing(title: str, artist: str) -> str {
 pub fn queue_title() -> str { "Queue" }
 pub fn queue_empty_title() -> str { "The queue is empty" }
 pub fn queue_empty_body() -> str { "Songs you add to the queue show up here." }
-pub fn queue_shared_note() -> str { "Spotify shares only the next 10 songs." }
 
 // --- Command palette ---
 

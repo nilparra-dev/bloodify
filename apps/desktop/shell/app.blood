@@ -724,6 +724,8 @@ priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
     let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let chrome = Ctx { owner: s.background.shell_owner, ..ctx }
+    let o = desktop.queue.on(mut s.queue, desktop.queue.Msg.Resized, chrome, mut cmds); finish(mut s, chrome.owner, o, mut cmds)
 }
 
 /// Draws the whole window from the state. Never starts work.

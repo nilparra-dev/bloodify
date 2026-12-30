@@ -32,6 +32,8 @@ pub struct Worker {
     pub mask_seed: u64 = 1u64
     pub mask_counter: u64 = 0u64
     pub auth_seen: bool = false
+    /// True while a `get_queue` answer is on its way.
+    pub queue_asked: bool = false
 }
 
 pub fn Worker.new(move paths: Paths) -> Worker {
@@ -995,7 +997,8 @@ priv fn online_job(
         },
         .RefreshQueue => {
             if w.fold.logged_in {
-                if send_client_text(mut w, fd, soloist.protocol.command_get_queue()) { .Ok } else { .Lost }
+                w.queue_asked = send_client_text(mut w, fd, soloist.protocol.command_get_queue())
+                if w.queue_asked { .Ok } else { .Lost }
             } else { .Ok }
         },
         .SetupQuery { request } => {
@@ -1035,6 +1038,7 @@ priv fn online_loop(
     let decoder = soloist.ws.Decoder.new(soloist.ws.MAX_MESSAGE_BYTES)
     let start_req: Option<music.RequestId> = start_request
     w.auth_seen = false
+    w.queue_asked = false
     let online_since: u64 = now_ms()
     let auth_deadline: u64 = online_since + AUTH_TIMEOUT_MS
     let next_check: u64 = online_since + 1000u64
@@ -1280,7 +1284,16 @@ priv fn handle_ws_event(
             let now = now_ms()
             let delta = w.fold.apply(text, now)
             if delta.playback_changed { publish_playback(w, runtime) }
-            if delta.queue_changed { publish_queue(w, runtime) }
+            if delta.queue_changed {
+                // Soloist announces a change with only the next 10 songs, in the same event that
+                // answers `get_queue`. Ask for the rest and publish the full answer.
+                if w.queue_asked {
+                    w.queue_asked = false
+                    publish_queue(w, runtime)
+                } else {
+                    w.queue_asked = send_client_text(mut w, fd, soloist.protocol.command_get_queue())
+                }
+            }
             if delta.command_result.len() > 0u64 {
                 resolve_command_result(mut w, runtime, delta.command_result)
             }

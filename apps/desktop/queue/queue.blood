@@ -1,12 +1,35 @@
-/// Queue panel: the current song, previous and upcoming. Spotify shares only the next 10 songs
-/// and has no reorder or remove command, so the panel lists what the player reports.
+/// Queue panel: the current song, previous and upcoming. Spotify has no reorder or remove command,
+/// so the panel lists what the player reports.
 namespace desktop.queue
 
 /// Width the queue artwork is decoded at.
 const ART_PX: u64 = 64u64
 
-/// Most artwork cache slots kept for queue rows.
-const MAX_ART_ENTRIES: u64 = 32u64
+/// Most artwork cache slots kept for queue rows; more than a tall window shows at once.
+const MAX_ART_ENTRIES: u64 = 64u64
+
+/// Height of a section heading.
+const HEADING_ROW_H: f32 = design.SIDEBAR_ITEM_H
+
+/// Extra rows the list realizes above and below the viewport, in points.
+const LIST_OVERSCAN: f32 = 96.0
+
+/// A titled part of the list.
+@derive(Copy, Eq, Show)
+priv enum Section {
+    Current
+    Previous
+    Upcoming
+}
+
+/// One row of the list. Indexes point into the queue snapshot.
+@derive(Copy, Eq, Show)
+priv enum Row {
+    Heading(Section)
+    Current
+    Previous(u64)
+    Upcoming(u64)
+}
 
 /// One artwork URL requested for a queue row.
 @derive(Eq, Show)
@@ -17,7 +40,6 @@ priv struct ArtSlot {
 }
 
 /// Queue's state: whether the panel is open, the latest queue snapshot and row artwork.
-@derive(Eq, Show)
 pub struct State {
     pub open: bool
     pub queue: music.Queue
@@ -29,12 +51,17 @@ pub struct State {
     current_label: str
     previous_labels: Vec<str>
     upcoming_labels: Vec<str>
+    rows: Vec<Row>
+    list: ui.VList
 }
 
 /// Queue's messages.
 @derive(Eq, Show)
 pub enum Msg {
     Toggle
+    /// The window changed size.
+    Resized
+    Scrolled(f32)
     Service(desktop.shell.ServiceAnswer)
     Image(desktop.shell.ImageReady)
 }
@@ -50,6 +77,8 @@ pub fn State.new() -> State {
         current_label: ""
         previous_labels: []
         upcoming_labels: []
+        rows: []
+        list: build_list([], 0.0)
     }
 }
 
@@ -66,7 +95,6 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
     })
     let title_style = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let section_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
-    let note_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let notice_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let inner_w = desktop.shell.QUEUE_PANEL_W - design.PAGE_EDGE * 2.0
     let row_text_w = inner_w - design.ARTWORK_ROW_SIZE - design.SONG_ROW_GAP
@@ -90,46 +118,43 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
             }
             design.empty_state(mut v, "queue_empty", spec, pal, .None)
         } else {
-            design.scroll_area(mut v, "queue_list", design.SPACE_1, |mut v| {
-                match state.queue.current {
-                    .Some(track) => {
-                        draw_heading(mut v, "heading_current", desktop.text.queue_now_playing(), section_style)
-                        draw_row(state, pal, "row_current", track, state.current_label, state.playing, row_text_w, mut v)
+            let at = state.list.shown()
+            let rows_open = v.open_list("queue_list", ui.Box { w: .Fill, h: .Fill }, at)
+            for i in at.first..at.end {
+                if i >= state.rows.len() { break }
+                match state.rows[i] {
+                    .Heading(section) => draw_heading(mut v, i, section_title(section), section_style)
+                    .Current => if state.queue.current is .Some(track) {
+                        draw_row(state, pal, i, track, state.current_label, state.playing, row_text_w, mut v)
                     }
-                    .None => {}
+                    .Previous(n) => draw_row(state, pal, i, state.queue.previous[n], state.previous_labels[n], false, row_text_w, mut v)
+                    .Upcoming(n) => draw_row(state, pal, i, state.queue.upcoming[n], state.upcoming_labels[n], false, row_text_w, mut v)
                 }
-                let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
-                if prev_count > 0u64 {
-                    draw_heading(mut v, "heading_previous", desktop.text.queue_previous(), section_style)
-                    for i in 0..prev_count {
-                        draw_row(state, pal, "row_prev_${i}", state.queue.previous[i], state.previous_labels[i], false, row_text_w, mut v)
-                    }
-                }
-                let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
-                if next_count > 0u64 {
-                    draw_heading(mut v, "heading_upcoming", desktop.text.queue_up_next(), section_style)
-                    for i in 0..next_count {
-                        draw_row(state, pal, "row_next_${i}", state.queue.upcoming[i], state.upcoming_labels[i], false, row_text_w, mut v)
-                    }
-                }
-            })
+            }
+            v.end(move rows_open)
+            v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+                .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Queue(Msg.Scrolled(dy)))
+                _ => ui.Reply.Pass
+            } })
         }
         if state.notice is .Some(problem) {
             let line = desktop.text.problem_line(problem)
             design.fitted_text_box(mut v, "queue_notice", line, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), inner_w, .Fill, notice_style)
             v.describe_label(line)
         }
-        if !empty {
-            design.divider(mut v, "queue_divider", pal)
-        }
-        v.row("queue_note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
-            v.text("note", desktop.text.queue_shared_note(), note_style)
-        }
     }
 }
 
-priv fn draw_heading(mut v: ui.View<desktop.Msg>, key: str, text: str, style: ui.StyleId) {
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
+priv fn section_title(section: Section) -> str {
+    match section {
+        .Current => desktop.text.queue_now_playing()
+        .Previous => desktop.text.queue_previous()
+        .Upcoming => desktop.text.queue_up_next()
+    }
+}
+
+priv fn draw_heading(mut v: ui.View<desktop.Msg>, ix: u64, text: str, style: ui.StyleId) {
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: HEADING_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
         v.text("label", text, style)
         v.describe_heading()
     }
@@ -139,24 +164,51 @@ priv fn row_label(track: music.Track) -> str {
     if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
 }
 
-priv fn refresh_labels(mut state: State) {
-    state.current_label = match state.queue.current {
-        .Some(track) => row_label(track)
-        .None => ""
+/// Rebuilds the rows and their labels from the queue snapshot, keeping the scroll position.
+priv fn refresh_rows(mut state: State, window_h: f32) {
+    state.rows.clear()
+    state.current_label = ""
+    if state.queue.current is .Some(track) {
+        state.current_label = row_label(track)
+        state.rows.push(Row.Heading(.Current))
+        state.rows.push(Row.Current)
     }
     state.previous_labels.clear()
-    let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
-    for i in 0..prev_count {
+    if !state.queue.previous.is_empty() { state.rows.push(Row.Heading(.Previous)) }
+    for i in 0..state.queue.previous.len() {
         state.previous_labels.push(row_label(state.queue.previous[i]))
+        state.rows.push(Row.Previous(i))
     }
     state.upcoming_labels.clear()
-    let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
-    for i in 0..next_count {
+    if !state.queue.upcoming.is_empty() { state.rows.push(Row.Heading(.Upcoming)) }
+    for i in 0..state.queue.upcoming.len() {
         state.upcoming_labels.push(row_label(state.queue.upcoming[i]))
+        state.rows.push(Row.Upcoming(i))
     }
+    layout_list(mut state, window_h)
 }
 
-priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track, label: str, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
+/// Measures the list again after its rows or the window height changed.
+priv fn layout_list(mut state: State, window_h: f32) {
+    let offset = state.list.offset()
+    state.list = build_list(state.rows, list_h(window_h))
+    let _ = state.list.scroll_to(offset)
+}
+
+priv fn build_list(rows: Vec<Row>, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = []
+    for row in rows { heights.push(ui.engine.units(if row is .Heading(_) { HEADING_ROW_H } else { design.SONG_ROW_H })) }
+    let heads: Vec<bool> = Vec.filled<bool>(rows.len(), false)
+    ui.VList.from(heights.len(), 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+/// Height left for the list: the panel minus its padding, header and gap.
+priv fn list_h(window_h: f32) -> f32 {
+    let h = desktop.shell.content_h(window_h) - design.SPACE_3 * 3.0 - design.BUTTON_H_MD
+    if h < 0.0 { 0.0 } else { h }
+}
+
+priv fn draw_row(state: State, pal: design.Palette, ix: u64, track: music.Track, label: str, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
     let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
     // A playing row ends with the playing indicator.
     let fit_w = if playing { text_w - design.ICON_SM - design.SONG_ROW_GAP * 2.0 } else { text_w }
@@ -170,7 +222,7 @@ priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track
         title_w: if fit_w > 0.0 { fit_w } else { 0.0 }
         artist_w: if fit_w > 0.0 { fit_w } else { 0.0 }
     }
-    design.song_row(mut v, key, spec, pal, .None)
+    design.song_row_ix(mut v, ix, spec, pal, .None)
 }
 
 priv fn art_for(state: State, track: music.Track) -> Option<ui.ImageId> {
@@ -194,17 +246,26 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 state.notice = .None
                 let req = music.Player.queue(ctx.owner)
                 state.queue_pending = .Some(req)
+                layout_list(mut state, ctx.window_h)
                 let count = sync_art(mut state, ctx)
                 desktop.shell.Outcome.requested(1u64 + count)
             } else {
                 desktop.shell.Outcome.none()
             }
         }
+        .Resized => {
+            layout_list(mut state, ctx.window_h)
+            desktop.shell.Outcome.requested(if state.open { sync_art(mut state, ctx) } else { 0u64 })
+        }
+        .Scrolled(dy) => {
+            let _ = state.list.scroll_by(dy)
+            desktop.shell.Outcome.requested(sync_art(mut state, ctx))
+        }
         .Service(answer) => match answer {
             .Player(ev) => match ev {
                 .Queue { queue } => {
                     state.queue = queue
-                    refresh_labels(mut state)
+                    refresh_rows(mut state, ctx.window_h)
                     state.notice = .None
                     let count = if state.open { sync_art(mut state, ctx) } else { 0u64 }
                     desktop.shell.Outcome.requested(count)
@@ -259,6 +320,13 @@ priv fn handle_artwork(mut state: State, move ev: music.ArtworkStoreEvent) {
     }
 }
 
+/// Adds every image the panel can still draw to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    for entry in state.art {
+        if entry.image is .Some(image) { out.push(image) }
+    }
+}
+
 priv fn find_art_request(state: State, request: music.RequestId) -> Option<u64> {
     for i in 0..state.art.len() {
         if state.art[i].request == .Some(request) { return .Some(i) }
@@ -266,21 +334,19 @@ priv fn find_art_request(state: State, request: music.RequestId) -> Option<u64> 
     .None
 }
 
-/// Requests artwork for every track shown in the queue that has no slot yet, returning how
+/// Requests artwork for every visible row that has no slot yet, returning how
 /// many requests were started.
 priv fn sync_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
     let urls: Vec<str> = []
-    match state.queue.current {
-        .Some(track) => push_art_url(track, mut urls)
-        .None => {}
-    }
-    let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
-    for i in 0..prev_count {
-        push_art_url(state.queue.previous[i], mut urls)
-    }
-    let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
-    for i in 0..next_count {
-        push_art_url(state.queue.upcoming[i], mut urls)
+    let at = state.list.shown()
+    for i in at.first..at.end {
+        if i >= state.rows.len() { break }
+        match state.rows[i] {
+            .Heading(_) => {}
+            .Current => if state.queue.current is .Some(track) { push_art_url(track, mut urls) }
+            .Previous(n) => push_art_url(state.queue.previous[n], mut urls)
+            .Upcoming(n) => push_art_url(state.queue.upcoming[n], mut urls)
+        }
     }
     let count = 0u64
     for url in urls {

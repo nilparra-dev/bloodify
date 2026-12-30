@@ -221,10 +221,10 @@ priv fn FoldState.apply_queue_changed(mut s: FoldState, root: std.json.DocNode) 
     let previous: Vec<music.Track> = []
     let upcoming: Vec<music.Track> = []
     if root.get("previous") is .Some(list) {
-        collect_queue(list, mut previous)
+        collect_queue(list, mut previous, music.QUEUE_PREVIOUS_LIMIT)
     }
     if root.get("upcoming") is .Some(list) {
-        collect_queue(list, mut upcoming)
+        collect_queue(list, mut upcoming, music.QUEUE_UPCOMING_LIMIT)
     }
     s.queue = music.Queue {
         current: s.playback.item.clone()
@@ -423,11 +423,11 @@ pub fn parse_context(node: std.json.DocNode) -> Option<music.PlaybackContext> {
     .Some(music.PlaybackContext { uri: uri_opt, name })
 }
 
-priv fn collect_queue(list: std.json.DocNode, mut out: Vec<music.Track>) {
+priv fn collect_queue(list: std.json.DocNode, mut out: Vec<music.Track>, limit: u64) {
     if !list.is_array() { return }
     let it = list.elems()
     while it.next(list) is .Some(entry) {
-        if out.len() >= music.QUEUE_SHARED_LIMIT { break }
+        if out.len() >= limit { break }
         if entry.is_object() {
             if entry.get("item") is .Some(item) {
                 if item.is_object() {
@@ -546,6 +546,7 @@ pub fn json_string(text: str) -> str {
 
 pub fn command_get_auth_state() -> str { "${command_start("get_auth_state")}}" }
 pub fn command_get_state() -> str { "${command_start("get_state")}}" }
+/// Asks for the whole queue: without a limit Soloist answers every entry it has.
 pub fn command_get_queue() -> str { "${command_start("get_queue")}}" }
 
 pub fn command_play(uri: Option<music.Uri>) -> str {
