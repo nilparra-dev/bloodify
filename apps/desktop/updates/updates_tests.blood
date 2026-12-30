@@ -566,5 +566,34 @@ test "mark healthy writes the running version and startup apply skips without a 
             .None => assert false
         }
         assert apply_pending_on_startup() is .None
+
+        // A pending update that is not newer than this build is discarded instead of downgrading.
+        let paths = paths_from_env()
+        std.sys.Fs.make_dir_all(paths.staging_dir)?
+        let staged = staged_installer_for(paths, "0.0.9")
+        std.sys.Fs.write_atomic(staged.clone(), std.bytes.of_str("old!"))?
+        let stale = PendingMarker {
+            version: "0.0.9"
+            previous_version: "0.0.1"
+            installer_path: staged.clone()
+            sha256: all_sha(0xa5u8)
+            size_bytes: 4u64
+            staged_ms: 1u64
+        }
+        assert write_pending(paths, stale) is .Ok(())
+        assert apply_pending_on_startup() is .None
+        assert !std.sys.Fs.exists(paths.pending_file)? && !std.sys.Fs.exists(staged)?
+        let restarted = new_state_impl()
+        let _ = write_pending(paths, PendingMarker {
+            version: "0.0.9"
+            previous_version: "0.0.1"
+            installer_path: staged.clone()
+            sha256: all_sha(0xa5u8)
+            size_bytes: 4u64
+            staged_ms: 1u64
+        })
+        std.sys.Fs.write_atomic(staged.clone(), std.bytes.of_str("old!"))?
+        boot(mut restarted)
+        assert restarted.staged is .None && !std.sys.Fs.exists(staged)?
     }
 }

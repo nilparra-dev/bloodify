@@ -192,6 +192,11 @@ pub fn apply_pending_on_startup() -> Option<u8> needs { std.sys.Fs, std.sys.Env,
             return .None
         }
     }
+    if !is_newer_version(marker.version, music.product.VERSION) {
+        let _ = remove_file(paths.pending_file)
+        let _ = remove_file(marker.installer_path.clone())
+        return .None
+    }
     let bytes = match read_small_bytes(marker.installer_path, marker.size_bytes) {
         .Some(b) => b
         .None => {

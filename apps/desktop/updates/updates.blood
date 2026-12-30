@@ -149,18 +149,23 @@ priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
     // A staged marker from an earlier run is still valid only while the installer matches its size.
     match read_pending(paths) {
         .Some(marker) => {
-            let size = file_size(marker.installer_path.clone())
-            if size == .Some(marker.size_bytes) {
-                let staged = StagedUpdate {
-                    version: marker.version.clone()
-                    installer_path: marker.installer_path.clone()
-                    sha256: marker.sha256.clone()
-                    size_bytes: marker.size_bytes
-                }
-                state.staged = .Some(staged)
-                state.phase = .Staged { version: marker.version }
-            } else {
+            if !is_newer_version(marker.version, state.current_version) {
                 let _ = remove_file(paths.pending_file)
+                let _ = remove_file(marker.installer_path.clone())
+            } else {
+                let size = file_size(marker.installer_path.clone())
+                if size == .Some(marker.size_bytes) {
+                    let staged = StagedUpdate {
+                        version: marker.version.clone()
+                        installer_path: marker.installer_path.clone()
+                        sha256: marker.sha256.clone()
+                        size_bytes: marker.size_bytes
+                    }
+                    state.staged = .Some(staged)
+                    state.phase = .Staged { version: marker.version }
+                } else {
+                    let _ = remove_file(paths.pending_file)
+                }
             }
         }
         .None => {
