@@ -632,3 +632,194 @@ test "demo update tick is inert and playback snapshots reach the updater" {
         assert !app.updates.playing
     }
 }
+
+/// Draws only the collection page, so the allocation checks cover the shell files that own the
+/// song list without depending on other features.
+priv fn draw_collection_only(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    let screen = desktop.shell.Screen { win_w: s.window_w, win_h: s.window_h }
+    let pal = design.resolve(s.preferences.theme, s.windows_dark)
+    desktop.collection.draw(s.collection, pal, screen, mut v)
+}
+
+priv fn update_shell_state(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg>
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    let c = cmds
+    desktop.shell.update(mut s, move msg, mut c)
+    move c
+}
+
+@budget(max_heap_allocs: 0)
+priv fn redraw_collection_zero(mut scene: ui.Scene<desktop.Msg>, app: desktop.shell.App) {
+    scene.invalidate()
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_collection_only)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn scroll_collection_zero(mut scene: ui.Scene<desktop.Msg>, mut app: desktop.shell.App)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    scene.input_with(
+        mut app,
+        ui.Input.Wheel { x: 600.0, y: 300.0, dy: 4.0 },
+        draw_collection_only,
+        update_shell_state,
+    )
+}
+
+priv fn draw_music_parts(_s: u8, mut v: ui.View<u8>) {
+    let pal = design.dark()
+    v.col("root", ui.Box.fill(), |mut v| {
+        design.collection_header(mut v, "hdr", design.CollectionHeaderSpec {
+            title: "A Very Long Playlist Title For Testing The Header"
+            kind: "Playlist"
+            meta: "Demo Listener - 10,000 songs"
+            description: "A description long enough to need layout"
+        }, pal)
+        design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image: .None, label: "" }, pal)
+        design.playing_indicator(mut v, "bars", true, pal.accent_text, design.ICON_SM, "")
+        design.seek_bar(mut v, "seek", "Seek", design.SeekSpec { position_ms: 42_000u64, duration_ms: 180_000u64, width: 240.0 }, pal, |ev| match ev { .Preview(_) => 1u8, .Commit(_) => 2u8, .Cancel => 3u8 })
+        design.volume_slider(mut v, "vol", "Volume", design.VolumeSpec { value: 0.5, width: 120.0 }, pal, |changed| if changed > 0.5 { 4u8 } else { 5u8 })
+        design.sidebar_item(mut v, "side", design.SidebarItemSpec { label: "Home", icon: .Some(.Home), selected: true }, pal, .Some(6u8))
+        design.song_row_ix(mut v, 0u64, design.SongRowSpec {
+            title: "A Very Long Song Title That Does Not Fit In The Row"
+            artist: "Some Artist With A Long Name"
+            label: "A Very Long Song Title That Does Not Fit In The Row, Some Artist With A Long Name"
+            duration: "3:07"
+            index: 4u64
+            show_index: true
+            show_artwork: false
+            title_w: 240.0
+            artist_w: 240.0
+        }, pal, .Some(7u8))
+    })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn redraw_music_parts_zero(mut scene: ui.Scene<u8>) {
+    scene.invalidate()
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}, draw_music_parts)
+}
+
+test "playlist draw and steady scroll allocate nothing after warm-up" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let mega = app.sidebar.playlists[0].uri.clone()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: mega })))
+        assert app.collection.status is .Ready
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        for _ in 0..3u64 {
+            scene.invalidate()
+            let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_collection_only)
+        }
+        assert scene.node_count() > 40u64 && scene.node_count() < 600u64
+        redraw_collection_zero(mut scene, app)
+
+        // A small scroll stays inside the already realized window, so update and draw both run
+        // untouched by page or artwork arrivals.
+        for _ in 0..3u64 {
+            scene.input_with(
+                mut app,
+                ui.Input.Wheel { x: 600.0, y: 300.0, dy: 4.0 },
+                draw_collection_only,
+                update_shell_state,
+            )
+        }
+        scroll_collection_zero(mut scene, mut app)
+        assert app.collection.list.offset() > 0i64
+    }
+}
+
+test "music components redraw without heap allocations" {
+    let scene = ui.Scene.open<u8>(128u64, 520.0, 420.0)
+    let shell = ui.FakeShell {}
+    for _ in 0..3u64 {
+        scene.invalidate()
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}, draw_music_parts)
+    }
+    assert scene.node_count() > 20u64
+    redraw_music_parts_zero(mut scene)
+}
+
+test "hidden window draws no nodes and skips idle update ticks" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let mega = app.sidebar.playlists[0].uri.clone()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: mega })))
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_collection_only)
+        assert scene.node_count() > 40u64
+
+        app.live = true
+        assert desktop.shell.updates_tick_due(app)
+        app.placement.visible = false
+        assert !desktop.shell.updates_tick_due(app)
+        app.updates.phase = .Checking
+        assert desktop.shell.updates_tick_due(app)
+        app.updates.phase = .UpToDate
+        app.live = false
+        assert desktop.shell.updates_tick_due(app)
+
+        app.live = true
+        app.placement.visible = false
+        scene.invalidate()
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() == 0u64
+
+        app.placement.visible = true
+        scene.invalidate()
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 100u64
+    }
+}
+
+test "live startup defers player queries until after the first frame" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new_live()
+        assert app.background.pending() == 2u64
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.player.playback.item is .None
+        desktop.shell.request_player_snapshots(mut app)
+        delivery_after_player(mut app)
+        assert app.player.playback.item is .Some(_)
+    }
+}
+
+priv fn delivery_after_player(mut app: desktop.shell.App)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+}
+
+test "frame timing statistics summarize average, p95, max and overruns" {
+    let before = std.perf.heap_allocs()
+    let summary = desktop.shell.summarize_frame_ms([10.0, 20.0, 30.0, 40.0, 50.0])
+    assert std.perf.heap_allocs() == before
+    assert summary.count == 5u64
+    assert summary.avg_ms == 30.0
+    assert summary.p95_ms == 50.0
+    assert summary.max_ms == 50.0
+    assert summary.over_budget == 4u64
+
+    let one = desktop.shell.summarize_frame_ms([12.5])
+    assert one.count == 1u64 && one.avg_ms == 12.5 && one.p95_ms == 12.5 && one.over_budget == 0u64
+    let empty = desktop.shell.summarize_frame_ms([])
+    assert empty.count == 0u64 && empty.max_ms == 0.0
+    assert desktop.shell.format_ms(12.34) == "12.3ms"
+    assert desktop.shell.format_ms(0.0) == "0.0ms"
+
+    provide { std.sys.Stdio.Null } {
+        let log = desktop.shell.FrameLog.new(false)
+        let a0 = std.perf.heap_allocs()
+        let i = 0u64
+        while i < 5u64 {
+            log.record(4.0)
+            i += 1u64
+        }
+        assert std.perf.heap_allocs() == a0 && log.frames == 0u64
+    }
+}
