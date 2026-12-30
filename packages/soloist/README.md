@@ -4,7 +4,7 @@
 
 ## Providing the layer
 
-`packages/soloist/package.blood` has empty `caps` and `test_caps: [.Clock, .Env, .Fs, .Net, .Scheduler]`. The live layer declares what it needs; the program root that wires it must hold those capabilities and provide the host services:
+`packages/soloist/package.blood` declares `caps: [.Clock, .Env, .Fs, .Net, .Scheduler]`. The live layer reaches the filesystem, sockets, clock and environment directly, and `.Scheduler` covers the worker thread. The program root that wires it must hold those capabilities and provide the host services:
 
 ```blood
 provide {

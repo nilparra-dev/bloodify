@@ -19,9 +19,9 @@ provide { storage.Live, std.sys.Threads.Live, <Http, Env, Fs, Clock layers> } { 
 - `storage.ArtworkStore.WithLimits(limits)` exposes `ArtworkLimits` so tests and diagnostics can
   use smaller cache limits. The live layer uses `ArtworkLimits.defaults()`.
 
-The layer code needs the `.Fs`, `.Clock`, `.Env` and `.Scheduler` capabilities. The package
-manifest keeps its `caps` empty until `apps/desktop` raises its own capability ceiling and grants
-storage those capabilities; `test_caps` carries them for the package tests.
+The package declares `caps: [.Fs, .Clock, .Env, .Scheduler]`: files, timers, the app data folder
+and one worker thread per service. `apps/desktop/package.blood` grants the same set on its
+dependency edge and holds them in its own `caps`.
 
 The package depends only on `music` and the pure-Blood `image` package (0.1.0, pinned in
 `package.lock`). There is no `ffi`. `image` decodes JPEG/PNG/GIF/WebP/BMP/QOI/PPM/TGA/TIFF to

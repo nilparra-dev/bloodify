@@ -3,8 +3,7 @@
 /// the filesystem, the clock and one worker thread per service.
 Package {
     name: "storage"
-    caps: []
-    test_caps: [.Fs, .Clock, .Env, .Scheduler]
+    caps: [.Fs, .Clock, .Env, .Scheduler]
     deps: [
         Dep { name: "music" }
         Dep { name: "image", source: .Blood }

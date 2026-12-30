@@ -13,7 +13,7 @@ It needs the live layers for:
 
 In the desktop program, provide `spotify.Live` together with the live `windows_host` layers and the standard Net, Clock and Threads providers. Tests use the in-memory Music services plus the small fake `Http` layer in `spotify_tests.blood`.
 
-The package manifest leaves `caps` omitted so the workspace check passes while `apps/desktop/package.blood` does not grant `.Net`, `.Clock` and `.Scheduler` to `spotify`. Once desktop grants those capabilities, set `caps: [.Net, .Clock, .Scheduler]`.
+The package declares `caps: [.Net, .Clock, .Scheduler]`: `.Net` and `.Clock` cover the HTTP calls, timers and loopback listener, and `.Scheduler` covers the worker thread. `apps/desktop/package.blood` grants the same set on its dependency edge and holds them in its own `caps`.
 
 ## Threading model
 

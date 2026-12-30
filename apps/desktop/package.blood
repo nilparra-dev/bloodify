@@ -3,14 +3,14 @@ Package {
     name: "desktop"
     version: "0.1.0"
     entry: "desktop.main"
-    caps: [.Env, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
     deps: [
         Dep { name: "music" }
         Dep { name: "design" }
-        Dep { name: "spotify" }
-        Dep { name: "soloist" }
-        Dep { name: "storage" }
-        Dep { name: "windows_host", allow_ffi: true }
+        Dep { name: "spotify", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "soloist", caps: [.Clock, .Env, .Fs, .Net, .Scheduler] }
+        Dep { name: "storage", caps: [.Fs, .Clock, .Env, .Scheduler] }
+        Dep { name: "windows_host", caps: [.Fs, .Scheduler], allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }

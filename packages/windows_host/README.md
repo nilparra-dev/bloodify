@@ -38,9 +38,10 @@ provide {
 }
 ```
 
-The package itself has `caps: []` and `allow_ffi` comes from the root's dependency edge.
-Tests set `test_caps: [.Fs, .Env, .Net, .Scheduler]`. Adding `.Fs` or `.Scheduler` to the
-package's `caps` would not change the layers; those needs are declared by the layers.
+The package declares `caps: [.Fs, .Scheduler]`, matching the needs its layers declare: `.Fs` for
+archive reads and `.Scheduler` for the HTTP and process worker pools. `allow_ffi` comes from the
+root's dependency edge. Tests add `test_caps: [.Env, .Net]` because they also use the environment
+and loopback HTTP.
 
 ## How it is built and owned
 
@@ -129,4 +130,4 @@ loops, and desktop scheme/signature/media-input validation. Tray icon, SMTC, med
 clipboard, startup entry and single-instance behaviour need a real desktop session and are
 not tested automatically.
 
-Third-party notices are in `THIRD-PARTY-NOTICES.md`.
+Package third-party notices are in `THIRD-PARTY-NOTICES.md`; repository-wide notices are in the root `THIRD-PARTY-NOTICES.md`.

@@ -1,11 +1,11 @@
-/// windows_host: native Windows services behind the host contracts in music. The package has no
-/// ambient capabilities of its own: each layer declares the host services it needs, so the
-/// application root decides which capabilities and services to wire.
+/// windows_host: native Windows services behind the host contracts in music. The layers declare
+/// the host services they need, so the application root decides which services to wire:
+/// `.Fs` for archive reads and `.Scheduler` for the HTTP and process worker pools.
 Package {
     name: "windows_host"
     src: "."
-    caps: []
-    test_caps: [.Fs, .Env, .Net, .Scheduler]
+    caps: [.Fs, .Scheduler]
+    test_caps: [.Env, .Net]
     deps: [
         Dep { name: "music" }
         Dep { name: "zip", source: .Blood }
