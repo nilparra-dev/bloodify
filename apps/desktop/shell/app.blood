@@ -37,6 +37,9 @@ pub struct App {
     /// Set by the first turn, the geometry timer, a resize and visible pump ticks; the launcher
     /// reads the window rectangle only when it is set, so a hidden window does not poll the host.
     pub geometry_due: bool
+    /// Last focus target requested through `cmds.focus`, so closing the palette can return to it.
+    /// Focus moved only by the pointer or Tab is not observable from `View`.
+    pub last_focus: ui.Id
     pub home: desktop.home.State
     pub library: desktop.library.State
     pub collection: desktop.collection.State
@@ -89,6 +92,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         tray: TraySync.new()
         placement: WindowSync.new()
         geometry_due: true
+        last_focus: ui.Id.none()
         home: desktop.home.State.new()
         library: desktop.library.State.new()
         collection: desktop.collection.State.new()
@@ -223,6 +227,13 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
 /// started and asks for a pump in the same turn.
 pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>) -> ()
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    let inner = ui.Cmds.new<desktop.Msg>()
+    update_impl(mut s, move msg, mut inner)
+    forward_effects(mut s, mut inner, mut cmds)
+}
+
+priv fn update_impl(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>) -> ()
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let page_ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let shell_ctx = Ctx { owner: s.background.shell_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     match msg {
@@ -248,6 +259,17 @@ pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>)
             finish(mut s, shell_ctx.owner, o, mut cmds)
         }
     }
+}
+
+/// Forwards effects to the runner and remembers the last focus target requested.
+priv fn forward_effects(mut s: App, mut inner: ui.Cmds<desktop.Msg>, mut cmds: ui.Cmds<desktop.Msg>) {
+    inner.drain { move eff => match eff {
+        .Focus { key } => {
+            s.last_focus = key
+            cmds.push(eff)
+        }
+        _ => cmds.push(eff)
+    } }
 }
 
 priv fn finish(mut s: App, owner: music.OwnerId, out: Outcome, mut cmds: ui.Cmds<desktop.Msg>) {
@@ -356,6 +378,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         .OpenPalette => {
             let owner = s.background.shell_owner
             let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
+            s.palette.return_focus = s.last_focus
             let o = desktop.palette.on(mut s.palette, desktop.palette.Msg.Open, ctx, mut cmds)
             finish(mut s, owner, o, mut cmds)
         }

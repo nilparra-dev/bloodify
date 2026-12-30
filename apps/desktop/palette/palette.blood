@@ -89,6 +89,8 @@ pub struct State {
     pub settings_request: Option<music.RequestId>
     pub pending_theme: Option<music.ThemeMode>
     pub art: Vec<ArtEntry>
+    /// Focus target remembered by the shell before opening; restored when the palette closes.
+    pub return_focus: ui.Id
 }
 
 /// Palette's messages.
@@ -137,6 +139,7 @@ pub fn State.new() -> State {
         settings_request: .None
         pending_theme: .None
         art: []
+        return_focus: ui.Id.none()
     }
 }
 
@@ -665,7 +668,8 @@ priv fn close_palette(mut state: State, mut cmds: ui.Cmds<desktop.Msg>) needs { 
     clear_spotify(mut state)
     state.cache_request = .None
     state.art.clear()
-    cmds.focus(ui.Id.none())
+    cmds.focus(state.return_focus)
+    state.return_focus = ui.Id.none()
 }
 
 priv fn open_palette(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome

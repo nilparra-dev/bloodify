@@ -422,6 +422,27 @@ test "palette overlay blocks playback keys and escape closes it" {
     }
 }
 
+test "palette close restores the focus recorded before opening" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Search)))
+        assert app.last_focus == desktop.search.field_id()
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, desktop.Msg.Shell(desktop.ShellMsg.OpenPalette), mut cmds)
+        let opened = drain_effects(mut cmds)
+        assert app.palette.open
+        assert opened.focus == .Some(desktop.palette.field_id())
+
+        let cmds2 = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, desktop.Msg.Palette(desktop.palette.Msg.Close), mut cmds2)
+        let closed = drain_effects(mut cmds2)
+        assert !app.palette.open
+        assert closed.focus == .Some(desktop.search.field_id())
+    }
+}
+
 test "palette commands dispatch desktop messages and service actions" {
     provide { music.memory.Demo } {
         let owner = music.new_owner()
