@@ -59,6 +59,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - Product name, IDs and URLs live only in `packages/music/product.blood`.
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
 - All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
+- `Catalog.library_contains` checks a batch of track, album and artist URIs against liked songs, saved albums and followed artists. `GET /me/library/contains`.
 
 ## Code and commits
 

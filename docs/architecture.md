@@ -38,6 +38,7 @@ The six interface services are asynchronous without callbacks. A call submits wo
 - **Late answers:** an answer carries the `RequestId` (and so the owner) it belongs to. The shell only forwards answers whose owner is the current page owner or the shell owner, so an answer that arrives after a page closed is dropped even if a live layer could not stop it in time. Each feature also keeps the owner it was opened with.
 - **Bounded queues:** the in-memory layers queue at most `MEMORY_QUEUE_LIMIT` (256) events and drop the oldest past that. `poll(max)` drains at most `max` events. Live layers are expected to keep the same bound.
 - **Ownerless events:** Soloist reports playback, queue and setup changes on its own. `PlayerEvent.Playback`, `.Queue`, `.Setup` and `.Failed` carry no owner and are always delivered. `.Command` answers carry the request and its owner.
+- **Library check:** `Catalog.library_contains(owner, uris)` takes a batch of URIs and answers one `LibraryPresence { uri, present }` per URI in input order, saying whether a track is in liked songs, an album is saved or an artist is followed. `GET /me/library/contains`.
 
 ### Paging
 

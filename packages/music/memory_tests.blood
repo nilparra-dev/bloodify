@@ -65,6 +65,33 @@ test "catalog pages the 10,000-song playlist and drops answers for a closed page
             }
         }
         assert listed
+
+        // The library check answers saved tracks, saved albums and followed artists in input order.
+        let uris: Vec<music.Uri> = []
+        uris.push(music.demo.track(3u64).uri.clone())
+        uris.push(music.demo.track(1u64).uri.clone())
+        uris.push(music.Uri.trusted(.Album, "al004"))
+        uris.push(music.Uri.trusted(.Album, "al001"))
+        uris.push(music.Uri.trusted(.Artist, "ar003"))
+        uris.push(music.Uri.trusted(.Artist, "ar001"))
+        let _ = music.Catalog.library_contains(owner, uris)
+        let checked = music.Catalog.poll(8u64)
+        assert checked.len() == 1u64
+        for ev in checked {
+            match ev {
+                .LibraryContains { outcome, .. } => match outcome {
+                    .Ok(rows) => {
+                        assert rows.len() == 6u64
+                        assert rows[0].present && !rows[1].present
+                        assert rows[2].present && !rows[3].present
+                        assert rows[4].present && !rows[5].present
+                        assert rows[2].uri == music.Uri.trusted(.Album, "al004")
+                    }
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
     }
 }
 

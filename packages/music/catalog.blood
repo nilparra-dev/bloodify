@@ -128,6 +128,14 @@ pub struct Playlist {
     pub contents_available: bool = true
 }
 
+/// One URI from a library check and whether the user has it: a track is saved in liked songs,
+/// an album is saved or an artist is followed.
+@derive(Eq, Show)
+pub struct LibraryPresence {
+    pub uri: Uri
+    pub present: bool
+}
+
 /// One search answer. Each kind arrives as its own page of at most [[SEARCH_PAGE_SIZE]] items.
 @derive(Eq, Show)
 pub struct SearchResults {

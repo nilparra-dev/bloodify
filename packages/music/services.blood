@@ -38,6 +38,7 @@ pub enum CatalogEvent {
     TrackSaved { request: RequestId, uri: Uri, saved: bool, outcome: Result<(), Problem> }
     AlbumSaved { request: RequestId, uri: Uri, saved: bool, outcome: Result<(), Problem> }
     ArtistFollowed { request: RequestId, uri: Uri, followed: bool, outcome: Result<(), Problem> }
+    LibraryContains { request: RequestId, outcome: Result<Vec<LibraryPresence>, Problem> }
     PlaylistCreated { request: RequestId, outcome: Result<Playlist, Problem> }
     PlaylistChanged { request: RequestId, playlist: Uri, outcome: Result<Playlist, Problem> }
 }
@@ -274,6 +275,10 @@ pub service Catalog {
     fn set_album_saved(owner: OwnerId, album: Uri, saved: bool) -> RequestId;
     /// Follows or unfollows an artist.
     fn set_artist_followed(owner: OwnerId, artist: Uri, followed: bool) -> RequestId;
+    /// Checks `uris` against the library, one answer per URI in input order: a track is saved in
+    /// liked songs, an album is saved or an artist is followed. Other kinds and unknown URIs
+    /// answer `false`. `GET /me/library/contains`.
+    fn library_contains(owner: OwnerId, uris: Vec<Uri>) -> RequestId;
     /// Creates an empty playlist owned by the user.
     fn create_playlist(owner: OwnerId, name: str) -> RequestId;
     /// Renames a playlist the user owns.

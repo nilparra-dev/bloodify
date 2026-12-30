@@ -224,6 +224,35 @@ pub layer Catalog.Memory: music.Catalog {
         req
     }
 
+    fn library_contains(owner: music.OwnerId, uris: Vec<music.Uri>) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<Vec<music.LibraryPresence>, music.Problem> = state.with { lib =>
+            let checks: Vec<music.LibraryPresence> = []
+            for i in 0..uris.len() {
+                let uri = uris[i].clone()
+                let present = match uri.kind() {
+                    .Track => match find_track(lib.tracks, uri.clone()) {
+                        .Some(tix) => lib.liked.contains(tix)
+                        .None => false
+                    }
+                    .Album => match find_album(lib.albums, uri.clone()) {
+                        .Some(ix) => lib.albums[ix].info.saved
+                        .None => false
+                    }
+                    .Artist => match find_artist(lib.artists, uri.clone()) {
+                        .Some(ix) => lib.artists[ix].followed
+                        .None => false
+                    }
+                    .Playlist => false
+                }
+                checks.push(music.LibraryPresence { uri, present })
+            }
+            .Ok(checks)
+        }
+        push_catalog(events, music.CatalogEvent.LibraryContains { request: req, outcome })
+        req
+    }
+
     fn create_playlist(owner: music.OwnerId, name: str) -> music.RequestId {
         let req = music.new_request(owner)
         let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
@@ -391,7 +420,8 @@ pub fn catalog_event_request(ev: music.CatalogEvent) -> music.RequestId {
         | .PlaylistTracks { request, .. } | .Album { request, .. } | .AlbumTracks { request, .. }
         | .Artist { request, .. } | .ArtistAlbums { request, .. } | .Search { request, .. }
         | .TrackSaved { request, .. } | .AlbumSaved { request, .. } | .ArtistFollowed { request, .. }
-        | .PlaylistCreated { request, .. } | .PlaylistChanged { request, .. } => request
+        | .LibraryContains { request, .. } | .PlaylistCreated { request, .. }
+        | .PlaylistChanged { request, .. } => request
     }
 }
 
