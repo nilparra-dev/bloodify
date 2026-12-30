@@ -65,6 +65,8 @@ pub shareable extern service NativeSys {
     fn wh_desktop_app_window() -> u64 = "wh_desktop_app_window"
     fn wh_desktop_wake() = "wh_desktop_wake"
     fn wh_desktop_take_wake() -> u32 = "wh_desktop_take_wake"
+    fn wh_desktop_window_out_of_sight(window: u64) -> u32 = "wh_desktop_window_out_of_sight"
+    fn wh_desktop_release_memory() = "wh_desktop_release_memory"
     fn wh_desktop_use_plain_text() = "wh_desktop_use_plain_text"
 
     // Taskbar button

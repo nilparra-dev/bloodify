@@ -49,6 +49,8 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
 - `want_px` is clamped to `1..=1024`. A source that is not square is cut to its middle square, because
   covers are drawn in square boxes, and then scaled to `want_px` (up or down); the result is capped
   at 1024 x 1024 pixels (4 MiB). Files written before the cut have version 1 and are downloaded again. Requests larger than that or images the decoder rejects answer `NotFound`.
+- After `set_display_scale`, rows and cards are decoded with `music.artwork_pixels`, never above
+  the size asked for.
 - Pages ask for `music.ARTWORK_ROW_PX` (192), `music.ARTWORK_CARD_PX` (512) or
   `music.ARTWORK_LARGE_PX` (1024), and `music.Artwork.image_for` moves large requests to the larger
   copy in a Spotify CDN address (for example the original upload behind a 640 pixel album cover).

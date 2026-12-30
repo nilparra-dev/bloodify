@@ -1194,6 +1194,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     install_app_fonts(mut runner)
     if timings { print_timing("fonts", elapsed_ms(fonts_started, std.perf.now_ns())) }
     let state_started = std.perf.now_ns()
+    music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
     let state = if live { App.new_live() } else { App.new() }
     state.diagnostics.debug = options.debug
     state.diagnostics.start(live, if live { storage.Logger.app().last_line() } else { .None })
@@ -1209,6 +1210,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     let shown_taskbar = windows_host.TaskbarState {}
     let input = windows_host.InputState {}
     let first_frame_done = false
+    let memory_release = MemoryRelease.new(std.perf.now_ns())
     while runner.next(
         mut state,
         declare,
@@ -1383,6 +1385,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
 
         if state.placement.reclamp_pending {
             state.placement.reclamp_pending = false
+            music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
             if observe_window(runner) is .Some(geometry) {
                 let monitors = windows_host.monitor_work_areas()
                 let current = music.Preferences {
@@ -1423,6 +1426,9 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             )
         }
         last_wall_ns = now_wall_ns
+        if memory_release.is_due(windows_host.is_out_of_sight(windows_host.app_window()), std.perf.now_ns()) {
+            windows_host.release_memory()
+        }
         flush_diagnostics(mut state.diagnostics, live)
     }
 

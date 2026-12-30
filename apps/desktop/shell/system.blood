@@ -27,6 +27,39 @@ pub const TRAY_EVENT_QUEUE: u64 = 16u64
 /// `music.Wake`; this tick only covers a wake that was lost.
 pub const RESTING_PUMP_INTERVAL_MS: i64 = 1_000
 
+/// When the memory of the start is handed back, and that of a window that went out of sight.
+pub const START_RELEASE_NS: u64 = 10_000_000_000u64
+pub const HIDDEN_RELEASE_NS: u64 = 5_000_000_000u64
+
+/// Decides when [`windows_host.release_memory`] runs: once after the start and once each time the
+/// window goes out of sight. Never while someone is using it.
+pub struct MemoryRelease {
+    due_ns: Option<u64>
+    out_of_sight: bool = false
+}
+
+pub fn MemoryRelease.new(now_ns: u64) -> MemoryRelease {
+    MemoryRelease { due_ns: .Some(now_ns + START_RELEASE_NS) }
+}
+
+/// Notes whether the window can be seen and answers true when it is time to release.
+pub fn MemoryRelease.is_due(mut m: MemoryRelease, out_of_sight: bool, now_ns: u64) -> bool {
+    if out_of_sight != m.out_of_sight {
+        m.out_of_sight = out_of_sight
+        m.due_ns = if out_of_sight { .Some(now_ns + HIDDEN_RELEASE_NS) } else { .None }
+    }
+    let due = m.due_ns is .Some(at) && now_ns >= at
+    if due { m.due_ns = .None }
+    due
+}
+
+/// Scale of the sharpest connected monitor, so a cover is sharp on whichever one shows it.
+pub fn sharpest_scale(areas: Vec<MonitorArea>) -> f32 {
+    let best: f32 = 0.0
+    for area in areas { if area.scale > best { best = area.scale } }
+    best
+}
+
 /// How often a visible window checks whether it moved.
 pub const GEOMETRY_POLL_MS: i64 = 1000
 /// Quiet period after the last resize or move before the placement is written to Settings.

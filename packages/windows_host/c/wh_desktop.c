@@ -530,6 +530,18 @@ uint32_t wh_desktop_input_state(uint32_t *presses) {
 // Simple desktop actions
 // ---------------------------------------------------------------------------
 
+/// 1 while the window is minimized, hidden or gone, so nobody can see it.
+uint32_t wh_desktop_window_out_of_sight(uint64_t window) {
+    HWND hwnd = (HWND)(uintptr_t)window;
+    return hwnd == NULL || !IsWindowVisible(hwnd) || IsIconic(hwnd) ? 1u : 0u;
+}
+
+/// Hands every page of the process back to Windows. Pages still in use return at the next touch
+/// without a disk read while memory is free; the rest stay out.
+void wh_desktop_release_memory(void) {
+    (void)SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
 /// Turns off ClearType in the ui toolkit, which reads this variable when it opens a window and
 /// when Windows' settings change. A value set by the user stays, so BLOOD_UI_CLEARTYPE=1 brings it
 /// back for a comparison.

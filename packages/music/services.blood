@@ -466,6 +466,9 @@ pub service LibraryCache {
 
 /// Artwork ready to draw, by URL and size. Implemented by `storage`.
 pub service ArtworkStore {
+    /// Tells the store the scale of the sharpest connected display, 1.25 for 125%. Later requests
+    /// for rows and cards are decoded with [[artwork_pixels]].
+    fn set_display_scale(scale: f32);
     /// Asks for `url` decoded and scaled to at least `want_px`; an already cached size answers
     /// at once. The answer is an [[ArtworkBitmap]] with RGBA8 pixels.
     fn get(owner: OwnerId, url: str, want_px: u64) -> RequestId;

@@ -6,10 +6,13 @@ namespace music.memory
 
 pub layer ArtworkStore.Memory: music.ArtworkStore {
     let events: Mutex<std.VecDeque<music.ArtworkStoreEvent>> = Mutex.new(std.VecDeque.new<music.ArtworkStoreEvent>())
+    let display_scale: Mutex<f32> = Mutex.new(0.0)
+
+    fn set_display_scale(scale: f32) { display_scale.with { mut s => s = scale } }
 
     fn get(owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId {
         let req = music.new_request(owner)
-        let outcome: Result<music.ArtworkBitmap, music.Problem> = match music.demo.cover(url, want_px) {
+        let outcome: Result<music.ArtworkBitmap, music.Problem> = match music.demo.cover(url, music.artwork_pixels(want_px, display_scale.with { mut s => s })) {
             .Some(bitmap) => .Ok(bitmap)
             .None => .Err(music.Problem.NotFound { detail: "no image decoder in memory" })
         }

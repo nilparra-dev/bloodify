@@ -10,6 +10,10 @@ pub const MAX_PENDING_UPLOADS: u64 = 128
 /// that no screen draws is released first.
 pub const MAX_UPLOADED_IMAGES: u64 = 128
 
+/// Most pixels, in bytes, the uploaded images hold before old ones are released. The window keeps
+/// a second copy of each in memory.
+pub const MAX_UPLOADED_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+
 /// Identifies one uploaded image: the artwork URL and the pixel size it was decoded at.
 @derive(Eq, Show)
 pub struct ImageKey {
@@ -89,10 +93,13 @@ pub fn ImageRegistry.insert(mut r: ImageRegistry, move key: ImageKey, image: ui.
 
 /// True when [[ImageRegistry.trim]] has something to do.
 pub fn ImageRegistry.is_over_limit(r: ImageRegistry) -> bool {
-    r.entries.len() > MAX_UPLOADED_IMAGES
+    if r.entries.len() > MAX_UPLOADED_IMAGES { return true }
+    let bytes: u64 = 0u64
+    for entry in r.entries { bytes += entry.key.width.to_u64() * entry.key.height.to_u64() * 4u64 }
+    bytes > MAX_UPLOADED_BYTES
 }
 
-/// Drops the least recently used images past [[MAX_UPLOADED_IMAGES]] and returns them for the
+/// Drops the least recently used images past [[MAX_UPLOADED_IMAGES]] or [[MAX_UPLOADED_BYTES]] and returns them for the
 /// caller to release. An image in `in_use` always stays, even over the limit: the window reuses a
 /// released id for the next upload, so a screen still drawing it would show another song's cover.
 pub fn ImageRegistry.trim(mut r: ImageRegistry, in_use: [ui.ImageId]) -> Vec<ui.ImageId> {

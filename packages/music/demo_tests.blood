@@ -126,6 +126,13 @@ test "product identity and the demo library hold together" {
         .Some(img) => assert img.url.ends_with("ab67616d0000b273cccccccccccccccccccccccc"),
         .None => assert false
     }
+    // Rows and cards are decoded for the screen, never above the size asked for. The large cover
+    // and a display that is not known yet keep it.
+    assert music.artwork_pixels(music.ARTWORK_ROW_PX, 1.25) == 80u64
+    assert music.artwork_pixels(music.ARTWORK_CARD_PX, 1.25) == 320u64
+    assert music.artwork_pixels(music.ARTWORK_CARD_PX, 3.0) == music.ARTWORK_CARD_PX
+    assert music.artwork_pixels(music.ARTWORK_LARGE_PX, 1.25) == music.ARTWORK_LARGE_PX
+    assert music.artwork_pixels(music.ARTWORK_CARD_PX, 0.0) == music.ARTWORK_CARD_PX
     match music.artwork_fallback_url("https://i.scdn.co/image/ab67616d000082c1aaaaaaaaaaaaaaaaaaaaaaaa") {
         .Some(fb) => assert fb.ends_with("ab67616d0000b273aaaaaaaaaaaaaaaaaaaaaaaa"),
         .None => assert false

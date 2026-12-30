@@ -69,6 +69,7 @@ priv struct JobWait {
 }
 
 priv struct ArtworkUi {
+    display_scale: f32 = 0.0
     mem: Vec<MemEntry>
     mem_bytes: u64
     tick: u64
@@ -779,7 +780,8 @@ priv fn artwork_req_remove_at(mut reqs: Vec<music.RequestId>, idx: u64) {
 priv fn ArtworkEngine.get(w: ArtworkEngine, owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId
     needs { music.Http, std.sys.Clock } {
     let request = music.new_request(owner)
-    let want = std.num.clamp<u64>(want_px, 1u64, ARTWORK_MAX_WANT_PX)
+    let scale = w.ui.with(|mut ui: ArtworkUi| -> f32 { ui.display_scale })
+    let want = std.num.clamp<u64>(music.artwork_pixels(want_px, scale), 1u64, ARTWORK_MAX_WANT_PX)
     if !artwork_valid_url(url) {
         w.ui.with(|mut ui: ArtworkUi| {
             artwork_out_push(mut ui, music.ArtworkStoreEvent.Ready {
@@ -1287,6 +1289,8 @@ pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, music.Wake, 
     let engine: ArtworkEngine = artwork_engine_start(ArtworkLimits.defaults())
     defer artwork_engine_stop(move engine)
 
+    fn set_display_scale(scale: f32) { engine.ui.with(|mut ui: ArtworkUi| { ui.display_scale = scale }) }
+
     fn get(owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId {
         engine.get(owner, url, want_px)
     }
@@ -1312,6 +1316,8 @@ pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, music.Wake, 
 pub layer ArtworkStore.WithLimits(limits: ArtworkLimits): music.ArtworkStore needs { music.Http, music.Wake, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
     let engine: ArtworkEngine = artwork_engine_start(limits)
     defer artwork_engine_stop(move engine)
+
+    fn set_display_scale(scale: f32) { engine.ui.with(|mut ui: ArtworkUi| { ui.display_scale = scale }) }
 
     fn get(owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId {
         engine.get(owner, url, want_px)
