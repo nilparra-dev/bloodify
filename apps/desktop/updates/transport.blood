@@ -1,0 +1,93 @@
+/// One outstanding HTTP GET for the updater. The transport service owns the bounded channel that
+/// receives the `music.Http` answer, so the feature state stays plain data with no linear fields.
+/// The shell pump (or the updater's own timer) calls `poll` on later turns until the answer lands.
+namespace desktop.updates
+
+/// Starts one bounded HTTPS request and makes its answer available through `poll`.
+pub service Transport {
+    /// Starts a GET and returns at once. Cancels any earlier request. The answer arrives as one
+    /// `music.HttpEvent` on the layer's bounded channel and is exposed once by `poll`.
+    fn get(owner: music.OwnerId, request: music.HttpRequest) -> Result<(), music.Problem>;
+    /// Takes the finished answer, or `.None` while the request is still in flight.
+    fn poll() -> Option<Result<music.HttpResponse, music.Problem>>;
+    /// True while a request has not been polled out yet.
+    fn busy() -> bool;
+    /// Cancels the outstanding request and closes its channel.
+    fn cancel() -> ();
+}
+
+priv struct Pending {
+    channel: std.sync.Channel<music.HttpEvent>
+    request: music.RequestId
+}
+
+priv fn drop_pending(move pending: Option<Pending>) needs { music.Http } {
+    match move pending {
+        .Some(item) => {
+            let Pending { channel, request } = move item
+            music.Http.cancel(request)
+            std.sync.Channel.release(move channel)
+        }
+        .None => ()
+    }
+}
+
+/// Live transport over `music.Http` and one bounded channel of capacity two.
+pub layer Transport.Live: Transport needs { music.Http } {
+    let slot: Mutex<Option<Pending>> = Mutex.new(.None)
+    defer release_transport(move slot)
+
+    fn get(owner: music.OwnerId, request: music.HttpRequest) -> Result<(), music.Problem> {
+        if !request.url.starts_with("https://") || request.max_bytes == 0u64 || request.timeout_ms == 0u64 {
+            return .Err(music.Problem.Unexpected { detail: "update request must be a bounded https GET" })
+        }
+        clear_transport(slot)
+        let channel = std.sync.Channel.new<music.HttpEvent>(2u64)
+        let req = music.Http.send(owner, request, channel.sink())
+        slot.with { mut s => {
+            let replaced = std.mem.replace(mut s, .Some(Pending { channel, request: req }))
+            drop_pending(move replaced)
+        } }
+        .Ok(())
+    }
+
+    fn poll() -> Option<Result<music.HttpResponse, music.Problem>> {
+        let result: Option<Result<music.HttpResponse, music.Problem>> = .None
+        slot.with { mut s => {
+            let event: Option<music.HttpEvent> = match s {
+                .Some(p) => match p.channel.try_recv() {
+                    .Ok(ev) => .Some(ev)
+                    .Err(_) => .None
+                }
+                .None => .None
+            }
+            match move event {
+                .Some(ev) => {
+                    let old = std.mem.replace(mut s, .None)
+                    drop_pending(move old)
+                    result = .Some(ev.outcome)
+                }
+                .None => ()
+            }
+        } }
+        result
+    }
+
+    fn busy() -> bool {
+        slot.with { s => s is .Some(_) }
+    }
+
+    fn cancel() {
+        clear_transport(slot)
+    }
+}
+
+priv fn clear_transport(slot: Mutex<Option<Pending>>) needs { music.Http } {
+    let old = slot.with { mut s => std.mem.replace(mut s, .None) }
+    drop_pending(move old)
+}
+
+priv fn release_transport(move slot: Mutex<Option<Pending>>) needs { music.Http } {
+    let left = slot.into_inner()
+    drop_pending(move left)
+}

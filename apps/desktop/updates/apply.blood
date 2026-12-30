@@ -1,0 +1,433 @@
+/// Installing a staged update, probing the new version and rolling back when it does not become
+/// healthy. The orchestration runs in a detached PowerShell helper so it can outlive the app.
+namespace desktop.updates
+
+/// Seconds the helper waits for the new app's probe to write its health marker or exit 0.
+pub const PROBE_TIMEOUT_SECONDS: u64 = 45u64
+
+/// Installer flags used for both installing the new version and restoring the previous one.
+pub const INSTALLER_SILENT_FLAGS: [str; 4] = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"]
+
+/// The command-line flag a probe launch carries.
+pub const PROBE_FLAG: str = "--update-probe"
+
+/// Where the installer places the application: `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe`.
+/// The installer must use this path for probe launches and rollback to find the installed app.
+priv fn installed_exe_path() -> str needs { std.sys.Env } {
+    let base = std.sys.state_dir() ?? "."
+    let programs = std.path.join(base, "Programs")
+    let folder = std.path.join(programs, music.product.NAME)
+    std.path.join(folder, "Bloodify.exe")
+}
+
+/// True when this process was started with `--update-probe`.
+pub fn is_update_probe() -> bool needs { std.sys.Env } {
+    for arg in std.os.args() {
+        if arg == PROBE_FLAG { return true }
+    }
+    false
+}
+
+/// Writes the health marker with the running app version. Main calls this in probe mode and the
+/// shell calls it once healthy startup is confirmed.
+pub fn mark_healthy() -> Result<(), music.Problem> needs { std.sys.Fs, std.sys.Env } {
+    let paths = paths_from_env()
+    write_healthy(paths, music.product.VERSION)
+}
+
+/// What to do after the new version either became healthy or did not.
+@derive(Copy, Eq, Show)
+pub enum PostProbe {
+    /// The new version is healthy; promote its installer as the next rollback copy and open the app.
+    Healthy
+    /// Re-run the previous installer silently, then open the restored app.
+    RollbackWithInstaller
+    /// Restore the saved previous executable, then open it.
+    RollbackWithExe
+    /// No rollback copy exists; report the failure and leave rollback to the user.
+    RollbackUnavailable
+}
+
+/// Chooses the rollback path from what was saved before installing. A previous installer is
+/// preferred; a copied previous executable is the fallback when this was the first update.
+priv fn post_probe_plan(healthy: bool, has_installer_backup: bool, has_exe_backup: bool) -> PostProbe {
+    if healthy { return .Healthy }
+    if has_installer_backup { return .RollbackWithInstaller }
+    if has_exe_backup { return .RollbackWithExe }
+    .RollbackUnavailable
+}
+
+/// Which files the helper removes, promotes and which app it relaunches after an attempt.
+@derive(Copy, Eq, Show)
+pub struct CleanupPlan {
+    pub remove_pending: bool
+    pub remove_healthy: bool
+    pub remove_staged: bool
+    pub remove_script: bool
+    pub remove_backup_exe: bool
+    pub promote_installer: bool
+    pub launch_app: bool
+}
+
+/// Cleanup after a healthy update (or a rollback attempt that restored an app).
+priv fn cleanup_plan(healthy: bool, restored: bool) -> CleanupPlan {
+    if healthy {
+        return CleanupPlan {
+            remove_pending: true
+            remove_healthy: true
+            remove_staged: true
+            remove_script: true
+            remove_backup_exe: true
+            promote_installer: true
+            launch_app: true
+        }
+    }
+    CleanupPlan {
+        remove_pending: true
+        remove_healthy: true
+        remove_staged: true
+        remove_script: true
+        remove_backup_exe: restored
+        promote_installer: false
+        launch_app: restored
+    }
+}
+
+/// Arguments passed to `powershell.exe -File` for the apply helper. Kept pure so tests can check
+/// that paths are passed as separate arguments and never interpolated into the script text.
+priv fn helper_args(script_path: str, paths: UpdatePaths, marker: PendingMarker, current_exe: str, installed_exe: str, wait_pid: u32, probe_timeout_sec: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("-NoProfile")
+    out.push("-NonInteractive")
+    out.push("-ExecutionPolicy")
+    out.push("Bypass")
+    out.push("-WindowStyle")
+    out.push("Hidden")
+    out.push("-File")
+    out.push(script_path.clone())
+    out.push("-StagedInstaller")
+    out.push(marker.installer_path.clone())
+    out.push("-InstalledExe")
+    out.push(installed_exe.clone())
+    out.push("-CurrentExe")
+    out.push(current_exe.clone())
+    out.push("-BackupInstaller")
+    out.push(paths.installer_backup.clone())
+    out.push("-BackupExe")
+    out.push(paths.exe_backup.clone())
+    out.push("-PendingMarker")
+    out.push(paths.pending_file.clone())
+    out.push("-HealthyMarker")
+    out.push(paths.healthy_file.clone())
+    out.push("-ResultFile")
+    out.push(paths.result_file.clone())
+    out.push("-NewVersion")
+    out.push(marker.version.clone())
+    out.push("-PreviousVersion")
+    out.push(marker.previous_version.clone())
+    out.push("-WaitPid")
+    out.push(std.text.show(wait_pid))
+    out.push("-ProbeTimeoutSec")
+    out.push(std.text.show(probe_timeout_sec))
+    out.push("-ProbeFlag")
+    out.push(PROBE_FLAG.clone())
+    out
+}
+
+/// Writes the helper script into the updates folder.
+priv fn write_helper_script(paths: UpdatePaths) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    write_text_atomic(paths.script_file, helper_script(), 32u64 * 1024u64)
+}
+
+/// Starts the detached PowerShell helper for `marker` and returns its process id. The helper
+/// waits for `wait_pid` to exit, installs, probes, rolls back if needed, cleans up and removes
+/// itself.
+priv fn launch_helper(paths: UpdatePaths, marker: PendingMarker, current_exe: str, installed_exe: str, wait_pid: u32) -> Result<(), music.Problem>
+    needs { std.sys.Fs, std.sys.Process } {
+    write_helper_script(paths)?
+    let args = helper_args(paths.script_file, paths, marker, current_exe, installed_exe, wait_pid, PROBE_TIMEOUT_SECONDS)
+    let command = std.sys.command("powershell.exe")
+    command.args = args
+    let options = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: false
+        reset_sigpipe: false
+        detached: true
+    }
+    match try std.sys.spawn_io(command, options) {
+        .Ok(child) => match child.detach() {
+            .Ok(pid) => {
+                let _ = pid
+                .Ok(())
+            }
+            .Err(err) => {
+                let std.sys.IoDetachError { child, error } = move err
+                let _ = error
+                std.sys.IoChild.abort(move child)
+                .Err(music.Problem.Unexpected { detail: "could not detach the update helper" })
+            }
+        }
+        .Err(_) => .Err(music.Problem.Unexpected { detail: "could not start the update helper" })
+    }
+}
+
+/// Reads the running executable path from the process arguments.
+priv fn current_exe_path() -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.get_view(0) is .Some(exe) { exe.to_owned() } else { "" }
+}
+
+/// Checked at startup before the window opens. When a valid pending marker and verified installer
+/// exist, the detached helper is started to apply it after this process exits and `.Some(0)` tells
+/// main to return without opening the UI. Any invalid marker is cleared and `.None` continues the
+/// normal launch.
+pub fn apply_pending_on_startup() -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, music.Hashing } {
+    let paths = paths_from_env()
+    let marker = match read_pending(paths) {
+        .Some(m) => m
+        .None => {
+            let _ = remove_file(paths.pending_file)
+            return .None
+        }
+    }
+    let bytes = match read_small_bytes(marker.installer_path, marker.size_bytes) {
+        .Some(b) => b
+        .None => {
+            record_apply_failure(paths, marker, "staged installer is missing or unreadable")
+            return .None
+        }
+    }
+    if bytes.len() != marker.size_bytes {
+        record_apply_failure(paths, marker, "staged installer size does not match the marker")
+        return .None
+    }
+    let digest = music.Hashing.sha256(bytes)
+    if sha256_hex(digest) != marker.sha256 {
+        record_apply_failure(paths, marker, "staged installer checksum does not match the marker")
+        return .None
+    }
+    let current = current_exe_path()
+    let installed = installed_exe_path()
+    let pid = std.os.current_pid()
+    match launch_helper(paths, marker, current, installed, pid) {
+        .Ok(()) => {
+            let saved = read_state_file(paths.state_file)
+            saved.last_status = "applying"
+            saved.available_version = marker.version.clone()
+            saved.staged_version = marker.version.clone()
+            saved.detail = ""
+            let _ = write_state_file(paths.state_file, saved)
+            .Some(0u8)
+        }
+        .Err(problem) => {
+            let _ = problem
+            .None
+        }
+    }
+}
+
+priv fn record_apply_failure(paths: UpdatePaths, marker: PendingMarker, detail: str) needs { std.sys.Fs } {
+    let _ = remove_file(paths.pending_file)
+    let _ = remove_file(marker.installer_path)
+    let saved = read_state_file(paths.state_file)
+    saved.last_status = "failed"
+    saved.detail = detail.clone()
+    saved.available_version = marker.version.clone()
+    let _ = write_state_file(paths.state_file, saved)
+    let _ = write_result(paths, ApplyResult {
+        status: RESULT_FAILED.clone()
+        version: marker.version.clone()
+        previous_version: marker.previous_version.clone()
+        detail: detail.clone()
+    })
+}
+
+/// The detached helper script. It is ASCII only and takes every path and version as an argument,
+/// so no path is ever interpolated into PowerShell code. It waits for the old process to exit,
+/// keeps a rollback copy, runs the staged installer silently, launches the new app with
+/// `--update-probe`, waits for the health marker or exit code 0, rolls back and relaunches on
+/// failure, clears markers and backup files on success, writes `apply-result.json`, and deletes
+/// itself.
+priv fn helper_script() -> str {
+    r#"param(
+    [Parameter(Mandatory=$true)][string]$StagedInstaller,
+    [Parameter(Mandatory=$true)][string]$InstalledExe,
+    [Parameter(Mandatory=$true)][string]$CurrentExe,
+    [Parameter(Mandatory=$true)][string]$BackupInstaller,
+    [Parameter(Mandatory=$true)][string]$BackupExe,
+    [Parameter(Mandatory=$true)][string]$PendingMarker,
+    [Parameter(Mandatory=$true)][string]$HealthyMarker,
+    [Parameter(Mandatory=$true)][string]$ResultFile,
+    [Parameter(Mandatory=$true)][string]$NewVersion,
+    [Parameter(Mandatory=$true)][string]$PreviousVersion,
+    [Parameter(Mandatory=$true)][int]$WaitPid,
+    [Parameter(Mandatory=$true)][int]$ProbeTimeoutSec,
+    [Parameter(Mandatory=$true)][string]$ProbeFlag
+)
+$ErrorActionPreference = 'Continue'
+$ScriptPath = $MyInvocation.MyCommand.Path
+$Silent = @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES','/CLOSEAPPLICATIONS')
+
+function Write-Result([string]$status, [string]$detail) {
+  try {
+    $obj = @{ status = $status; version = $NewVersion; previous_version = $PreviousVersion; detail = $detail }
+    $json = $obj | ConvertTo-Json -Compress
+    $tmp = "$ResultFile.tmp"
+    $dir = Split-Path -Parent $ResultFile
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    Set-Content -LiteralPath $tmp -Value $json -Encoding ASCII
+    Move-Item -LiteralPath $tmp -Destination $ResultFile -Force
+  } catch { }
+}
+function Remove-File([string]$p) {
+  if ($p -and (Test-Path -LiteralPath $p)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+}
+function Run-Installer([string]$path) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+  try {
+    $p = Start-Process -FilePath $path -ArgumentList $Silent -Wait -PassThru -ErrorAction Stop
+    return ($p.ExitCode -eq 0)
+  } catch { return $false }
+}
+function Launch-App([string]$exe, [string]$arg) {
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { return $null }
+  try {
+    if ($arg) { return Start-Process -FilePath $exe -ArgumentList @($arg) -PassThru -ErrorAction Stop }
+    return Start-Process -FilePath $exe -PassThru -ErrorAction Stop
+  } catch { return $null }
+}
+function Stop-App($proc) {
+  try {
+    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+  } catch { }
+}
+
+try {
+  if ($WaitPid -gt 0) {
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline) {
+      $old = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+      if (-not $old) { break }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+
+  $hasInstallerBackup = ($BackupInstaller -and (Test-Path -LiteralPath $BackupInstaller))
+  $hasExeBackup = $false
+  if (-not $hasInstallerBackup -and $BackupExe -and $CurrentExe -and (Test-Path -LiteralPath $CurrentExe)) {
+    try {
+      $backupDir = Split-Path -Parent $BackupExe
+      if ($backupDir -and -not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Force -Path $backupDir | Out-Null }
+      Copy-Item -LiteralPath $CurrentExe -Destination $BackupExe -Force -ErrorAction Stop
+      $hasExeBackup = $true
+    } catch { $hasExeBackup = $false }
+  } elseif ($BackupExe -and (Test-Path -LiteralPath $BackupExe)) {
+    $hasExeBackup = $true
+  }
+  if (-not $hasInstallerBackup -and -not $hasExeBackup) {
+    Write-Result 'failed' 'no rollback copy is available'
+    Remove-File $ScriptPath
+    exit 1
+  }
+
+  Remove-File $HealthyMarker
+  $installed = Run-Installer $StagedInstaller
+  $targetExe = $InstalledExe
+  if (-not (Test-Path -LiteralPath $targetExe)) { $targetExe = $CurrentExe }
+  $probe = $null
+  $healthy = $false
+  if ($installed) {
+    $probe = Launch-App $targetExe $ProbeFlag
+    $probeDeadline = (Get-Date).AddSeconds($ProbeTimeoutSec)
+    while ((Get-Date) -lt $probeDeadline) {
+      if (Test-Path -LiteralPath $HealthyMarker) {
+        try {
+          $marker = Get-Content -LiteralPath $HealthyMarker -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($marker.version -eq $NewVersion) { $healthy = $true; break }
+        } catch { }
+      }
+      if ($probe) {
+        try { $probe.Refresh() } catch { }
+        if ($probe.HasExited) {
+          if ($probe.ExitCode -eq 0) { $healthy = $true }
+          break
+        }
+      }
+      Start-Sleep -Milliseconds 250
+    }
+    if ($probe) {
+      $wait = (Get-Date).AddSeconds(5)
+      while ((Get-Date) -lt $wait) {
+        try { $probe.Refresh() } catch { break }
+        if ($probe.HasExited) { break }
+        Start-Sleep -Milliseconds 100
+      }
+    }
+    if ($probe -and -not $probe.HasExited) { Stop-App $probe }
+  }
+
+  if ($healthy) {
+    try {
+      if ($BackupInstaller) {
+        $backupDir = Split-Path -Parent $BackupInstaller
+        if ($backupDir -and -not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Force -Path $backupDir | Out-Null }
+        Copy-Item -LiteralPath $StagedInstaller -Destination $BackupInstaller -Force -ErrorAction Stop
+      }
+    } catch { }
+    Write-Result 'healthy' ''
+    Remove-File $PendingMarker
+    Remove-File $HealthyMarker
+    Remove-File $BackupExe
+    Remove-File $StagedInstaller
+    Remove-File $ScriptPath
+    $null = Launch-App $targetExe ''
+    exit 0
+  }
+
+  Stop-App $probe
+  $restored = $false
+  if ($hasInstallerBackup) {
+    $restored = Run-Installer $BackupInstaller
+  }
+  if (-not $restored -and $hasExeBackup) {
+    $tries = 0
+    while ($tries -lt 20) {
+      try {
+        Copy-Item -LiteralPath $BackupExe -Destination $targetExe -Force -ErrorAction Stop
+        $restored = $true
+        break
+      } catch {
+        Start-Sleep -Milliseconds 250
+        $tries += 1
+      }
+    }
+  }
+  if ($restored) {
+    $rollbackDetail = if ($installed) { 'the new version did not become healthy' } else { 'the new installer failed' }
+    Write-Result 'rolled_back' $rollbackDetail
+  } else {
+    Write-Result 'rolled_back' 'rollback failed'
+  }
+  Remove-File $PendingMarker
+  Remove-File $HealthyMarker
+  Remove-File $StagedInstaller
+  Remove-File $ScriptPath
+  if ($restored) {
+    Remove-File $BackupExe
+    $null = Launch-App $targetExe ''
+  } else {
+    $null = Launch-App $CurrentExe ''
+  }
+  exit 0
+} catch {
+  Write-Result 'failed' 'update helper error'
+  Remove-File $PendingMarker
+  Remove-File $HealthyMarker
+  Remove-File $ScriptPath
+  $null = Launch-App $CurrentExe ''
+  exit 1
+}
+"#
+}
