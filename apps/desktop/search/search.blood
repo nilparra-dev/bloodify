@@ -136,6 +136,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     v.col("search", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("search_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text_box("title", desktop.text.nav_search(), .Fixed { pt: title_w }, .Hug, title_style)
+            v.describe_heading()
             design.text_field(mut v, "field", desktop.text.search_query_label(), state.query, pal, false, |move text| desktop.Msg.Search(Msg.Typed(text)))
         }
         match state.status {
@@ -626,6 +627,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
             let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
             v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: HEADER_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
                 v.text("label", section_label(kind), st)
+                v.describe_heading()
             }
         }
         .Track(index) => {
@@ -646,6 +648,8 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
                     artist_w: title_w
                 }
                 design.song_row_ix(mut v, ix, spec, pal, on_play)
+                let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+                v.describe_label(label)
             }
         }
         .Album(index) => {
@@ -659,14 +663,15 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
             if index < state.artists.len() {
                 let item = state.artists[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                draw_nav_row(ix, item.name, desktop.text.search_kind_artist(), desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: item.uri.clone() })), mut v)
+                let subtitle = desktop.text.library_meta_followers(item.followers)
+                draw_nav_row(ix, item.name, subtitle, desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: item.uri.clone() })), mut v)
             }
         }
         .Playlist(index) => {
             if index < state.playlists.len() {
                 let item = state.playlists[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.search_kind_playlist() }
+                let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { "" }
                 draw_nav_row(ix, item.name, subtitle, desktop.text.palette_kind_playlist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: item.uri.clone() })), mut v)
             }
         }
@@ -704,7 +709,7 @@ priv fn draw_nav_row(ix: u64, title: str, subtitle: str, kind_label: str, image:
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
     let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted) })
     let text_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 80.0 }
-    let label = "${title}, ${subtitle}"
+    let label = if subtitle.len() > 0u64 { "${title}, ${subtitle}" } else { title.clone() }
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
         v.on_click(move msg)
         v.describe_label(label)
@@ -712,8 +717,10 @@ priv fn draw_nav_row(ix: u64, title: str, subtitle: str, kind_label: str, image:
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
             let fitted = design.fit_text(mut v, title, title_font, text_w)
             v.text_box("title", fitted, .Fill, .Hug, title_st)
-            let fitted_sub = design.fit_text(mut v, subtitle, sub_font, text_w)
-            v.text_box("subtitle", fitted_sub, .Fill, .Hug, sub_st)
+            if subtitle.len() > 0u64 {
+                let fitted_sub = design.fit_text(mut v, subtitle, sub_font, text_w)
+                v.text_box("subtitle", fitted_sub, .Fill, .Hug, sub_st)
+            }
         }
         v.text_box("kind", kind_label, .Fixed { pt: KIND_COL_W }, .Hug, kind_st)
     }
