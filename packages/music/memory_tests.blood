@@ -290,7 +290,7 @@ test "in-memory account, player, settings, cache, secrets and host services answ
             assert ev is .Loaded { outcome: .Ok(p), .. } && p.setup_done
         }
         let base = music.demo.preferences()
-        let wanted = music.Preferences { volume: 250u8, cache_limit_mb: 1u64, theme: .Dark, ..base }
+        let wanted = music.Preferences { volume: 250u8, cache_limit_mb: 1u64, theme: .Dark, ..base.clone() }
         let _ = music.Settings.save(owner, wanted)
         let saved_events = music.Settings.poll(8u64)
         assert saved_events.len() == 1u64
@@ -301,6 +301,15 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         for ev in music.Settings.poll(8u64) {
             assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.theme is .Dark
         }
+        // Window placement survives sanitizing when it fits, is clamped when it does not, and
+        // loses `window_placed` when the size was out of range or the position is absurd.
+        let placed = music.Preferences { window_x: 120i32, window_y: -40i32, window_w: 1200u32, window_h: 800u32, window_placed: true, ..base.clone() }
+        let kept = music.Preferences.sanitized(placed)
+        assert kept.window_x == 120i32 && kept.window_y == -40i32 && kept.window_w == 1200u32 && kept.window_h == 800u32 && kept.window_placed
+        let fixed = music.Preferences.sanitized(music.Preferences { window_w: 200u32, window_h: 99_999u32, window_placed: true, ..base.clone() })
+        assert fixed.window_w == 880u32 && fixed.window_h == 16_384u32 && !fixed.window_placed
+        let absurd = music.Preferences.sanitized(music.Preferences { window_x: 90_000i32, window_placed: true, ..base.clone() })
+        assert absurd.window_x == 90_000i32 && !absurd.window_placed
 
         // Library cache: demo snapshot present, clear, then store stamps version and time.
         let _ = music.LibraryCache.load(owner)

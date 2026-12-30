@@ -33,6 +33,13 @@ pub struct Preferences {
     /// False until the first-run guide reaches the library.
     pub setup_done: bool = false
     pub setup_step: SetupStep = .Account
+    /// Top-left of the window on the virtual desktop in physical pixels.
+    pub window_x: i32 = 0
+    pub window_y: i32 = 0
+    pub window_w: u32 = 1120
+    pub window_h: u32 = 720
+    /// False until a window position has been saved; x and y are meaningless while false.
+    pub window_placed: bool = false
 }
 
 /// Preferences for a fresh install.
@@ -41,11 +48,19 @@ pub fn Preferences.defaults() -> Preferences {
 }
 
 /// Clamps values that must stay in range, so reading a hand-edited file cannot produce a
-/// nonsensical volume or cache limit.
+/// nonsensical volume, cache limit or window. The window size is pulled into 880..=16384 by
+/// 560..=16384, and `window_placed` is cleared when the saved size was out of range or the
+/// position lies outside -32768..=32767 on either axis, so the app picks a default position on a
+/// screen that exists.
 pub fn Preferences.sanitized(s: Preferences) -> Preferences {
     let volume = if s.volume > 100u8 { 100u8 } else { s.volume }
     let cache = std.num.clamp<u64>(s.cache_limit_mb, 64u64, 16_384u64)
-    Preferences { volume, cache_limit_mb: cache, ..s.clone() }
+    let size_ok = s.window_w >= 880u32 && s.window_w <= 16_384u32 && s.window_h >= 560u32 && s.window_h <= 16_384u32
+    let width = std.num.clamp<u32>(s.window_w, 880u32, 16_384u32)
+    let height = std.num.clamp<u32>(s.window_h, 560u32, 16_384u32)
+    let position_ok = s.window_x >= -32_768i32 && s.window_x <= 32_767i32 && s.window_y >= -32_768i32 && s.window_y <= 32_767i32
+    let placed = s.window_placed && size_ok && position_ok
+    Preferences { volume, cache_limit_mb: cache, window_w: width, window_h: height, window_placed: placed, ..s.clone() }
 }
 
 /// The last known library, kept on disk so the window can show something at once. Liked
