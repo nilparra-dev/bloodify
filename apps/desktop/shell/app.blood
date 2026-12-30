@@ -811,6 +811,142 @@ priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, pla
     })
 }
 
+/// Frame time above this is counted in `--timings` summaries as over budget.
+pub const SLOW_FRAME_MS: f32 = 16.7
+
+/// Frame samples collected between periodic `--timings` summaries.
+pub const TIMING_FRAME_WINDOW: u64 = 120
+
+/// A frame slower than this prints one immediate `--timings: slow` line per summary window.
+const TIMING_SLOW_NOTICE_MS: f32 = SLOW_FRAME_MS * 2.0
+const TIMING_SAMPLE_MAX: u64 = 256
+
+/// Summary of a batch of frame durations in milliseconds.
+@derive(Copy, Eq, Show)
+pub struct FrameSummary {
+    pub count: u64
+    pub avg_ms: f32
+    pub p95_ms: f32
+    pub max_ms: f32
+    pub over_budget: u64
+}
+
+/// Summarizes frame durations without heap allocation: average, nearest-rank 95th percentile
+/// (rounded up), maximum and count above [[SLOW_FRAME_MS]]. Samples past 256 are ignored.
+@budget(max_heap_allocs: 0)
+pub fn summarize_frame_ms(samples: [f32]) -> FrameSummary {
+    let n = std.num.min<u64>(samples.len, TIMING_SAMPLE_MAX)
+    if n == 0u64 {
+        return FrameSummary { count: 0u64, avg_ms: 0.0, p95_ms: 0.0, max_ms: 0.0, over_budget: 0u64 }
+    }
+    let sorted: [f32; 256] = [0.0; 256]
+    let sum: f64 = 0.0
+    let max_ms: f32 = 0.0
+    let over: u64 = 0u64
+    for i in 0..n {
+        let ms = samples[i]
+        sorted[i] = ms
+        sum += ms.to_f64()
+        if ms > max_ms { max_ms = ms }
+        if ms > SLOW_FRAME_MS { over += 1u64 }
+    }
+    let i = 1u64
+    while i < n {
+        let value = sorted[i]
+        let j = i
+        while j > 0u64 && sorted[j - 1u64] > value {
+            sorted[j] = sorted[j - 1u64]
+            j -= 1u64
+        }
+        sorted[j] = value
+        i += 1u64
+    }
+    let rank = (n * 95u64 + 99u64) / 100u64
+    let at = if rank == 0u64 { 0u64 } else { rank - 1u64 }
+    let p95 = if at < n { sorted[at] } else { sorted[n - 1u64] }
+    FrameSummary {
+        count: n
+        avg_ms: (sum / n.to_f64()).to_f32()
+        p95_ms: p95
+        max_ms
+        over_budget: over
+    }
+}
+
+/// Milliseconds between two `std.perf.now_ns` timestamps.
+pub fn elapsed_ms(start_ns: u64, end_ns: u64) -> f32 {
+    if end_ns <= start_ns { return 0.0 }
+    ((end_ns - start_ns).to_f64() / 1_000_000.0).to_f32()
+}
+
+/// Formats a duration with one decimal place, e.g. `12.4ms`.
+pub fn format_ms(ms: f32) -> str {
+    let safe = if std.f32.is_finite(ms) && ms > 0.0 { ms } else { 0.0 }
+    let tenths = (safe.to_f64() * 10.0 + 0.5).to_u64()
+    "${tenths / 10u64}.${tenths % 10u64}ms"
+}
+
+/// Prints one bounded startup timing step, e.g. `timings: fonts 18.4ms`.
+pub fn print_timing(step: str, ms: f32) needs { std.sys.Stdio } {
+    let line = "timings: $step ${format_ms(ms)}\n"
+    let _ = std.sys.Stdio.write_out(line) ?? ()
+}
+
+/// Prints a frame summary in one line.
+pub fn print_frame_summary(samples: [f32]) needs { std.sys.Stdio } {
+    let s = summarize_frame_ms(samples)
+    if s.count == 0u64 { return }
+    let line = "timings: frames n=${s.count} avg=${format_ms(s.avg_ms)} p95=${format_ms(s.p95_ms)} max=${format_ms(s.max_ms)} over16.7=${s.over_budget}\n"
+    let _ = std.sys.Stdio.write_out(line) ?? ()
+}
+
+priv fn print_slow_frame(ms: f32, frame: u64) needs { std.sys.Stdio } {
+    let line = "timings: slow frame ${frame} ${format_ms(ms)}\n"
+    let _ = std.sys.Stdio.write_out(line) ?? ()
+}
+
+/// Running frame-timing state for `--timings`. When disabled it holds no samples and `record`
+/// returns before touching the clock or allocating.
+pub struct FrameLog {
+    pub enabled: bool
+    samples: Vec<f32> = []
+    pub frames: u64 = 0u64
+    slow_noticed: bool = false
+}
+
+pub fn FrameLog.new(enabled: bool) -> FrameLog {
+    FrameLog { enabled }
+}
+
+/// Records one frame duration, printing a slow-frame line and a periodic summary as needed.
+pub fn FrameLog.record(mut log: FrameLog, ms: f32) needs { std.sys.Stdio } {
+    if !log.enabled { return }
+    log.frames += 1u64
+    log.samples.push(ms)
+    if ms > TIMING_SLOW_NOTICE_MS && !log.slow_noticed {
+        log.slow_noticed = true
+        print_slow_frame(ms, log.frames)
+    }
+    if log.samples.len() >= TIMING_FRAME_WINDOW {
+        print_frame_summary(log.samples.view_of())
+        log.samples.clear()
+        log.slow_noticed = false
+    }
+}
+
+/// Prints the final partial frame window on exit.
+pub fn FrameLog.finish(mut log: FrameLog) needs { std.sys.Stdio } {
+    if !log.enabled { return }
+    if !log.samples.is_empty() { print_frame_summary(log.samples.view_of()) }
+    log.samples.clear()
+}
+
+/// Runs the desktop window until it closes or quits, without `--timings`.
+pub fn launch(live: bool) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
+    launch_with_timings(live, false, std.perf.now_ns())
+}
+
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
 ///
@@ -821,14 +957,14 @@ priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, pla
 /// 3. Build the state and submit only the two requests the first frame uses (preferences and
 ///    the cached library); the player snapshot queries start after the first frame.
 /// 4. Run the first turn, which declares and opens the window, draws and presents the first frame.
-/// 5. After that frame: start the live player queries, mark the install healthy, send the first
-///    updater tick and show the tray on the next loop pass. The cached library answer is pumped
-///    by the 16 ms pump timer so the second frame shows the sidebar and page.
+/// 5. After that frame: print its timing, start the live player queries, mark the install healthy,
+///    send the first updater tick and show the tray on the next loop pass. The cached library
+///    answer is pumped by the 16 ms pump timer so the second frame shows the sidebar and page.
 /// 6. While the window is hidden to the tray, its 250 ms pump still drains playback, media and tray
 ///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
 ///    uploads wait until the window is visible again.
-pub fn launch(live: bool) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
+pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
     let claimed = false
     if live {
         match music.Desktop.claim_single_instance(music.product.NAME) {
@@ -839,26 +975,39 @@ pub fn launch(live: bool) -> u8
             .Err(_) => {}
         }
     }
+    let fonts_started = std.perf.now_ns()
     let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
     defer runner.close()
     install_app_fonts(mut runner)
+    if timings { print_timing("fonts", elapsed_ms(fonts_started, std.perf.now_ns())) }
+    let state_started = std.perf.now_ns()
     let state = if live { App.new_live() } else { App.new() }
     let tray_ch = std.sync.Channel.new<music.DesktopEvent>(TRAY_EVENT_QUEUE)
     defer std.sync.Channel.release(move tray_ch)
     let tray_generation: u64 = 0u64
     let last_wall_ns: i64 = std.time.wall_ns()
     let registry = ImageRegistry.new()
+    let timing = FrameLog.new(timings)
+    if timings { print_timing("state", elapsed_ms(state_started, std.perf.now_ns())) }
     let healthy_marked = false
     let first_frame_done = false
     while runner.next(
         mut state,
         declare,
-        draw,
-
+        { win, s, mut v => {
+            if timing.enabled {
+                let drawn_at = std.perf.now_ns()
+                draw(win, s, mut v)
+                timing.record(elapsed_ms(drawn_at, std.perf.now_ns()))
+            } else {
+                draw(win, s, mut v)
+            }
+        } },
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
     ) {
         if !first_frame_done {
             first_frame_done = true
+            if timings { print_timing("first-frame", elapsed_ms(started_ns, std.perf.now_ns())) }
             if live {
                 request_player_snapshots(mut state)
             }
@@ -997,6 +1146,7 @@ pub fn launch(live: bool) -> u8
         last_wall_ns = now_wall_ns
     }
 
+    timing.finish()
     if state.placement.visible && observe_window(runner) is .Some(geometry) {
         if !geometry_matches_prefs(state.preferences, geometry) {
             state.preferences.window_x = geometry.x
