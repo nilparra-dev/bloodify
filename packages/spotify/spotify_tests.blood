@@ -100,13 +100,6 @@ priv fn test_stored_secret() -> Option<StoredTokens> needs { music.Secrets } {
     }
 }
 
-priv fn test_has_value(xs: Vec<str>, want: str) -> bool {
-    for x in xs {
-        if x == want { return true }
-    }
-    false
-}
-
 test "PKCE helpers build an authorize URL with the minimal scopes" {
     let entropy = Vec.filled<u8>(64u64, 7u8)
     let verifier = verifier_from_entropy(entropy.view_of())

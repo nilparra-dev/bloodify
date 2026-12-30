@@ -503,20 +503,7 @@ test "apply waits while playing and defers until the next launch" {
     }
 }
 
-test "apply plan cleans up on health and restores the previous version on failure" {
-    assert post_probe_plan(true, true, false) is .Healthy
-    assert post_probe_plan(true, false, false) is .Healthy
-    assert post_probe_plan(false, true, true) is .RollbackWithInstaller
-    assert post_probe_plan(false, false, true) is .RollbackWithExe
-    assert post_probe_plan(false, false, false) is .RollbackUnavailable
-
-    let healthy = cleanup_plan(true, false)
-    assert healthy.remove_pending && healthy.remove_healthy && healthy.remove_staged && healthy.remove_script
-    assert healthy.remove_backup_exe && healthy.promote_installer && healthy.launch_app
-    let rolled_back = cleanup_plan(false, true)
-    assert rolled_back.remove_pending && rolled_back.remove_healthy && rolled_back.remove_staged && rolled_back.remove_script
-    assert rolled_back.remove_backup_exe && !rolled_back.promote_installer && rolled_back.launch_app
-
+test "helper script carries paths, probe flag and installer hash" {
     let script = helper_script()
     assert script.contains("/VERYSILENT") && script.contains("/NORESTART") && script.contains("/SUPPRESSMSGBOXES") && script.contains("/CLOSEAPPLICATIONS")
     assert script.contains("--update-probe") == false // passed as a parameter, never interpolated
@@ -565,10 +552,8 @@ test "mark healthy writes the running version and startup apply skips without a 
         set_root("C:\\updates-healthy-test")
         assert mark_healthy() is .Ok(())
         let paths = paths_from_env()
-        match read_healthy(paths) {
-            .Some(marker) => assert marker.version == music.product.VERSION,
-            .None => assert false
-        }
+        let healthy_text = read_small_text(paths.healthy_file, SMALL_FILE_MAX_BYTES) ?? ""
+        assert healthy_text.contains("\"version\":\"${music.product.VERSION}\"") || healthy_text.contains("\"version\": \"${music.product.VERSION}\"")
         assert apply_pending_on_startup() is .None
 
         // A pending update that is not newer than this build is discarded instead of downgrading.

@@ -14,7 +14,6 @@ pub const HTTP_MAX_HEADER_BLOB_BYTES: u64 = 64u64 * 1024u64
 pub const HTTP_MAX_REQ_BODY_BYTES: u64 = 8u64 * 1024u64 * 1024u64
 pub const HTTP_MAX_TIMEOUT_MS: u64 = 300_000u64
 pub const HTTP_MAX_RESPONSE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
-const HTTP_MAX_WORKER_TIMEOUT_MS: u32 = 250u32
 
 priv struct HttpPayload {
     method: str = ""

@@ -136,17 +136,6 @@ pub fn play_pause_intent(playback: music.Playback) -> PlayerIntent {
     if playback.status == .Playing { PlayerIntent.Pause } else { PlayerIntent.Play }
 }
 
-/// Maps one media key to the player command it asks for.
-pub fn media_action(event: music.DesktopEvent, playback: music.Playback) -> Option<SystemAction> {
-    match event {
-        .MediaPlayPause => .Some(SystemAction.Player(play_pause_intent(playback))),
-        .MediaNext => .Some(SystemAction.Player(PlayerIntent.SkipNext)),
-        .MediaPrevious => .Some(SystemAction.Player(PlayerIntent.SkipPrev)),
-        .MediaStop => if playback.status == .Playing { .Some(SystemAction.Player(PlayerIntent.Pause)) } else { .None },
-        .TrayCommand { .. } | .SecondInstance => .None
-    }
-}
-
 /// Maps a tray command id to the action it asks for, matching [[TRAY_ID_PLAY_PAUSE]] and friends.
 pub fn tray_action(id: str, playback: music.Playback) -> Option<SystemAction> {
     if id == TRAY_ID_NOW_PLAYING { .Some(SystemAction.OpenWindow) }

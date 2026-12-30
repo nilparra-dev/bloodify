@@ -409,15 +409,6 @@ priv fn j_bool(c: std.json.Cursor, key: str) -> Option<bool> {
     got
 }
 
-priv fn j_u64(c: std.json.Cursor, key: str) -> Option<u64> {
-    let got: Option<u64> = try {
-        c.opt_u64(key)?
-    } catch {
-        std.json.Bad { .. } => .None
-    }
-    got
-}
-
 priv fn j_key(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
     let got: Option<std.json.Cursor> = try {
         c.opt_field(key)?

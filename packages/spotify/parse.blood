@@ -351,7 +351,7 @@ priv fn parse_token_grant(bytes: [u8]) -> Result<TokenGrant, music.Problem> {
     .Ok(TokenGrant {
         access_token: access
         refresh_token: j_str(c, "refresh_token")
-        expires_in_s: j_u64(c, "expires_in", 3600u64)
+        expires_in_s: j_u64(c, "expires_in", DEFAULT_EXPIRES_IN_S)
         scope: j_str(c, "scope")
     })
 }

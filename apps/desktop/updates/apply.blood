@@ -5,9 +5,6 @@ namespace desktop.updates
 /// Seconds the helper waits for the new app's probe to write its health marker or exit 0.
 pub const PROBE_TIMEOUT_SECONDS: u64 = 45u64
 
-/// Installer flags used for both installing the new version and restoring the previous one.
-pub const INSTALLER_SILENT_FLAGS: [str; 4] = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"]
-
 /// The command-line flag a probe launch carries.
 pub const PROBE_FLAG: str = "--update-probe"
 
@@ -33,64 +30,6 @@ pub fn is_update_probe() -> bool needs { std.sys.Env } {
 pub fn mark_healthy() -> Result<(), music.Problem> needs { std.sys.Fs, std.sys.Env } {
     let paths = paths_from_env()
     write_healthy(paths, music.product.VERSION)
-}
-
-/// What to do after the new version either became healthy or did not.
-@derive(Copy, Eq, Show)
-pub enum PostProbe {
-    /// The new version is healthy; promote its installer as the next rollback copy and open the app.
-    Healthy
-    /// Re-run the previous installer silently, then open the restored app.
-    RollbackWithInstaller
-    /// Restore the saved previous executable, then open it.
-    RollbackWithExe
-    /// No rollback copy exists; report the failure and leave rollback to the user.
-    RollbackUnavailable
-}
-
-/// Chooses the rollback path from what was saved before installing. A previous installer is
-/// preferred; a copied previous executable is the fallback when this was the first update.
-priv fn post_probe_plan(healthy: bool, has_installer_backup: bool, has_exe_backup: bool) -> PostProbe {
-    if healthy { return .Healthy }
-    if has_installer_backup { return .RollbackWithInstaller }
-    if has_exe_backup { return .RollbackWithExe }
-    .RollbackUnavailable
-}
-
-/// Which files the helper removes, promotes and which app it relaunches after an attempt.
-@derive(Copy, Eq, Show)
-pub struct CleanupPlan {
-    pub remove_pending: bool
-    pub remove_healthy: bool
-    pub remove_staged: bool
-    pub remove_script: bool
-    pub remove_backup_exe: bool
-    pub promote_installer: bool
-    pub launch_app: bool
-}
-
-/// Cleanup after a healthy update (or a rollback attempt that restored an app).
-priv fn cleanup_plan(healthy: bool, restored: bool) -> CleanupPlan {
-    if healthy {
-        return CleanupPlan {
-            remove_pending: true
-            remove_healthy: true
-            remove_staged: true
-            remove_script: true
-            remove_backup_exe: true
-            promote_installer: true
-            launch_app: true
-        }
-    }
-    CleanupPlan {
-        remove_pending: true
-        remove_healthy: true
-        remove_staged: true
-        remove_script: true
-        remove_backup_exe: restored
-        promote_installer: false
-        launch_app: restored
-    }
 }
 
 /// Arguments passed to `powershell.exe -File` for the apply helper. Kept pure so tests can check

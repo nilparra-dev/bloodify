@@ -337,17 +337,4 @@ priv fn write_healthy(paths: UpdatePaths, version: str) -> Result<(), music.Prob
     write_text_atomic(paths.healthy_file, text, SMALL_FILE_MAX_BYTES)
 }
 
-/// Reads the health marker, if present and valid.
-priv fn read_healthy(paths: UpdatePaths) -> Option<HealthyMarker> needs { std.sys.Fs } {
-    let text = match read_small_text(paths.healthy_file, SMALL_FILE_MAX_BYTES) {
-        .Some(t) => t
-        .None => return .None
-    }
-    let raw: HealthyMarker = try {
-        std.json.decode<HealthyMarker>(text)?
-    } catch {
-        std.json.Bad { .. } => return .None
-    }
-    if parse_semver(raw.version) is .None { return .None }
-    .Some(raw)
-}
+

@@ -49,15 +49,6 @@ priv fn j_bool(c: std.json.Cursor, key: str, fallback: bool) -> bool {
     got ?? fallback
 }
 
-priv fn j_cursor_str(c: std.json.Cursor) -> str {
-    let got: Option<str> = try {
-        .Some(c.as_str()?)
-    } catch {
-        std.json.Bad { .. } => .None
-    }
-    got ?? ""
-}
-
 priv fn j_cursor_u64(c: std.json.Cursor) -> Option<u64> {
     let got: Option<u64> = try {
         .Some(c.as_u64()?)
@@ -72,16 +63,6 @@ priv fn j_cursor_bool(c: std.json.Cursor) -> Option<bool> {
         .Some(c.as_bool()?)
     } catch {
         std.json.Bad { .. } => .None
-    }
-    got
-}
-
-priv fn j_is_null(c: std.json.Cursor) -> bool {
-    let got: bool = try {
-        c.as_null()?
-        true
-    } catch {
-        std.json.Bad { .. } => false
     }
     got
 }
