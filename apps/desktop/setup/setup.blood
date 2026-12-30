@@ -194,11 +194,14 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     match msg {
         .Page(page) => match page {
             .Entered { owner: page_owner, route } => {
-                let _ = route
-                state.owner = page_owner
-                state.active = true
-                reset_state(mut state)
-                requests += begin_load(mut state, owner)
+                if route is .Setup {
+                    state.owner = page_owner
+                    state.active = true
+                    reset_state(mut state)
+                    requests += begin_load(mut state, owner)
+                } else {
+                    state.active = false
+                }
             }
             .Left => {
                 state.active = false
