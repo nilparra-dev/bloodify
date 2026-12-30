@@ -263,8 +263,23 @@ priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 
 /// Shared refresh entry: a failed refresh fails every other queued catalog request with the
 /// same problem, so waiters share the outcome instead of each hitting the token endpoint.
-priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
-    let res = refresh_tokens(mut ctx, ticket)
+/// `used` is the access token the caller found too old. Only one worker refreshes at a time:
+/// Spotify can replace the refresh token, and a second exchange with the old one would end the
+/// session. A worker that waited finds another access token and uses it.
+priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64, used: str) -> TokenResult needs { std.sys.Clock, music.Wake } {
+    loop {
+        if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) { return .Cancelled }
+        let mine = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
+            if st.refreshing { return false }
+            st.refreshing = true
+            true
+        })
+        if mine { break }
+        sleep_ms(2u64)
+    }
+    let current = snapshot_tokens(ctx.state)
+    let res = if current.access_token.len() > 0u64 && current.access_token != used { TokenResult.Ok("") } else { refresh_tokens(mut ctx, ticket) }
+    std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.refreshing = false })
     match res {
         .Ok(t) => .Ok(t)
         .Problem(p) => {
@@ -287,7 +302,7 @@ priv fn ensure_access_token(mut ctx: WorkerCtx, ticket: u64) -> TokenResult need
         }
         return .Problem(music.Problem.SessionExpired)
     }
-    match refresh_shared(mut ctx, ticket) {
+    match refresh_shared(mut ctx, ticket, tokens.access_token) {
         .Ok(_) => {
             let refreshed = snapshot_tokens(ctx.state)
             if refreshed.access_token.len() == 0u64 {
@@ -342,7 +357,7 @@ priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: s
         }
         if response.status == 401u16 && needs_auth && !retried {
             retried = true
-            match refresh_shared(mut ctx, ticket) {
+            match refresh_shared(mut ctx, ticket, token) {
                 .Ok(_) => continue
                 .Problem(p) => return .Problem(p)
                 .Cancelled => return .Cancelled

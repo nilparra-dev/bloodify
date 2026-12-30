@@ -7,8 +7,18 @@ namespace spotify
 priv struct Runtime {
     state: std.sync.Shared<std.sync.Mutex<CoreState>>
     jobs: std.sync.Sink<Job>
+    /// Jobs that [[can_read_aside]] allows, shared by the readers.
+    reads: std.sync.Channel<Job>
     host_ops: std.sync.Channel<HostOp>
     worker: Option<std.sys.Thread<()>>
+    readers: Vec<std.sys.Thread<()>>
+}
+
+/// What one reader thread receives.
+priv struct ReaderArg {
+    recv: std.sync.Receiver<Job>
+    host_sink: std.sync.Sink<HostOp>
+    state: std.sync.Shared<std.sync.Mutex<CoreState>>
 }
 
 priv fn release_spawn_arg(move arg: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) {
@@ -24,14 +34,31 @@ priv fn start_runtime() -> Runtime needs { std.sys.Threads, std.sys.Net, std.sys
     let jobs = job_ch.sink()
     let host_ops = std.sync.Channel.new<HostOp>(HOST_QUEUE_CAP)
     let host_sink = host_ops.sink()
+    let reads = std.sync.Channel.new<Job>(JOB_QUEUE_CAP)
+    let readers: Vec<std.sys.Thread<()>> = []
+    std.sync.Channel.with_receiver(reads, { recv =>
+        for i in 0..READERS {
+            let arg = ReaderArg { recv: std.sync.Receiver.share(recv), host_sink: host_ops.sink(), state: state.share() }
+            match std.sys.Thread.spawn(move arg, reader_main) {
+                .Ok(handle) => readers.push(handle)
+                .Err(err) => {
+                    let std.sys.Thread.SpawnError { arg: returned, error: _ } = move err
+                    let ReaderArg { recv: r, host_sink: h, state: s } = move returned
+                    std.sync.Receiver.release(move r)
+                    std.sync.Sink.release(move h)
+                    std.sync.Shared.release_mutex(move s)
+                }
+            }
+        }
+    })
     let args = (job_ch, host_sink, state.share())
     match std.sys.Thread.spawn(args, worker_main) {
-        .Ok(handle) => Runtime { state, jobs, host_ops, worker: .Some(handle) }
+        .Ok(handle) => Runtime { state, jobs, reads, host_ops, worker: .Some(handle), readers }
         .Err(err) => {
             let std.sys.Thread.SpawnError { arg, error } = move err
             let _ = error
             release_spawn_arg(move arg)
-            Runtime { state, jobs, host_ops, worker: .None }
+            Runtime { state, jobs, reads, host_ops, worker: .None, readers }
         }
     }
 }
@@ -41,9 +68,12 @@ priv fn join_worker(move handle: std.sys.Thread<()>) {
 }
 
 priv fn stop_runtime(move rt: Runtime) {
-    let Runtime { state, jobs, host_ops, worker } = move rt
+    let Runtime { state, jobs, reads, host_ops, worker, readers } = move rt
     std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.shutdown = true })
     std.sync.Sink.release(move jobs)
+    std.sync.Channel.close(reads)
+    for handle in move readers { join_worker(move handle) }
+    std.sync.Channel.release(move reads)
     match move worker {
         .Some(handle) => join_worker(move handle)
         .None => ()
@@ -140,7 +170,9 @@ priv fn send_account_job(runtime: Runtime, ticket: u64, move job: Job) {
     }
 }
 
-priv fn submit_catalog(runtime: Runtime, owner: music.OwnerId, move job: CatalogJob) -> music.RequestId {
+priv fn submit_catalog(runtime: Runtime, owner: music.OwnerId, move job: CatalogJob) -> music.RequestId needs { std.sys.Clock } {
+    let now_ms = now_wall_ms()
+    let aside = std.sync.Shared.with_mutex<CoreState, bool>(runtime.state, |mut st: CoreState| -> bool { can_read_aside(st, job, now_ms) }) && runtime.readers.len() > 0u64
     let req = music.new_request(owner)
     let key = catalog_key(job.clone())
     let kind = PendingKind.Catalog(job.clone())
@@ -159,7 +191,8 @@ priv fn submit_catalog(runtime: Runtime, owner: music.OwnerId, move job: Catalog
     let joined = joined_ticket.0
     let ticket = joined_ticket.1
     if joined { return req }
-    let sent = runtime.jobs.try_send(Job.Catalog { ticket, job: job.clone() })
+    let queued = Job.Catalog { ticket, job: job.clone() }
+    let sent = if aside { runtime.reads.try_send(queued) } else { runtime.jobs.try_send(queued) }
     match sent {
         .Ok(()) => ()
         .Err(.Full { item }) => {

@@ -48,7 +48,9 @@ and loopback HTTP.
 ## How it is built and owned
 
 - **Http.** `Http.send` validates the request, reserves one of 16 C slots and queues a job on a
-  channel with a fixed pool of four Blood worker threads. A worker runs WinHTTP synchronously;
+  channel with a fixed pool of eight Blood worker threads. All requests share one WinHTTP session with
+  HTTP/2, so a host that answered before needs no new TCP and TLS handshake. A GET that fails on a kept
+  connection is sent once more. A worker runs WinHTTP synchronously;
   a small watchdog thread closes the active request handle at the total deadline. `Http.cancel`
   closes the active WinHTTP handle from any thread and marks the slot cancelled. An answer is
   sent on the caller's sink unless the request was cancelled; the worker never blocks the
@@ -121,7 +123,7 @@ and loopback HTTP.
   `ButtonPressed` maps Play/Pause, Stop, Next and Previous to `DesktopEvent`; when SMTC is not
   available the hidden window registers global media hotkeys instead.
 - **Threads at exit.** Each layer that starts threads keeps their handles and joins them on
-  teardown. HTTP teardown closes the job queue, cancels every active request, joins the four
+  teardown. HTTP teardown closes the job queue, cancels every active request, joins the
   workers and drops any queued sinks. Process teardown refuses new starts, terminates every
   job, closes the queue and joins the workers. Desktop's hidden window thread lives for the
   process lifetime.

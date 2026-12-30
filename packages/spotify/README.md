@@ -19,11 +19,15 @@ The package declares `caps: [.Net, .Clock, .Scheduler]`: `.Net` and `.Clock` cov
 
 Service calls run on the UI thread inside `on`. Every call returns a `RequestId` at once and only takes a short state lock and, where needed, pushes a job into the bounded job queue (256). It never waits for the network.
 
-The layer starts one dedicated OS worker thread with `std.sys.Thread.spawn`. The worker owns the job channel and processes one upstream request at a time (concurrency limit 1). It also polls an active sign-in callback listener on a 25 ms timeout slice. When the layer is dropped, `stop_runtime` sets the shutdown flag, closes the job queue, joins the worker, drains pending host operations and releases the shared state. The worker closes the callback socket on every exit path.
+The layer starts one worker and three readers (`READERS`) with `std.sys.Thread.spawn`. The worker owns the job channel and runs one job at a time, in order. A read goes to the readers instead when `can_read_aside` allows it: the tokens are loaded and valid, and no change or account job is waiting that the read should see. A change or account job first waits for the reads submitted before it, so nothing answers later with older data. Playback jobs change nothing a read answers and wait for nobody.
 
-Two bounded queues sit between the worker and `poll`:
+Only one thread refreshes the tokens (`CoreState.refreshing`), because Spotify can replace the refresh token and a second exchange with the old one would end the session. A thread that waited finds the new access token and uses it.
 
-- The job queue (256) carries submitted work to the worker.
+The worker also polls an active sign-in callback listener on a 25 ms timeout slice. When the layer is dropped, `stop_runtime` sets the shutdown flag, closes both job queues, joins the threads, drains pending host operations and releases the shared state. The worker closes the callback socket on every exit path.
+
+Bounded queues sit between the threads and `poll`:
+
+- The job queue and the read queue (256 each) carry submitted work.
 - The host queue (128) carries calls the worker cannot make itself.
 
 Each service has its own bounded result queue (256, matching `music.memory.MEMORY_QUEUE_LIMIT`). `poll(max)` drains at most `max` answers for its service and also runs queued host calls.
@@ -38,7 +42,7 @@ Calls that must touch `music.Http`, `music.Secrets`, `music.Hashing` or `music.D
 - `Secrets.read`, `Secrets.save`, `Secrets.delete` and `Desktop.open_url` are short synchronous calls. They run in `poll` when the UI pumps.
 - `Account.sign_in` computes the random verifier, state and SHA-256 challenge before queueing the job, because those hashing calls are also non-shareable.
 
-This means the background pump must keep running while a request is outstanding and after `Session.SigningIn { url }` is delivered until sign-in finishes with `Active` or a `Problem`, because the code exchange needs a host call to `Http.send`. The shell's adaptive pump covers both cases: it ticks at 16 ms while requests are tracked, at 50 ms while the visible window is signing in, and at 250 ms while the window is hidden in the tray. Marking `Http`, `Secrets`, `Hashing` and `Desktop` as `shareable` in `music` would remove this constraint and let the worker call them directly.
+This means the background pump must keep running while a request is outstanding and after `Session.SigningIn { url }` is delivered until sign-in finishes with `Active` or a `Problem`, because the code exchange needs a host call to `Http.send`. The shell's adaptive pump covers both cases: it ticks at 16 ms while requests are tracked, at 50 ms while the visible window is signing in, and whenever a worker calls `music.Wake.notify()`. Marking `Http`, `Secrets`, `Hashing` and `Desktop` as `shareable` in `music` would remove this constraint and let the worker call them directly.
 
 ## Sign-in
 
@@ -77,4 +81,4 @@ Parsers treat responses as untrusted: missing and null fields fall back to defau
 
 ## Tests
 
-`spotify_tests.blood` has seven native tests: PKCE helpers and the authorize URL, token response parsing and rotation shape, defensive catalog parsing including local tracks and page caps, HTTP and transport problem mapping including both `Retry-After` forms, duplicate joins and cancellation with queued-answer dropping and the gate, and two live-layer tests over a scripted fake `Http` layer covering session restore/sign-out, duplicate page joining, proactive refresh, `403` mapping and `401` refresh-and-retry with a rotated refresh token. They use `std.sys.Clock.Fixed`, the in-memory Music layers and no network or sleeps.
+`spotify_tests.blood` has eleven native tests, among them one where several reads meet an expired token together: PKCE helpers and the authorize URL, token response parsing and rotation shape, defensive catalog parsing including local tracks and page caps, HTTP and transport problem mapping including both `Retry-After` forms, duplicate joins and cancellation with queued-answer dropping and the gate, and two live-layer tests over a scripted fake `Http` layer covering session restore/sign-out, duplicate page joining, proactive refresh, `403` mapping and `401` refresh-and-retry with a rotated refresh token. They use `std.sys.Clock.Fixed`, the in-memory Music layers and no network or sleeps.

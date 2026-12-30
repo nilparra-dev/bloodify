@@ -1,9 +1,53 @@
 /// Account jobs: session loading, PKCE sign-in callback and sign-out.
 namespace spotify
 
+/// Waits until the reads submitted before `ticket` have answered, so a change or an account job
+/// keeps its place in the order and no read answers later with what was there before it.
+priv fn wait_for_reads(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Clock } {
+    while !is_shutdown(ctx.state) {
+        let waiting = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool { has_earlier_read(st, ticket) })
+        if !waiting { return }
+        sleep_ms(2u64)
+    }
+}
+
+/// Entry of a reader: runs the reads that may go beside other work.
+priv fn reader_main(move arg: ReaderArg) -> () needs { std.sys.Net, std.sys.Clock, music.Wake } {
+    let ReaderArg { recv, host_sink, state } = move arg
+    let ctx = new_worker_ctx(move state, move host_sink)
+    loop {
+        let got: std.Result<Job, std.sync.ChannelClosed> = try std.sync.Receiver.recv(recv)
+        match move got {
+            .Ok(job) => {
+                if is_shutdown(ctx.state) { break }
+                handle_job(mut ctx, job.clone())
+                music.Wake.notify()
+            }
+            .Err(_) => break
+        }
+    }
+    drop_worker_ctx(move ctx)
+    std.sync.Receiver.release(move recv)
+}
+
+priv fn new_worker_ctx(move state: std.sync.Shared<std.sync.Mutex<CoreState>>, move host_sink: std.sync.Sink<HostOp>) -> WorkerCtx {
+    WorkerCtx {
+        state
+        host_sink
+        listener: .None
+        listener_ticket: 0u64
+        deadline_ms: 0u64
+        sign_in_state: ""
+        sign_in_verifier: ""
+        sign_in_redirect: ""
+        sign_in_client_id: ""
+    }
+}
+
 priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     match move job {
         .Catalog { ticket, job: cj } => {
+            if !cj.is_read() && !cj.is_playback() { wait_for_reads(mut ctx, ticket) }
             let result = run_catalog_job(mut ctx, ticket, cj.clone())
             match result {
                 .Value(value) => finish_catalog_ok(ctx.state, ticket, cj, value)
@@ -11,9 +55,15 @@ priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.s
                 .Cancelled => ()
             }
         }
-        .Session { ticket, client_id } => run_session_job(mut ctx, ticket, client_id)
+        .Session { ticket, client_id } => {
+            wait_for_reads(mut ctx, ticket)
+            run_session_job(mut ctx, ticket, client_id)
+        }
         .SignIn { ticket, client_id, verifier, state_token, challenge } => start_sign_in(mut ctx, ticket, client_id, verifier, state_token, challenge)
-        .SignOut { ticket } => run_sign_out_job(mut ctx, ticket)
+        .SignOut { ticket } => {
+            wait_for_reads(mut ctx, ticket)
+            run_sign_out_job(mut ctx, ticket)
+        }
     }
 }
 
@@ -493,17 +543,7 @@ priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std
 /// layer drops and closes the job channel.
 pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) -> () needs { std.sys.Net, std.sys.Clock, music.Wake } {
     let (jobs, host_sink, state) = args
-    let ctx = WorkerCtx {
-        state
-        host_sink
-        listener: .None
-        listener_ticket: 0u64
-        deadline_ms: 0u64
-        sign_in_state: ""
-        sign_in_verifier: ""
-        sign_in_redirect: ""
-        sign_in_client_id: ""
-    }
+    let ctx = new_worker_ctx(move state, move host_sink)
     let running = true
     while running {
         if is_shutdown(ctx.state) { break }

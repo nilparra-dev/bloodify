@@ -455,20 +455,41 @@ typedef struct WhHttpRun {
     size_t max_bytes;
 } WhHttpRun;
 
+static INIT_ONCE g_session_once = INIT_ONCE_STATIC_INIT;
+static HINTERNET g_session = NULL;
+
+static BOOL CALLBACK http_open_session(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once;
+    (void)param;
+    (void)context;
+    HINTERNET session = WinHttpOpen(L"Bloodify/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0u);
+    if (session == NULL) {
+        session = WinHttpOpen(L"Bloodify/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                              WINHTTP_NO_PROXY_BYPASS, 0u);
+    }
+    if (session == NULL) return FALSE;
+    DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+    (void)WinHttpSetOption(session, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, (DWORD)sizeof(http2));
+    g_session = session;
+    return TRUE;
+}
+
+/// The one session of the process. WinHTTP keeps open connections per session, so a request to a
+/// host that answered before skips the TCP and TLS handshakes. It is closed when the process ends.
+static HINTERNET http_session(void) {
+    return InitOnceExecuteOnce(&g_session_once, http_open_session, NULL, NULL) ? g_session : NULL;
+}
+
 static uint32_t http_run(WhHttpRun *run) {
     uint32_t reason = 0u;
     if (http_abort_reason(run->slot, &reason)) return reason;
 
-    DWORD access = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-    HINTERNET hsess = WinHttpOpen(L"Bloodify/1.0", access, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0u);
-    if (hsess == NULL) {
-        hsess = WinHttpOpen(L"Bloodify/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                            WINHTTP_NO_PROXY_BYPASS, 0u);
-    }
+    HINTERNET hsess = http_session();
     if (hsess == NULL) return http_outcome_for(run->slot) == WH_HTTP_CANCELLED ? WH_HTTP_CANCELLED : WH_HTTP_NETWORK;
 
     int tmo = (int)run->timeout_ms;
-    (void)WinHttpSetTimeouts(hsess, tmo, tmo, tmo, tmo);
+    bool retried = false;
 
     uint32_t outcome = WH_HTTP_OK;
     char prev_host[256] = {0};
@@ -627,6 +648,7 @@ static uint32_t http_run(WhHttpRun *run) {
             break;
         }
 
+        (void)WinHttpSetTimeouts(hreq, tmo, tmo, tmo, tmo);
         DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
         (void)WinHttpSetOption(hreq, WINHTTP_OPTION_DISABLE_FEATURE, &disable, (DWORD)sizeof(disable));
         DWORD autologon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
@@ -682,6 +704,13 @@ static uint32_t http_run(WhHttpRun *run) {
                 outcome = reason;
             } else if (err == ERROR_WINHTTP_TIMEOUT) {
                 outcome = WH_HTTP_TIMEOUT;
+            } else if (!retried && strcmp(run->method, "GET") == 0 &&
+                       (err == ERROR_WINHTTP_CONNECTION_ERROR || err == ERROR_WINHTTP_RESEND_REQUEST)) {
+                // A kept connection can be dead, for example after the PC slept. Ask once more on
+                // a new one, without counting it as a redirect.
+                retried = true;
+                hop--;
+                continue;
             } else {
                 outcome = WH_HTTP_NETWORK;
             }
@@ -935,7 +964,6 @@ static uint32_t http_run(WhHttpRun *run) {
         break;
     }
 
-    if (hsess != NULL) (void)WinHttpCloseHandle(hsess);
     if (outcome == WH_HTTP_OK) {
         if (http_abort_reason(run->slot, &reason)) outcome = reason;
     }
