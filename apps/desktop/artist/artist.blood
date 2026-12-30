@@ -221,12 +221,17 @@ priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32
     let album = state.albums[raw]
     let art_url = artwork_url(album.artwork, 64u64)
     let image = state.art.image_for_url(art_url)
+    let row_id = v.scope_id().index(raw)
     let row_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SPACE_2, 0.0)
+        focus_for: row_id
     })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)

@@ -151,20 +151,12 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let caption_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let error_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let row_st = v.style(ui.Style {
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(pal.hover)
-        pressed_bg: .Some(pal.raised_strong)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_2, 0.0)
-    })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let subtitle_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
     let row_title = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let row_subtitle = v.style(ui.Style { font: subtitle_font, color: .Some(pal.text_muted) })
     let row_title_dim = v.style(ui.Style { font: title_font, color: .Some(pal.text_faint) })
     let styles = ListStyles {
-        row: row_st
         title: row_title
         subtitle: row_subtitle
         title_dim: row_title_dim
@@ -336,7 +328,6 @@ priv fn draw_create_dialog(state: State, pal: design.Palette, caption: ui.StyleI
 }
 
 priv struct ListStyles {
-    row: ui.StyleId
     title: ui.StyleId
     subtitle: ui.StyleId
     title_dim: ui.StyleId
@@ -350,11 +341,23 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
     let title_font = styles.title_font
     let subtitle_font = styles.subtitle_font
     let text_w = if inner_w > 80.0 { inner_w - 80.0 } else { 80.0 }
+    let row_id = v.scope_id().index(view_ix)
+    let row_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(pal.hover)
+        pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_2, 0.0)
+        focus_for: row_id
+    })
     if state.tab == TAB_LIKED && raw == LIKED_ENTRY {
         let tile_st = v.style(ui.Style { bg: .Some(pal.raised), radius: design.ARTWORK_RADIUS_SM })
         let liked_title = desktop.text.library_liked_title()
         let liked_label = "${liked_title}, ${desktop.text.song_count(state.liked_meta.total)}"
-        v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
+        v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
             v.on_click(desktop.Msg.Library(Msg.OpenRow(LIKED_ENTRY)))
             v.describe_label(liked_label)
             v.stack("liked_tile", ui.Box { w: .Fixed { pt: design.ARTWORK_ROW_SIZE }, h: .Fixed { pt: design.ARTWORK_ROW_SIZE }, style: tile_st }, |mut v| {
@@ -381,7 +384,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let label = "${item.name}, ${sub_text}"
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
             let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
-            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
+            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
@@ -400,7 +403,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let label = if sub_text.len() > 0u64 { "${item.name}, ${sub_text}" } else { item.name.clone() }
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
             let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
-            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
+            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
@@ -419,7 +422,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let label = "${item.name}, ${sub_text}"
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
             let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
-            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
+            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
@@ -438,7 +441,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
             let sub = design.fit_text(mut v, item.artist_names, subtitle_font, styles.text_w)
             let title_style = if item.is_playable() { styles.title } else { styles.title_dim }
-            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
+            v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
