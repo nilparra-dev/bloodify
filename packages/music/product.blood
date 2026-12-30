@@ -5,6 +5,9 @@ namespace music.product
 /// The name shown to the user and reported to Spotify as the Soloist device.
 pub const NAME: str = "Bloodify"
 
+/// The app version shown in settings. Kept equal to `apps/desktop/package.blood`.
+pub const VERSION: str = "0.1.0"
+
 /// Windows AppUserModelID used for taskbar grouping, notifications and the tray.
 pub const APP_ID: str = "Bloodify.Desktop"
 
