@@ -474,9 +474,14 @@ test "the bar rests on the last song until the player has one" {
         let song = music.demo.track(9u64)
         let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: ready_playback(song) })), ctx, mut cmds)
         assert !state.resting && state.playback.item is .Some(now) && now.uri == song.uri
-        // An empty player later on does not bring the old song back.
+        // An empty player later on does not bring the old song back, and closes the cover preview.
+        state.preview_open = true
         let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: music.Playback {} })), ctx, mut cmds)
         assert !state.resting && state.playback.item is .None
+        assert !state.preview_open
+        // With no song there is no cover to preview.
+        let _ = desktop.player.on(mut state, .Preview(true), ctx, mut cmds)
+        assert !state.preview_open
         cmds.drain { move _eff => () }
     }
 }

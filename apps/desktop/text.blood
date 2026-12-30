@@ -98,7 +98,6 @@ pub fn player_unknown_artist() -> str { "Unknown artist" }
 
 pub fn player_mute() -> str { "Mute" }
 pub fn player_unmute() -> str { "Turn sound back on" }
-pub fn player_expand() -> str { "Open the now playing screen" }
 pub fn player_collapse() -> str { "Close the now playing screen" }
 pub fn player_go_album() -> str { "Open the album" }
 pub fn player_go_artist() -> str { "Open the artist" }

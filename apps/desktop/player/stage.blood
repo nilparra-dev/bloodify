@@ -1,5 +1,6 @@
 /// The now playing screen: the cover, large, over the colour it has most of. It comes up from the
-/// player bar with a click on the small cover or by dragging it, and goes back the same way.
+/// player bar by dragging the small cover, and goes back the same way. A click on the small cover
+/// opens a smaller preview above the bar instead.
 namespace desktop.player
 
 /// Size the large cover is decoded at.
@@ -27,32 +28,112 @@ pub fn stage_amount(state: State, mut v: ui.View<desktop.Msg>) -> f32 {
 }
 
 /// Turns a drag of a cover into messages. `from` is where the screen starts: 0 closed, 1 open.
-/// `taps` makes a press without movement open or close it.
-priv fn drag_msg(ev: ui.DragEvent, from: f32, win_h: f32, taps: bool) -> Option<desktop.Msg> {
+/// `taps` makes a press without movement open the cover preview from the bar or close the screen.
+priv fn drag_msg(ev: ui.DragEvent, from: f32, win_h: f32, taps: bool, preview_open: bool) -> Option<desktop.Msg> {
     if ev.kind is .Cancel { return .Some(desktop.Msg.Player(Msg.Drop(from))) }
     let moved = ev.y - ev.start_y
     if std.f32.abs(moved) < DRAG_SLOP {
         // The toolkit sends no click from something that can be dragged, so a press that stays put
         // is one here. A drag that came back to its start is not.
-        return if ev.kind is .End && taps { .Some(desktop.Msg.Player(Msg.Expand(from < 0.5))) } else { .None }
+        if ev.kind is .End && taps {
+            return .Some(desktop.Msg.Player(if from < 0.5 { Msg.Preview(!preview_open) } else { Msg.Expand(false) }))
+        }
+        return .None
     }
     let amount = ui.clamp01(from - moved / (win_h * DRAG_SPAN))
     .Some(desktop.Msg.Player(if ev.kind is .End { Msg.Drop(amount) } else { Msg.Lift(amount) }))
 }
 
-/// The small cover in the player bar: a click or a pull upwards opens the screen.
+/// The small cover in the player bar: a click opens the cover preview above it, and a pull
+/// upwards opens the now playing screen.
 priv fn draw_bar_cover(state: State, spec: design.ArtworkSpec, pal: design.Palette, win_h: f32, mut v: ui.View<desktop.Msg>) {
     let id = v.scope_id().child("art")
     let over = v.is_hovered(id)
     let from = if state.expanded { 1.0 } else { 0.0 }
     let glyph: design.Icon = if state.expanded { .ChevronDown } else { .ChevronUp }
-    let label = if state.expanded { desktop.text.player_collapse() } else { desktop.text.player_expand() }
+    let label = if state.expanded { desktop.text.player_collapse() } else { desktop.text.viewer_open() }
+    let tap = if state.expanded { desktop.Msg.Player(Msg.Expand(false)) } else { desktop.Msg.Player(Msg.Preview(!state.preview_open)) }
     let st = v.style(ui.Style { radius: design.ARTWORK_RADIUS_SM, focus_for: pal.focus_target(id) })
     v.stack("art", ui.Box { w: .Fixed { pt: spec.size }, h: .Fixed { pt: spec.size }, style: st }) { mut v =>
-        v.on_click(desktop.Msg.Player(Msg.Expand(!state.expanded)))
-        v.on_drag(|ev| drag_msg(ev, from, win_h, state.lift is .None))
+        v.on_click(tap)
+        v.on_drag(|ev| drag_msg(ev, from, win_h, state.lift is .None, state.preview_open))
         v.describe_label(label)
         design.artwork(mut v, "cover", design.ArtworkSpec { size: spec.size, image: spec.image, glyph: if over { .Some(glyph) } else { .None } }, pal)
+    }
+}
+
+/// Draws the card above the bottom-left cover: the cover, the song, its artist, its album and where
+/// it plays from. A click outside, on the cover or Escape closes it.
+pub fn draw_cover_preview(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    if !state.preview_open { return }
+    let .Some(track) = state.playback.item else { return }
+    let close = desktop.Msg.Player(Msg.Preview(false))
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()), fade_exit: true, transition: .Curve(design.OVERLAY_SPRING) })
+    v.stack("cover_preview", ui.Box { w: .Fill, h: .Fill, style: layer_st }) { mut v =>
+        let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(close.clone())
+        v.decorative()
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.col("layer", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Start
+            justify: .End
+            pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_2, right: design.SPACE_2, bottom: design.PLAYER_BAR_H + design.SPACE_2 }
+        }) { mut v =>
+            let panel_st = v.style(ui.Style {
+                bg: .Some(pal.raised)
+                border_w: pal.hair
+                border: .Some(pal.border_strong)
+                radius: design.RADIUS_XL
+                pad: ui.Insets.all(design.SPACE_3)
+                shadow_blur: design.SHADOW_BLUR
+                shadow_dy: design.SHADOW_DY
+                shadow_alpha: design.SHADOW_ALPHA
+                enter_dy: design.OVERLAY_RISE
+                transition: .Curve(design.OVERLAY_SPRING)
+            })
+            v.col("panel", ui.Box { w: .Hug, h: .Hug, style: panel_st, gap: design.SPACE_3 }) { mut v =>
+                let image = if state.big_image is .Some(_) { state.big_image } else { state.art_image }
+                v.stack("cover", ui.Box { w: .Fixed { pt: design.COVER_PREVIEW_SIZE }, h: .Fixed { pt: design.COVER_PREVIEW_SIZE } }) { mut v =>
+                    v.on_click(close.clone())
+                    v.describe_label(desktop.text.viewer_close())
+                    design.artwork(mut v, "art", design.ArtworkSpec { size: design.COVER_PREVIEW_SIZE, large: true, image, label: desktop.text.viewer_cover(track.name) }, pal)
+                }
+                draw_preview_text(state, track, pal, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_preview_text(state: State, track: music.Track, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let from_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+    let title_font = design.font(design.TYPE_TITLE, design.WEIGHT_BOLD)
+    let artist_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let album_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let from_st = v.style(ui.Style { font: from_font, color: .Some(pal.text_muted) })
+    let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
+    let artist_st = v.style(ui.Style { font: artist_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
+    let album_st = v.style(ui.Style { font: album_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
+    let text_w = design.COVER_PREVIEW_SIZE
+    v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: design.SPACE_1 }) { mut v =>
+        if state.playback.context is .Some(context) && context.name.len() > 0u64 && context.name != track.album_name {
+            let from = desktop.text.player_playing_from(context.name)
+            design.fitted_text_box(mut v, "from", from, from_font, text_w, .Fill, from_st)
+            v.describe_label(from)
+        }
+        design.fitted_text_box(mut v, "title", track.name, title_font, text_w, .Fill, title_st)
+        v.describe_label(track.name)
+        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+        design.fitted_text_box(mut v, "artist", artist, artist_font, text_w, .Fill, artist_st)
+        if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
+        v.describe_label(artist)
+        if track.album_name.len() > 0u64 {
+            design.fitted_text_box(mut v, "album", track.album_name, album_font, text_w, .Fill, album_st)
+            if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
+            v.describe_label(track.album_name)
+        }
     }
 }
 
@@ -71,7 +152,7 @@ pub fn draw_stage(state: State, rise: f32, pal: design.Palette, screen: desktop.
             v.row("body", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: design.SPACE_12, pad: ui.Insets.xy(design.SPACE_12, 0.0) }) { mut v =>
                 let image = if state.big_image is .Some(_) { state.big_image } else { state.art_image }
                 v.stack("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
-                    v.on_drag(|ev| drag_msg(ev, 1.0, screen.win_h, false))
+                    v.on_drag(|ev| drag_msg(ev, 1.0, screen.win_h, false, false))
                     design.artwork(mut v, "art", design.ArtworkSpec { size: side, large: true, image, label: desktop.text.viewer_cover(track.name), shadow: true }, pal)
                 }
                 draw_stage_text(state, track, pal, text_w, mut v)

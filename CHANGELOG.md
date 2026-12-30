@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Clicking the small cover in the player bar opens a card above the bottom-left corner with a larger cover, the song, the artist, the album and where it plays from instead of taking over the window. Drag the cover up for the full now playing screen.
+
 ## [0.1.0] - 2026-12-30
 
 The first release of Bloodify, a native Windows desktop player for Spotify Premium written in Blood 0.0.26. This release is ready for supervised testing on a real Windows PC and Spotify account. Live sign-in, playback, the installer and the signed update path have not been exercised end to end yet, as noted below.

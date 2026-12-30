@@ -467,6 +467,8 @@ pub fn header_artwork(win_h: f32) -> f32 {
 
 /// Largest side of a cover opened on its own, and the shadow under a large cover.
 pub const VIEWER_MAX: f32 = 640.0
+/// Side of the cover in the card that opens above the bottom-left player bar cover.
+pub const COVER_PREVIEW_SIZE: f32 = 240.0
 pub const COVER_SHADOW_BLUR: f32 = 40.0
 pub const COVER_SHADOW_DY: f32 = 16.0
 pub const COVER_SHADOW_ALPHA: f32 = 0.45

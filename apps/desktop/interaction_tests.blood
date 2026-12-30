@@ -20,21 +20,51 @@ priv fn click(mut scene: ui.Scene<desktop.Msg>, mut app: desktop.shell.App, x: f
     scene.input_with(mut app, ui.Input.Up { x, y }, shell_draw, update_shell_state)
 }
 
-test "the small cover opens the now playing screen with a click or a pull, and a short pull does not" {
+test "the small cover opens a preview above the bar on a click and the now playing screen on a pull" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
         let shell = ui.FakeShell {}
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
-        let (x, y) = middle(scene, ui.key("root").child("window").child("player_bar").child("now_playing").child("art"))
+        let bar_art = ui.key("root").child("window").child("player_bar").child("now_playing").child("art")
+        let (x, y) = middle(scene, bar_art)
         assert x > 0.0
         click(mut scene, mut app, x, y)
         assert app.player.lift is .None
-        assert app.player.expanded
+        assert app.player.preview_open && !app.player.expanded
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let panel = ui.key("root").child("cover_preview").child("layer").child("panel")
+        let cover = panel.child("cover")
+        let .Some(bar_rect) = scene.rect_of(bar_art) else { assert false; return }
+        let .Some(cover_rect) = scene.rect_of(cover) else { assert false; return }
+        assert cover_rect.w > bar_rect.w && cover_rect.h > bar_rect.h
+        assert cover_rect.x < 100.0
+        assert cover_rect.y + cover_rect.h <= 720.0 - design.PLAYER_BAR_H
+        let .Some(now) = app.player.playback.item else { assert false; return }
+        let meta = panel.child("meta")
+        assert scene.a11y.speak(meta.child("title")).contains(now.name)
+        assert scene.a11y.node(meta.child("artist")) is .Some(_)
+        if now.album_name.len() > 0u64 { assert scene.a11y.speak(meta.child("album")).contains(now.album_name) }
+        // A click on the cover closes it.
+        let (cx, cy) = middle(scene, cover)
+        click(mut scene, mut app, cx, cy)
+        assert !app.player.preview_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        // A click on the bar cover opens it again, and a click outside closes it.
+        click(mut scene, mut app, x, y)
+        assert app.player.preview_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        click(mut scene, mut app, 900.0, 300.0)
+        assert !app.player.preview_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        // Opening it once more and pressing Escape closes it too.
+        click(mut scene, mut app, x, y)
+        assert app.player.preview_open
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, update_shell_state)
-        assert !app.player.expanded
+        assert !app.player.preview_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
 
         let pulls: [(f32, bool); 2] = [(30.0, false), (200.0, true)]
         for (pull, opens) in pulls {
@@ -112,6 +142,9 @@ test "every page fits from the smallest window to a large one" {
             }
             deliver(mut app, desktop.Msg.Player(desktop.player.Msg.Expand(true)))
             check_layout(app, w, h, "Route.now playing")
+            deliver(mut app, desktop.Msg.Player(desktop.player.Msg.Preview(true)))
+            assert app.player.preview_open && !app.player.expanded
+            check_layout(app, w, h, "Route.cover preview")
         }
     }
 }

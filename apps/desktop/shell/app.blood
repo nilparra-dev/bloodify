@@ -758,6 +758,7 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
     s.pages_entered = true
     // A page opened from the now playing screen has to be seen.
     s.player.expanded = false
+    s.player.preview_open = false
     send_entered(mut s, mut cmds)
 }
 
@@ -871,6 +872,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                 }
             })
         }
+        desktop.player.draw_cover_preview(s.player, pal, mut v)
         desktop.player.draw_devices(s.player, pal, mut v)
         desktop.viewer.draw(s.viewer, pal, screen, mut v)
         desktop.palette.draw(s.palette, pal, screen, mut v)
