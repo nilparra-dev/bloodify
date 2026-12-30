@@ -1,68 +1,110 @@
 # Bloodify
 
-Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It opens a window with a library sidebar, a home page for recently played songs and your playlists, a content panel, a player bar and a settings page. It runs on the live Spotify, Soloist, storage and Windows layers, or on the in-memory demo library with `--demo`.
-
-## What it needs
-
-- Windows 10 or 11 on x86-64.
-- Blood 0.0.26, Clang 16 or newer with `lld-link`, and Visual Studio 2022 with the C++ desktop workload and a Windows 10 or 11 SDK. `scripts\toolchain.ps1` finds them (or downloads Blood 0.0.26 into `.toolchain\`) and says what to install when something is missing.
-- For live mode: a Spotify Premium account, your own Spotify developer app registration (client ID), and your own Soloist API key. Demo mode needs none of these.
+Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It gives you your library, playlists, albums, liked songs and artists in one window, with search, a command palette on `Ctrl+K`, a player bar, a queue panel, tray controls, media keys and signed background updates.
 
 Bloodify is not made or endorsed by Spotify.
 
-## Run it live
+To see the app without an account, build it and run the demo library:
 
 ```powershell
 scripts\build.cmd
-build\Bloodify.exe
-```
-
-Soloist is not bundled. The app downloads Spotify's official Windows build on the user's PC and accepts it only when its host and Authenticode signature verify.
-
-First run:
-
-1. Open Settings or Set Up Playback and paste your client ID from the Spotify developer dashboard. Register `http://127.0.0.1:8989/callback` on the app; the app checks the client ID has 32 hexadecimal characters before saving it.
-2. Sign in. The app opens the Spotify authorize page in your browser and catches the callback on `127.0.0.1`.
-3. Open Set Up Playback, paste your Soloist API key from `https://developer.spotify.com/dashboard/soloist`, and pick the Bloodify device in the Spotify app to pair.
-
-The client ID and Soloist key are personal. One Spotify registration works for its owner and up to five invited accounts, so every other user brings their own client ID and key.
-
-The app looks for `assets\fonts` in the current directory, next to `Bloodify.exe`, or one folder above it (the repository root when running from `build\`). Copy `assets\fonts` next to the executable in any packaged build. If the font files are missing, the app falls back to Segoe UI and Consolas.
-
-## Run the demo
-
-```powershell
 build\Bloodify.exe --demo
 ```
 
-`--demo` provides the twelve in-memory layers from `packages/music`: account, catalog, player, preferences, library cache, artwork store, HTTP, secrets, hashing, processes, archives and desktop. No network, credentials or app data files are used, and the updater does not check or touch its files. The sidebar lists 40 invented playlists, Home shows demo recently played songs and playlists, the player bar starts paused on a demo song and answers play, pause, previous and next in memory. `Ctrl+K` opens the command palette and `Queue` toggles the queue panel.
+`--demo` runs on the in-memory services from `packages/music`. It needs no network, Spotify account, credentials or app data files, and the updater never checks or writes anything. The demo sidebar lists 40 invented playlists, Home shows demo recently played songs and playlists, and the player bar starts paused on a demo song and answers play, pause, previous and next in memory.
 
-## Install, updates and releases
+## What you need
 
-`installer\build-installer.ps1` builds a per-user Inno Setup installer into `build\installer\Bloodify-<version>-setup.exe` without administrator rights. It installs `Bloodify.exe`, `assets\fonts`, `app.ico`, notices and the Start menu entries under `%LOCALAPPDATA%\Programs\Bloodify`; user data stays in `%LOCALAPPDATA%\Bloodify`. Uninstalling keeps settings and update state unless it is run with `/VERYSILENT /REMOVEDATA=1`. Optional code signing uses `BLOODIFY_SIGN_CERT_PFX` and `BLOODIFY_SIGN_CERT_PASSWORD`, or `BLOODIFY_SIGNTOOL_CMD`; without a certificate Windows SmartScreen may warn users.
+- Windows 10 or 11 on x86-64.
+- For live use:
+  - A Spotify Premium account. Free accounts cannot play through Soloist.
+  - Your own Spotify developer app client ID from a Personal app. Register the redirect address `http://127.0.0.1:8989/callback`.
+  - Your own Soloist API key from <https://developer.spotify.com/dashboard/soloist>.
+  - The Spotify app on a phone or computer on the same network as this PC, to pair this device.
+  - A web browser for Spotify sign-in and the Spotify developer dashboard.
+- `--demo` needs none of the live items above.
 
-In live mode the app checks the repository's GitHub Releases once a day, also while the window sits idle. It accepts an update only when `update.json` verifies against the public key in `apps\desktop\updates\public_key.blood`, the installer URL is an HTTPS download from this repository's releases, and the installer matches the manifest's size and SHA-256. A verified installer is staged in `%LOCALAPPDATA%\Bloodify\updates\staging` and applied on the next launch by a detached PowerShell helper that runs the installer silently, launches `Bloodify.exe --update-probe` to confirm the new version starts, and rolls back to the previous version if it does not. Demo mode never checks for updates. The private signing key stays outside the repository at `C:\dev\bloodify-secrets\update-signing-key.pem`; the release workflow reads it from the `UPDATE_SIGNING_KEY_PEM` GitHub secret and checks that it matches the built-in public key.
+The client ID and Soloist key are personal. One Spotify Personal app works for its owner and up to five accounts added by hand, so everyone else brings their own client ID and key.
 
-To cut a release, bump `VERSION` in `packages\music\product.blood` and `version` in `apps\desktop\package.blood`, commit, and push a `vX.Y.Z` tag (or run the Release workflow manually). The workflow runs the check and build, builds and optionally signs the installer, signs `update.json`, and creates a **draft** GitHub Release with the installer, `update.json` and `update.json.sig`. Review the draft and publish it; drafts and prereleases are ignored by the updater. See `installer\README.md` and `apps\desktop\updates\README.md`.
+## Install
 
-## Check and build
+Build the app and the per-user installer from the repository root:
 
 ```powershell
-scripts\check.cmd        # blood check, blood lint, fixable-lint dry run, native blood test
-scripts\build.cmd        # builds build\Bloodify.exe and prints its path
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-`scripts\toolchain.ps1` copies an installed Blood 0.0.26 or downloads the Windows archive from GitHub, verifies its SHA-256 (`99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb`), and extracts it into the gitignored `.toolchain\` folder. It then finds Clang 16 or newer and the Visual Studio C++ tools (through `vswhere` or the standard Visual Studio 2022 folders) and loads the vcvars64 environment so native linking works. It never installs a compiler or the C++ tools.
+The installer is written to `build\installer\Bloodify-1.0.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
 
-`build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries; a normal run prints none.
+You can also run `build\Bloodify.exe` straight from the repository after `scripts\build.cmd`. The app looks for `assets\fonts` in the current directory, next to `Bloodify.exe` or one folder above it, and falls back to Segoe UI and Consolas when the files are missing.
 
-CI runs `scripts\check.ps1` on `windows-latest` for every push and pull request.
+There is no code-signing certificate yet, so builds and installers are unsigned. Windows SmartScreen may warn you when you run them. Choose "More info" and "Run anyway" only if you trust the build.
 
-## Layout
+## First run
+
+Live mode opens the guided setup. It walks through three steps, saves your progress after each one, and finishes on your library.
+
+1. **Before you start.** The guide lists what you need: Spotify Premium, a browser, and the Spotify app on the same network as this PC. Select **Get started**.
+2. **Connect your account.**
+   - **Create my own registration.** Open the Spotify developer dashboard with the button, create an app, and add the exact redirect address `http://127.0.0.1:8989/callback`. The page has a copy button for the address. Copy the client ID from the dashboard, paste it into the guide (32 hexadecimal characters), and select **Sign in with Spotify**. Your browser opens Spotify's authorize page. Approve access there and the guide finishes the step by itself.
+   - **Someone shared a client ID with me.** Use this when the app's owner added your Spotify account to their Personal app and sent you the client ID. Paste the client ID, sign in with your own Spotify account, and continue.
+   - If the redirect address is missing from your app, Spotify rejects sign-in. The guide explains what to fix and lets you try again.
+3. **Turn on playback.** Soloist is Spotify's player without a window, and Bloodify downloads the official Windows build from Spotify on your PC. Open the key page, create a Soloist API key, and paste it into the guide. Bloodify passes the key to Soloist on standard input and does not keep it. If the download cannot continue, the guide says what failed and offers a retry. Download progress is indeterminate.
+4. **Choose this device.** Open the Spotify app on a phone or computer on the same network, choose **Connect to a device**, and pick **Bloodify**. The guide notices the pairing and moves on. You can select **Not now** and finish later from **Set Up Playback**.
+5. When the step saves, the app opens your library. If your session expires or playback needs attention later, the app sends you back to the step that needs action.
+
+## Using it
+
+- **Home** shows your recently played songs and your playlists.
+- **Your Library** lists playlists, albums, followed artists and liked songs, with a filter, sorting and a **New playlist** button. Open a playlist, album or liked songs collection to see its songs.
+- **Collections** load songs as you scroll, including a 10,000-song playlist. Double-click a song or press `Enter` to play it in its context. `Ctrl` and `Shift` select several songs. Right-click a song for play, add to queue, save or remove from Liked Songs, add to a playlist, go to the album or artist, remove or reorder it in a playlist you own, and copy its link. You can rename a playlist you own. Removing songs offers Undo. An artist page lists that artist's albums and singles and lets you follow or unfollow them.
+- **Search** finds songs, albums, artists and playlists in groups of ten and loads more on demand. It waits for a pause in typing, cancels the previous request and ignores answers from older queries.
+- **Command palette** on `Ctrl+K` searches your cached library first and adds Spotify results when they arrive. `Up` and `Down` move, `Enter` plays or opens, `Ctrl+Enter` queues the highlighted song, and `Esc` closes and returns focus. It also runs commands: play, pause, next song, shuffle on or off, dark or light theme, follow the Windows theme, open settings, set up playback and sign out.
+- **Player bar** shows artwork, title, artist, a save button for Liked Songs, previous, play/pause, next, a seek bar that jumps on release, shuffle and repeat controls, the queue button, device name and volume. Controls that Soloist cannot use are disabled.
+- **Keyboard shortcuts:** `Space` plays or pauses (it types a space in a text field), `Ctrl+Left` and `Ctrl+Right` change song, and `Ctrl+Up` and `Ctrl+Down` change volume.
+- **Queue** shows the current song, previous songs and what is up next. Spotify shares only the next 10 queue items, so the app cannot show more, reorder or remove them.
+- **Settings** holds appearance (dark, light or follow Windows theme, start with Windows, close to tray), playback status, account sign-in and sign-out, your client ID, artwork cache usage with a clear button, the version and third-party notices. Signing out removes the cached library, artwork and saved Spotify sign-in.
+- **Tray and media keys:** the tray menu shows the current song and offers play/pause, next, open and quit. Closing the window hides it to the tray when **Close to tray** is on. Windows system media controls show the song, artist and artwork and respond to media keys. A second launch focuses the open window. Window size and position are restored against the monitors that exist.
+- **App updates** run in the background in live mode. The app checks this repository's GitHub Releases once a day, accepts only a published release whose `update.json` verifies against the public key built into the app, and checks the installer's size and SHA-256. When an update is staged, the next launch installs it silently. A health probe confirms the new version started, and the helper restores the previous version if it did not. Draft releases and prereleases are never offered, and `--demo` never checks.
+
+## Limits
+
+- Windows 10 and 11 on x86-64 only.
+- Spotify Premium is required. Bloodify checks the client ID format, not your subscription.
+- Every person needs their own Spotify app registration and Soloist API key. A Personal app covers its owner and up to five added accounts.
+- Soloist is not bundled. The app downloads Spotify's official Windows build from Spotify, checks its Authenticode signature, and keeps it in `%LOCALAPPDATA%\Bloodify`. Soloist builds expire 90 days after their build date. The app prepares a fresh build during the last 14 days and asks you to download one if a build expires.
+- Not supported: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
+- Spotify shares only the next 10 queue items.
+- Liked songs are kept in memory only and are not saved in the library cache.
+- Soloist install progress is indeterminate because the download does not report a total size.
+- The installer is unsigned, so Windows SmartScreen may warn you. There is no code-signing certificate yet.
+- GitHub Actions CI and release workflows are configured but blocked on this account until billing is fixed.
+- There is no licence file yet. That is an owner decision still pending.
+- Live sign-in, real Soloist playback, the tray and media keys, installing and uninstalling, and the signed update and rollback path need a real PC, browser and Spotify account. The automated tests use demo and in-memory layers only.
+
+## Development
+
+Prerequisites:
+
+- Blood 0.0.26, pinned in `workspace.blood`.
+- Clang 16 or newer with `lld-link`.
+- Visual Studio 2022 with the C++ desktop workload and a Windows 10 or 11 SDK.
+- Inno Setup 6 to build the installer.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
+scripts\check.cmd        # blood check, lint, fixable-lint dry run and native tests
+scripts\build.cmd        # builds build\Bloodify.exe and prints its path
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+`scripts\toolchain.ps1` finds or downloads Blood 0.0.26 into the gitignored `.toolchain\` folder, verifies its SHA-256 and loads the Visual Studio environment for native linking. It never installs a compiler or the C++ tools. `scripts\check.cmd` must pass before a commit.
+
+`build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries. A normal run prints none.
+
+Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 104 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
+
+Repository layout:
 
 ```text
 apps/desktop/          the program: entry, text, shell and one folder per feature
@@ -73,18 +115,17 @@ packages/spotify/      live Account and Catalog layers over the Spotify Web API
 packages/soloist/      live Player layer for Soloist install, supervision and playback
 packages/storage/      live Settings, LibraryCache and ArtworkStore layers
 packages/windows_host/ live Windows system services, the only package with C sources
-assets/fonts/          Inter and OpenMono files with their licences
+assets/                app icon and bundled fonts with their licences
 installer/             per-user Inno Setup script and build script
-.github/workflows/     CI check and draft release workflow
 scripts/               toolchain, check and build
-docs/architecture.md   packages, contracts, the background path and tests
-THIRD-PARTY-NOTICES.md notices for Switchblade, fonts and bundled Blood packages
+docs/                  architecture and release guide for maintainers
+.github/workflows/     CI check and draft release workflow
 ```
 
-## Limits today
+More detail:
 
-- Live mode has not been run against a real Spotify account, browser sign-in or Soloist process in the automated tests. Those need a real person on a real PC.
-- The tray icon, media keys, system media controls, close to tray, start with Windows, window placement and single instance handling are wired into the shell and need a real desktop session to be verified.
-- Updates, the release workflow and the installer rollback path have not been exercised against a published GitHub Release or a real Windows install. GitHub Actions billing is currently blocked on this account, and without a code-signing certificate Windows SmartScreen may warn users.
-- Podcasts, audiobooks, video, lyrics, downloads and an equalizer are out of scope for 1.0.
-- The repository has no licence file yet.
+- [docs/architecture.md](docs/architecture.md): packages, service contracts, the background path and tests.
+- [docs/releasing.md](docs/releasing.md): cutting a release, the installer, signed updates, rollback and manual publishing.
+- [SECURITY.md](SECURITY.md): supported versions, private reports and how secrets are handled.
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): notices for Switchblade, Inter, OpenMono and bundled Blood packages.
+- [installer/README.md](installer/README.md) and [apps/desktop/updates/README.md](apps/desktop/updates/README.md): installer and updater details.
