@@ -16,7 +16,7 @@ let pal = design.resolve(prefs.theme, windows_is_dark)
 
 ## Tokens
 
-`Palette` holds `backdrop`, `panel`, `card`, `raised`, `selected`, `groove`, `plate`, `track`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text` and `scrim`, the control shadow strength, and the flags `pointer_down` and `keyboard`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `text_faint` is only for placeholders and disabled text; light `text_faint` is `#6e6e6e` (5.1:1 on white, 4.9:1 on the `#fafafa` backdrop). Rows that stay clickable and selectable, such as unplayable collection and library rows, use `text_muted` instead.
+`Palette` holds `backdrop`, `panel`, `card`, `raised`, `selected`, `groove`, `plate`, `track`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `pressed`, `button_edge`, `accent`, `accent_text` and `scrim`, the control shadow strength, and the flags `pointer_down` and `keyboard`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `text_faint` is only for placeholders and disabled text; light `text_faint` is `#6e6e6e` (5.1:1 on white, 4.9:1 on the `#fafafa` backdrop). Rows that stay clickable and selectable, such as unplayable collection and library rows, use `text_muted` instead.
 
 Type uses Inter at sizes `TYPE_XS` (12), `TYPE_CONTROL` (13), `TYPE_BODY` (14), `TYPE_TITLE` (16), `TYPE_HEADING` (20) and `TYPE_DISPLAY` (28), with weights `WEIGHT_REGULAR` (440), `WEIGHT_MEDIUM` (530) and `WEIGHT_BOLD` (670). `font(size, weight)` and `font_aligned(size, weight, align)` pick Inter. `numbers_font(size)` is the only function that picks the numbers face behind the `font_numbers` token.
 
@@ -76,13 +76,13 @@ design.icon(mut v, "liked", .HeartFilled, design.IconSpec {
 
 Every control takes `mut v`, a `key` (stable across frames), a `pal: design.Palette` and messages owned by the caller. Enabled controls:
 
-- draw hover with the palette's `hover` or a shifted fill, and press with `raised_strong` or a deeper shift;
+- draw hover with the palette's `hover` or a shifted fill, and press with a deeper shift. Buttons use `pressed`, or `RAISED_PRESSED` over a raised fill, and primary buttons darken in both states;
 - draw the toolkit focus ring only while the person moves with Tab (`pal.focus_target(id)`), never after a click;
 - sink while held and spring back (`press_amount`);
 - activate on Enter or Space when focused, and on click or accessibility `Activate`;
 - expose a role and name to screen readers (`Button`, `Switch`, `TextField`, `Dialog`, slider range and value).
 
-Disabled variants keep their size and their real control node and name (`Button`, `Switch`), so screen readers still hear what the control is. They draw at `DISABLED_OPACITY`, carry the `ui.DISABLED` flag and are inert: clicks, keys and accessibility activation do nothing. Text that the user reads comes from `apps/desktop/text.blood`. The design package stores no sentences.
+Disabled variants keep their size and their real control node and name (`Button`, `Switch`), so screen readers still hear what the control is. Buttons draw flat with their colours mixed towards the panel, and the other controls draw at `DISABLED_OPACITY`. All of them carry the `ui.DISABLED` flag and are inert: clicks, keys and accessibility activation do nothing. Text that the user reads comes from `apps/desktop/text.blood`. The design package stores no sentences.
 
 ### button
 
@@ -92,7 +92,7 @@ design.button(mut v, "cancel", "Cancel", design.ButtonSpec { kind: .Ghost }, pal
 design.button(mut v, "delete", "Delete playlist", design.ButtonSpec { kind: .Secondary, disabled: true }, pal, .Dismiss)
 ```
 
-`ButtonSpec`: `kind` (`.Primary`, `.Secondary`, `.Ghost`, default `.Secondary`), `size` (`.Sm`, `.Md`, `.Lg`, heights 28, 32, 36), `icon` (`.None` or `.Some(Icon)`), `disabled` and `fill` (fills the parent width). Primary is the blood-red `accent` fill with `on_accent()` text. Use one primary button per view. Delete actions use `.Secondary` or `.Ghost`, name what they remove and offer undo or a confirmation.
+`ButtonSpec`: `kind` (`.Primary`, `.Secondary`, `.Ghost`, default `.Secondary`), `size` (`.Xs`, `.Sm`, `.Md`, `.Lg`, heights 24, 28, 32, 36 and side padding 9, 11, 13, 15), `icon` (`.None` or `.Some(Icon)`), `disabled` and `fill` (fills the parent width). Primary is the blood-red `accent` fill with `on_accent()` text. Use one primary button per view. Delete actions use `.Secondary` or `.Ghost`, name what they remove and offer undo or a confirmation.
 
 ### icon_button
 

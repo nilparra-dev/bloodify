@@ -9,7 +9,7 @@
 - In the player bar, shuffle and repeat sit beside play, the elapsed and total times sit at each end of the seek bar, and volume is at the right edge. The device name shows only when music plays somewhere other than Bloodify.
 - Song lists put the number before the cover, keep every row the same height and start on the same line as the page title. Album pages leave out the repeated cover.
 - Your Library fits its filter, tabs and sorting in two lines. Settings puts each button beside the text it belongs to.
-- Buttons have a hairline edge, a short shadow and, on the red ones, light at the top. They sink when pressed and spring back. Switches and the selected tab slide, slider thumbs grow while held, and dialogs and the command palette rise into place.
+- Buttons have a hairline edge, a short shadow and, on the red ones, light at the top. They sink when pressed and spring back. Grey buttons have a clearer edge and change colour again while held, red ones darken, larger buttons have more room around the text, and disabled ones look disabled in the dark theme. Switches and the selected tab slide, slider thumbs grow while held, and dialogs and the command palette rise into place.
 - Settings groups its options in cards with icons. Every page has a header with a line under it.
 - Tabs and the theme setting share one selector: a light track with the choice on a dark plate, sized to its labels.
 - Search fields have a magnifier, no edge until you type in them, and a button that empties them.
@@ -29,6 +29,7 @@
 - Small text keeps its shape at 125% and 150% scale. Inter now comes in the exact weights of the design, with a finer cut for large titles.
 - Edges are exactly one pixel wide at every scale.
 - Labels are centred in buttons and switches.
+- The heart keeps its shape when you save a song.
 - Borders, hover fills and the dimmed background behind dialogs have the strength the design asks for.
 - The last search result no longer covers the first section heading.
 - Home shows the covers of recently played songs when many arrive at once.

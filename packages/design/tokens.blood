@@ -36,6 +36,10 @@ pub struct Palette {
     pub border: ui.Color
     /// Field and control edges: white or black at 14% over `panel`.
     pub border_strong: ui.Color
+    /// Held fill of a button without a surface: white at 12% in dark, black at 9% in light.
+    pub pressed: ui.Color
+    /// Edge of a raised button: white at 20% in dark, black at 16% in light.
+    pub button_edge: ui.Color
     /// Hover fill: white at 6% in dark, black at 4% in light.
     pub hover: ui.Color
     /// Play button, progress and switches. Blood red.
@@ -89,6 +93,8 @@ pub fn dark() -> Palette {
         text: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
         text_muted: ui.Color.srgb(0xaeu8, 0xaeu8, 0xaeu8, 1.0)
         text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
+        pressed: veil(panel, white, 0.12)
+        button_edge: ui.Color.over_srgb(panel, white, 0.20)
         border: ui.Color.over_srgb(panel, white, 0.08)
         border_strong: ui.Color.over_srgb(panel, white, 0.14)
         hover: veil(panel, white, 0.06)
@@ -118,6 +124,8 @@ pub fn light() -> Palette {
         text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
         text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
         // 5.1:1 on panel white and 4.9:1 on backdrop #fafafa, so placeholders stay readable.
+        pressed: veil(panel, black, 0.09)
+        button_edge: ui.Color.over_srgb(panel, black, 0.16)
         text_faint: ui.Color.srgb(0x6eu8, 0x6eu8, 0x6eu8, 1.0)
         border: ui.Color.over_srgb(panel, black, 0.08)
         border_strong: ui.Color.over_srgb(panel, black, 0.14)
@@ -386,13 +394,19 @@ pub const LOGO_ROUND: f32 = 0.2
 
 /// Room layouts leave for an edge. Edges themselves are drawn [`Palette.hair`] wide.
 pub const BORDER_W: f32 = 1.0
-/// Mix of the text ink over the panel for a disabled icon button.
-pub const DISABLED_INK: f32 = 0.30
-/// Whole-control opacity while disabled.
+/// Mix of the text ink over the surface of a disabled button.
+pub const DISABLED_INK: f32 = 0.36
+/// Accent left in a disabled primary button, and white left in its label.
+pub const DISABLED_FILL: f32 = 0.45
+pub const DISABLED_ON_ACCENT: f32 = 0.70
+/// Whole-control opacity while disabled, for controls other than buttons.
 pub const DISABLED_OPACITY: f32 = 0.45
-/// How far a hover or press shifts a solid fill toward white or black.
-pub const HOVER_ALPHA: f32 = 0.06
-pub const PRESSED_ALPHA: f32 = 0.18
+/// How far a hover or press darkens the accent fill.
+pub const HOVER_ALPHA: f32 = 0.10
+pub const PRESSED_ALPHA: f32 = 0.22
+/// How far a hover or press shifts a raised button towards the text ink.
+pub const RAISED_HOVER: f32 = 0.05
+pub const RAISED_PRESSED: f32 = 0.11
 /// Light at the top edge of an accent surface, fading to nothing at the bottom.
 pub const SHEEN_ALPHA: f32 = 0.16
 
@@ -401,7 +415,13 @@ pub const BUTTON_H_XS: f32 = 24.0 * TEXT_SCALE
 pub const BUTTON_H_SM: f32 = 28.0 * TEXT_SCALE
 pub const BUTTON_H_MD: f32 = 32.0 * TEXT_SCALE
 pub const BUTTON_H_LG: f32 = 36.0 * TEXT_SCALE
-pub const BUTTON_PAD_X: f32 = 12.0
+pub const BUTTON_PAD_XS: f32 = 9.0
+pub const BUTTON_PAD_SM: f32 = 11.0
+pub const BUTTON_PAD_MD: f32 = 13.0
+pub const BUTTON_PAD_LG: f32 = 15.0
+/// Gap between a button's icon and label, and the padding taken off the icon side.
+pub const BUTTON_ICON_GAP: f32 = 6.0
+pub const BUTTON_ICON_TRIM: f32 = 2.0
 /// Height of the box a control's label is drawn in. `ui` centres single-line text only in boxes
 /// up to 2.2 times the type size and pins it to the top of taller ones.
 pub const LABEL_BOX_H: f32 = 20.0 * TEXT_SCALE
