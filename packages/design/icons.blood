@@ -1,0 +1,290 @@
+/// The Bloodify icon set: outline vector icons drawn with `ui.canvas` strokes and triangles at
+/// 16 and 20 px. Music icons and the common interface icons share one 24-unit grid, round caps
+/// and the `@opencode/ui` outline weight.
+namespace design
+
+/// Icon names used across the app.
+@derive(Copy, Eq, Hash, Show)
+pub enum Icon {
+    Play
+    Pause
+    Next
+    Previous
+    Shuffle
+    Repeat
+    RepeatOne
+    Volume
+    Muted
+    Queue
+    Heart
+    HeartFilled
+    Playlist
+    Album
+    Artist
+    Search
+    Settings
+    Home
+    Library
+    Plus
+    Close
+    Check
+    ChevronLeft
+    ChevronRight
+    ChevronDown
+    More
+    Copy
+    Clock
+    Download
+    User
+    Warning
+    Music
+}
+
+/// Size, colour and optional accessible label of one icon. An empty `label` makes the icon
+/// decorative: screen readers skip it. A non-empty label exposes it as an image with that name.
+pub struct IconSpec {
+    pub size: f32 = ICON_SM
+    pub color: ui.Color
+    pub label: str = ""
+}
+
+/// Draws `kind` into the current canvas box. Coordinates are on a 24-unit square scaled to
+/// `size`, so the same paths stay crisp at 16 and 20 px.
+priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
+    let s: f32 = size / 24.0
+    let w: f32 = if size >= ICON_LG { ICON_STROKE_LG } else { ICON_STROKE_SM }
+    let st = ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND }
+    let thick = ui.canvas.StrokeStyle { width: w * 2.2, ink, caps: ui.CAP_ROUND }
+    match kind {
+        .Play => poly(mut c, s, st, [pt(s, 8.0, 5.0), pt(s, 19.0, 12.0), pt(s, 8.0, 19.0), pt(s, 8.0, 5.0)])
+        .Pause => {
+            seg(mut c, s, thick, 9.0, 5.5, 9.0, 18.5)
+            seg(mut c, s, thick, 15.0, 5.5, 15.0, 18.5)
+        }
+        .Next => {
+            poly(mut c, s, st, [pt(s, 5.0, 5.5), pt(s, 14.5, 12.0), pt(s, 5.0, 18.5), pt(s, 5.0, 5.5)])
+            seg(mut c, s, thick, 19.0, 5.5, 19.0, 18.5)
+        }
+        .Previous => {
+            poly(mut c, s, st, [pt(s, 19.0, 5.5), pt(s, 9.5, 12.0), pt(s, 19.0, 18.5), pt(s, 19.0, 5.5)])
+            seg(mut c, s, thick, 5.0, 5.5, 5.0, 18.5)
+        }
+        .Shuffle => {
+            poly(mut c, s, st, [pt(s, 3.5, 7.0), pt(s, 8.0, 7.0), pt(s, 16.0, 17.0), pt(s, 20.5, 17.0)])
+            poly(mut c, s, st, [pt(s, 18.0, 14.5), pt(s, 20.5, 17.0), pt(s, 18.0, 19.5)])
+            poly(mut c, s, st, [pt(s, 3.5, 17.0), pt(s, 8.0, 17.0), pt(s, 16.0, 7.0), pt(s, 20.5, 7.0)])
+            poly(mut c, s, st, [pt(s, 18.0, 4.5), pt(s, 20.5, 7.0), pt(s, 18.0, 9.5)])
+        }
+        .Repeat => {
+            repeat_frame(mut c, s, st)
+        }
+        .RepeatOne => {
+            repeat_frame(mut c, s, st)
+            seg(mut c, s, st, 12.0, 9.5, 12.0, 15.0)
+            seg(mut c, s, st, 10.0, 11.2, 12.0, 9.5)
+        }
+        .Volume => {
+            speaker(mut c, s, st)
+            c.arc(pt(s, 12.0, 12.0), 3.4 * s, -0.85, 0.85, st)
+            c.arc(pt(s, 12.0, 12.0), 6.4 * s, -0.85, 0.85, st)
+        }
+        .Muted => {
+            speaker(mut c, s, st)
+            seg(mut c, s, st, 16.0, 9.0, 21.0, 15.0)
+            seg(mut c, s, st, 21.0, 9.0, 16.0, 15.0)
+        }
+        .Queue => {
+            seg(mut c, s, st, 4.0, 6.0, 14.0, 6.0)
+            seg(mut c, s, st, 4.0, 12.0, 14.0, 12.0)
+            seg(mut c, s, st, 4.0, 18.0, 11.0, 18.0)
+            poly(mut c, s, st, [pt(s, 17.0, 10.0), pt(s, 21.0, 13.0), pt(s, 17.0, 16.0), pt(s, 17.0, 10.0)])
+        }
+        .Heart => heart_outline(mut c, s, st)
+        .HeartFilled => heart_filled(mut c, s, ink)
+        .Playlist => {
+            seg(mut c, s, st, 4.0, 6.0, 15.0, 6.0)
+            seg(mut c, s, st, 4.0, 12.0, 15.0, 12.0)
+            seg(mut c, s, st, 4.0, 18.0, 10.0, 18.0)
+            note(mut c, s, st, 18.0, 17.0, 18.0, 8.0, 21.5, 6.5)
+        }
+        .Album => {
+            ring(mut c, s, st, 12.0, 12.0, 8.8)
+            ring(mut c, s, st, 12.0, 12.0, 2.6)
+        }
+        .Artist => {
+            ring(mut c, s, st, 12.0, 8.0, 3.5)
+            c.arc(pt(s, 12.0, 20.5), 7.0 * s, 3.14159265, 6.2831853, st)
+        }
+        .Search => {
+            ring(mut c, s, st, 10.8, 10.8, 6.4)
+            seg(mut c, s, st, 15.6, 15.6, 20.5, 20.5)
+        }
+        .Settings => {
+            ring(mut c, s, st, 12.0, 12.0, 3.2)
+            ring(mut c, s, st, 12.0, 12.0, 6.4)
+            for i in 0..8u64 {
+                let a: f32 = i.to_f32() * 0.78539816
+                let cx: f32 = std.f32.cos(a)
+                let cy: f32 = std.f32.sin(a)
+                seg(mut c, s, st, 12.0 + cx * 7.0, 12.0 + cy * 7.0, 12.0 + cx * 9.4, 12.0 + cy * 9.4)
+            }
+        }
+        .Home => {
+            poly(mut c, s, st, [pt(s, 3.5, 11.0), pt(s, 12.0, 4.0), pt(s, 20.5, 11.0)])
+            poly(mut c, s, st, [pt(s, 5.8, 9.6), pt(s, 5.8, 20.0), pt(s, 18.2, 20.0), pt(s, 18.2, 9.6)])
+            seg(mut c, s, st, 10.0, 20.0, 10.0, 14.0)
+            seg(mut c, s, st, 10.0, 14.0, 14.0, 14.0)
+            seg(mut c, s, st, 14.0, 14.0, 14.0, 20.0)
+        }
+        .Library => {
+            seg(mut c, s, thick, 5.0, 4.5, 5.0, 19.5)
+            seg(mut c, s, thick, 10.0, 4.5, 10.0, 19.5)
+            seg(mut c, s, thick, 15.2, 4.8, 19.0, 19.2)
+        }
+        .Plus => {
+            seg(mut c, s, st, 12.0, 5.0, 12.0, 19.0)
+            seg(mut c, s, st, 5.0, 12.0, 19.0, 12.0)
+        }
+        .Close => {
+            seg(mut c, s, st, 6.0, 6.0, 18.0, 18.0)
+            seg(mut c, s, st, 18.0, 6.0, 6.0, 18.0)
+        }
+        .Check => poly(mut c, s, st, [pt(s, 5.0, 12.5), pt(s, 10.0, 17.5), pt(s, 19.0, 7.0)])
+        .ChevronLeft => poly(mut c, s, st, [pt(s, 14.5, 6.0), pt(s, 8.5, 12.0), pt(s, 14.5, 18.0)])
+        .ChevronRight => poly(mut c, s, st, [pt(s, 9.5, 6.0), pt(s, 15.5, 12.0), pt(s, 9.5, 18.0)])
+        .ChevronDown => poly(mut c, s, st, [pt(s, 6.0, 9.5), pt(s, 12.0, 15.5), pt(s, 18.0, 9.5)])
+        .More => {
+            let dot = ui.canvas.StrokeStyle { width: w * 1.5, ink, caps: ui.CAP_ROUND }
+            seg(mut c, s, dot, 5.5, 12.0, 5.6, 12.0)
+            seg(mut c, s, dot, 12.0, 12.0, 12.1, 12.0)
+            seg(mut c, s, dot, 18.4, 12.0, 18.5, 12.0)
+        }
+        .Copy => {
+            poly(mut c, s, st, [pt(s, 4.0, 9.0), pt(s, 4.0, 4.0), pt(s, 14.0, 4.0), pt(s, 14.0, 8.0)])
+            poly(mut c, s, st, [pt(s, 8.0, 8.5), pt(s, 19.0, 8.5), pt(s, 19.0, 20.0), pt(s, 8.0, 20.0), pt(s, 8.0, 8.5)])
+        }
+        .Clock => {
+            ring(mut c, s, st, 12.0, 12.0, 8.8)
+            seg(mut c, s, st, 12.0, 12.0, 12.0, 7.0)
+            seg(mut c, s, st, 12.0, 12.0, 16.0, 13.8)
+        }
+        .Download => {
+            seg(mut c, s, st, 12.0, 4.0, 12.0, 15.0)
+            poly(mut c, s, st, [pt(s, 7.5, 10.5), pt(s, 12.0, 15.0), pt(s, 16.5, 10.5)])
+            poly(mut c, s, st, [pt(s, 4.0, 17.0), pt(s, 4.0, 20.0), pt(s, 20.0, 20.0), pt(s, 20.0, 17.0)])
+        }
+        .User => {
+            ring(mut c, s, st, 12.0, 8.0, 3.5)
+            c.arc(pt(s, 12.0, 20.5), 7.0 * s, 3.14159265, 6.2831853, st)
+        }
+        .Warning => {
+            poly(mut c, s, st, [pt(s, 12.0, 4.0), pt(s, 21.0, 19.5), pt(s, 3.0, 19.5), pt(s, 12.0, 4.0)])
+            seg(mut c, s, st, 12.0, 10.0, 12.0, 14.5)
+            seg(mut c, s, thick, 12.0, 17.0, 12.05, 17.0)
+        }
+        .Music => {
+            seg(mut c, s, st, 7.5, 18.0, 7.5, 6.0)
+            seg(mut c, s, st, 7.5, 6.0, 17.5, 4.0)
+            seg(mut c, s, st, 17.5, 4.0, 17.5, 16.0)
+            seg(mut c, s, thick, 6.2, 18.2, 8.8, 18.2)
+            seg(mut c, s, thick, 16.2, 16.2, 18.8, 16.2)
+        }
+    }
+}
+
+priv fn pt(s: f32, x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x * s, y * s)
+}
+
+priv fn seg(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, x1: f32, y1: f32, x2: f32, y2: f32) {
+    c.line(pt(s, x1, y1), pt(s, x2, y2), st)
+}
+
+priv fn poly(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, pts: [ui.canvas.Pt]) {
+    let _ = s
+    for i in 0..(pts.len() - 1u64) {
+        c.line(pts[i], pts[i + 1u64], st)
+    }
+}
+
+/// A three-point open polyline: the first segment, then the second; the closing point is the
+/// same as `pts[0]` when the caller wants a closed shape.
+priv fn poly3(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32) {
+    seg(mut c, s, st, ax, ay, bx, by)
+    seg(mut c, s, st, bx, by, cx, cy)
+}
+
+priv fn ring(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, x: f32, y: f32, r: f32) {
+    c.arc(pt(s, x, y), r * s, 0.0, 6.2831853, st)
+}
+
+priv fn speaker(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
+    seg(mut c, s, st, 4.0, 9.5, 7.5, 9.5)
+    seg(mut c, s, st, 7.5, 9.5, 12.0, 5.5)
+    seg(mut c, s, st, 12.0, 5.5, 12.0, 18.5)
+    seg(mut c, s, st, 12.0, 18.5, 7.5, 14.5)
+    seg(mut c, s, st, 7.5, 14.5, 4.0, 14.5)
+    seg(mut c, s, st, 4.0, 14.5, 4.0, 9.5)
+}
+
+priv fn repeat_frame(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
+    poly3(mut c, s, st, 4.0, 11.0, 4.0, 8.0, 7.0, 5.0)
+    seg(mut c, s, st, 7.0, 5.0, 17.0, 5.0)
+    poly3(mut c, s, st, 14.0, 2.0, 17.0, 5.0, 14.0, 8.0)
+    poly3(mut c, s, st, 20.0, 13.0, 20.0, 16.0, 17.0, 19.0)
+    seg(mut c, s, st, 17.0, 19.0, 7.0, 19.0)
+    poly3(mut c, s, st, 10.0, 22.0, 7.0, 19.0, 10.0, 16.0)
+}
+
+priv fn note(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, hx: f32, hy: f32, sx: f32, sy: f32, fx: f32, fy: f32) {
+    seg(mut c, s, st, hx, hy, sx, sy)
+    seg(mut c, s, st, sx, sy, fx, fy)
+    let dot = ui.canvas.StrokeStyle { width: st.width * 2.0, ink: st.ink, caps: ui.CAP_ROUND }
+    seg(mut c, s, dot, hx - 1.0, hy, hx + 1.0, hy)
+}
+
+priv fn heart_outline(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
+    let bottom = pt(s, 12.0, 20.2)
+    let left_low = pt(s, 3.2, 9.0)
+    let left_top = pt(s, 7.7, 4.2)
+    let cleft = pt(s, 12.0, 7.2)
+    let right_top = pt(s, 16.3, 4.2)
+    let right_low = pt(s, 20.8, 9.0)
+    c.cubic_bezier(bottom, pt(s, 8.4, 17.2), pt(s, 3.2, 13.2), left_low, st)
+    c.cubic_bezier(left_low, pt(s, 3.2, 5.8), pt(s, 5.6, 4.2), left_top, st)
+    c.cubic_bezier(left_top, pt(s, 9.6, 4.2), pt(s, 11.1, 5.4), cleft, st)
+    c.cubic_bezier(cleft, pt(s, 12.9, 5.4), pt(s, 14.4, 4.2), right_top, st)
+    c.cubic_bezier(right_top, pt(s, 18.4, 4.2), pt(s, 20.8, 5.8), right_low, st)
+    c.cubic_bezier(right_low, pt(s, 20.8, 13.2), pt(s, 15.6, 17.2), bottom, st)
+}
+
+priv fn heart_filled(mut c: ui.canvas.Ctx, s: f32, ink: ui.Color) {
+    let outline: [ui.canvas.Pt; 24] = [
+        ui.canvas.Pt.new(12.0, 20.2), ui.canvas.Pt.new(9.6, 18.2), ui.canvas.Pt.new(7.2, 16.2), ui.canvas.Pt.new(5.2, 14.0),
+        ui.canvas.Pt.new(3.9, 12.0), ui.canvas.Pt.new(3.2, 10.0), ui.canvas.Pt.new(3.3, 8.2), ui.canvas.Pt.new(4.2, 6.5),
+        ui.canvas.Pt.new(5.8, 5.3), ui.canvas.Pt.new(7.8, 5.0), ui.canvas.Pt.new(9.5, 5.6), ui.canvas.Pt.new(10.9, 6.8),
+        ui.canvas.Pt.new(12.0, 8.4), ui.canvas.Pt.new(13.1, 6.8), ui.canvas.Pt.new(14.5, 5.6), ui.canvas.Pt.new(16.2, 5.0),
+        ui.canvas.Pt.new(18.2, 5.3), ui.canvas.Pt.new(19.8, 6.5), ui.canvas.Pt.new(20.7, 8.2), ui.canvas.Pt.new(20.8, 10.0),
+        ui.canvas.Pt.new(20.1, 12.0), ui.canvas.Pt.new(18.8, 14.0), ui.canvas.Pt.new(16.8, 16.2), ui.canvas.Pt.new(14.4, 18.2),
+    ]
+    let center = ui.canvas.Pt.new(12.0 * s, 10.8 * s)
+    for i in 0..24u64 {
+        let a = pt(s, outline[i].x, outline[i].y)
+        let b_ix: u64 = (i + 1u64) % 24u64
+        let b = pt(s, outline[b_ix].x, outline[b_ix].y)
+        c.tri_solid(center, a, b, ink, 0u32)
+    }
+}
+
+/// Draws one icon. A non-empty `spec.label` exposes it as an image with that name; otherwise it
+/// is decorative and omitted from the accessibility tree.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, kind: Icon, spec: IconSpec) {
+    let size: f32 = if std.f32.is_finite(spec.size) && spec.size > 0.0 { spec.size } else { ICON_SM }
+    let ink = spec.color
+    v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| paint_icon(mut c, kind, size, ink))
+    if spec.label.len() > 0u64 {
+        v.describe_image(spec.label)
+    } else {
+        v.decorative()
+    }
+}
