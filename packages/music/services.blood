@@ -420,6 +420,9 @@ pub service Archives {
 pub service Desktop {
     /// Opens an `https` URL in the default browser. Other schemes are refused.
     fn open_url(url: str) -> Result<(), Problem>;
+    /// True when Windows is set to use the dark app theme. `ThemeMode.FollowWindows` reads
+    /// this to choose between the dark and light palettes.
+    fn system_prefers_dark() -> bool;
     /// Takes the single-instance lock for `app_id`. Returns `false` when another instance holds
     /// it (after asking that instance to show its window); release with
     /// `release_single_instance`.
