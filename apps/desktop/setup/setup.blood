@@ -920,7 +920,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 }
                 design.error_state(mut v, "setup_failed", spec, pal, .Some(desktop.Msg.Setup(Msg.Reload)))
             }
-            .Ready => draw_ready(state, pal, mut v),
+            .Ready => draw_ready(state, pal, screen.logo, mut v),
         }
     }
 }
@@ -935,7 +935,7 @@ priv fn draw_loading(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     })
 }
 
-priv fn draw_ready(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_ready(state: State, pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     design.scroll_area(mut v, "setup_scroll", 0.0, |mut v| {
         v.row("setup_center", ui.Box {
             w: .Fill
@@ -946,7 +946,7 @@ priv fn draw_ready(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
             v.col("setup_column", ui.Box { w: .Fill, max_w: COLUMN_W, h: .Hug, gap: design.SPACE_4 }, |mut v| {
                 draw_step_progress(state.step, pal, mut v)
                 match state.step {
-                    .Intro => draw_intro(pal, mut v),
+                    .Intro => draw_intro(pal, logo, mut v),
                     .Account => draw_account(state, pal, mut v),
                     .Player => draw_player(state, pal, mut v),
                     .Pairing => draw_pairing(state, pal, mut v),
@@ -1065,8 +1065,9 @@ priv fn draw_progress_bar(mut v: ui.View<desktop.Msg>, key: str, frac: f32, pal:
 
 // --- Intro ---
 
-priv fn draw_intro(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "intro_card", pal, |mut v| {
+        design.logo(mut v, "logo", design.LOGO_LG, logo, pal)
         draw_title(mut v, "title", desktop.text.setup_intro_title(), pal)
         draw_body(mut v, "intro", desktop.text.setup_intro_body(), pal)
         draw_small(mut v, "needs_label", desktop.text.setup_intro_needs_label(), pal)

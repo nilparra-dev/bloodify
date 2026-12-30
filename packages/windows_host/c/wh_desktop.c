@@ -51,7 +51,7 @@ static INIT_ONCE g_host_once = INIT_ONCE_STATIC_INIT;
 static bool g_tray_added = false; // message thread only
 static bool g_tray_v4 = false; // message thread only
 static UINT g_taskbar_msg = 0u; // message thread only
-static HICON g_tray_icon = NULL; // message thread only (shared built-in icon)
+static HICON g_tray_icon = NULL; // message thread only, kept until the process ends
 
 // Single-instance objects.
 static SRWLOCK g_instance_lock = SRWLOCK_INIT;
@@ -96,6 +96,19 @@ static void tray_remove_icon(HWND hwnd) {
     g_tray_v4 = false;
 }
 
+static BOOL CALLBACK first_icon_cb(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR out) {
+    (void)type;
+    *(HICON *)out = (HICON)LoadImageW(module, name, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+    return FALSE;
+}
+
+// The program's own icon at the taskbar's size, or the Windows default when it carries none.
+static HICON tray_icon(void) {
+    HICON icon = NULL;
+    (void)EnumResourceNamesW(GetModuleHandleW(NULL), (LPCWSTR)RT_GROUP_ICON, first_icon_cb, (LONG_PTR)&icon);
+    return icon != NULL ? icon : LoadIconW(NULL, IDI_APPLICATION);
+}
+
 static void tray_apply(HWND hwnd) {
     if (hwnd == NULL) return;
     WhTrayState snapshot;
@@ -104,7 +117,7 @@ static void tray_apply(HWND hwnd) {
     ReleaseSRWLockShared(&g_tray_lock);
 
     if (g_tray_icon == NULL) {
-        g_tray_icon = LoadIconW(NULL, IDI_APPLICATION);
+        g_tray_icon = tray_icon();
     }
     if (!snapshot.visible) {
         tray_remove_icon(hwnd);

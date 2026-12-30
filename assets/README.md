@@ -1,20 +1,25 @@
-# App icon
+# Logo and app icon
 
-The Bloodify mark is a near-white geometric "B" (`#fafafa`) on a Blood red (`#dc1f3a`) rounded tile. It stays away from Spotify's green, circle and waves. The tile and the 30-unit stroke are sized so the letter still reads at 16 px and in the taskbar.
+The logo is a flat "B" set in Anton, in bone (`#f6e9da`) on black, with blood poured over its top edge and running down. It stays away from Spotify's green, circle and waves, and from the Blood language's drop and wordmark. Bloodify is not an official product of either.
 
 | File | Use |
 |---|---|
-| `app.ico` | Source Windows icon with 16, 24, 32, 48, 64, 128 and 256 px entries; copied to `apps/desktop/app.ico` for the executable and used by the installer |
+| `logo/master.png` | The rendered logo at 2048 px; everything else comes from it |
+| `logo/logo.png` | 512 px, shown on the welcome screen and in Settings, and installed with the app |
+| `app.ico` | Windows icon from 16 to 256 px; copied to `apps/desktop/app.ico` for the executable and used by the installer |
 | `app-icon.png` | 256 px PNG for docs |
-| `make-icon.ps1` | Draws both files with `System.Drawing` on Windows PowerShell 5.1 |
+| `make-icon.py` | Makes the three files above from the master |
+| `logo/make-model.py`, `logo/make-render.py` | Model the blood and render the master with FrameForge |
 
-Change the mark in `make-icon.ps1`, then regenerate both files from the repository root:
+From 32 px up the icon is the logo itself. At 16, 20 and 24 px the blood turns to a blur, so `make-icon.py` holds a flat drawing for each of those sizes. After changing the master or a drawing, run from the repository root:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File assets\make-icon.ps1
+python assets\make-icon.py
 ```
 
 Entries up to 128 px are stored as uncompressed 32-bit DIBs with an AND mask, and the 256 px entry is PNG-compressed, which is the standard layout Windows expects in an `.ico` file.
+
+Anton is under the SIL Open Font License. Only its outline is used in the pictures, so the font file is not in the repository; `make-model.py` says where to get it.
 
 # Fonts
 

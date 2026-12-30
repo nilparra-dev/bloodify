@@ -123,7 +123,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                         draw_playback(state, pal, mut v)
                         draw_account(state, pal, mut v)
                         draw_cache(state, pal, mut v)
-                        draw_about(pal, mut v)
+                        draw_about(pal, screen.logo, mut v)
                     }
                 })
             }
@@ -237,9 +237,9 @@ priv fn draw_cache(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
     })
 }
 
-priv fn draw_about(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_about(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     section(mut v, "about", desktop.text.settings_about(), pal, |mut v| {
-        design.card_row(mut v, "version", design.CardRowSpec { title: music.product.NAME.clone(), detail: desktop.text.settings_version() }, pal, |mut _v| {})
+        design.card_row(mut v, "version", design.CardRowSpec { title: music.product.NAME.clone(), detail: desktop.text.settings_version() }, pal, |mut v| { design.logo(mut v, "logo", design.LOGO_SM, logo, pal) })
         design.divider(mut v, "line", pal)
         design.card_row(mut v, "licences", design.CardRowSpec { title: desktop.text.settings_licences_title(), detail: desktop.text.settings_licences_body() }, pal, |mut _v| {})
     })

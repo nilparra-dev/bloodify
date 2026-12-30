@@ -97,6 +97,19 @@ pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palet
     }
 }
 
+/// The app's logo as a rounded tile, `size` points wide. It draws nothing while there is no image and
+/// screen readers skip it, because the app's name is always beside it.
+pub fn logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, image: Option<ui.ImageId>, pal: Palette) {
+    if image is .Some(id) {
+        let st = v.style(ui.Style { radius: size * LOGO_ROUND, border_w: pal.hair, border: .Some(pal.border), clip_children: true })
+        v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }, |mut v| {
+            v.decorative()
+            v.image("image", ui.Size { w: size, h: size }, id)
+            v.decorative()
+        })
+    }
+}
+
 // --- Playing indicator ---
 
 /// Equalizer bars shown beside the playing song. Filled with the active ink (usually

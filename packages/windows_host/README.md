@@ -96,7 +96,7 @@ and loopback HTTP.
   `DesktopEvent.SecondInstance` from `poll_events`.
 - **Tray and events.** `show_tray` parses the menu blob, stores the tooltip/menu (up to 16
   items), starts one hidden message-window thread and shows `Shell_NotifyIconW` with the
-  built-in `IDI_APPLICATION` icon. Left click on the icon selects the first menu item; right
+  program's own icon, or `IDI_APPLICATION` when it has none. Left click on the icon selects the first menu item; right
   click shows the popup menu; both produce `TrayCommand { id }`. Events go into a bounded
   256-entry queue drained by `poll_events(max)`. Tray commands are offered first to the sink
   passed to `show_tray` while it is open; if that sink is closed or full they stay in
@@ -129,7 +129,6 @@ and loopback HTTP.
   `poll_events`; the desktop shell should drain `poll_events` in each pump.
 - `show_tray` returns once the menu is accepted and the refresh is queued; `Shell_NotifyIconW`
   failure in a session without a taskbar is not reported as an error.
-- Tray menus use the built-in application icon. The installed `app.ico` is used for the executable, shortcuts and uninstall entry, not passed to the tray host.
 - `set_start_with_windows` stores only the quoted executable path; no extra arguments.
 
 ## Tests

@@ -1,0 +1,29 @@
+/// The Bloodify logo the pages draw: read from the program's own folder and sized for the screen.
+namespace desktop.shell
+
+/// Logo file, relative to the folder that holds `assets`.
+pub const LOGO_FILE: str = "assets\\logo\\logo.png"
+
+/// Largest logo file and picture accepted.
+const LOGO_MAX_BYTES: u64 = 4_194_304u64
+const LOGO_MAX_PIXELS: u64 = 1_048_576u64
+
+/// The logo under `base` as RGBA pixels, resized to the exact pixels it covers at `scale` so the
+/// window never has to stretch it. Nothing when the file is missing or damaged.
+pub fn read_logo(base: str, scale: f32) -> Option<image.Image> needs { std.sys.Fs } {
+    let bytes = match try std.sys.Fs.read_regular_bounded(std.path.join(base, LOGO_FILE), LOGO_MAX_BYTES) {
+        .Ok(found) => found
+        .Err(_) => return .None
+    }
+    let source = match try image.decode(bytes.view_of(), image.Caps { max_pixels: LOGO_MAX_PIXELS, max_chunks: 256u64 }) {
+        .Ok(found) => found
+        .Err(_) => return .None
+    }
+    let factor = if std.f32.is_finite(scale) && scale > 0.0 { scale } else { 1.0 }
+    let side = std.f32.round(design.LOGO_LG * factor).to_u32()
+    if side == 0u32 || side >= source.w { return .Some(source) }
+    match try image.resize(source, side, side) {
+        .Ok(sized) => .Some(sized)
+        .Err(_) => .None
+    }
+}

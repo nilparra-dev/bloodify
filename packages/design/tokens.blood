@@ -376,6 +376,12 @@ pub const ARTWORK_RADIUS_LG: f32 = 8.0
 pub const ARTWORK_ROW_SIZE: f32 = 36.0
 pub const ARTWORK_HEADER_SIZE: f32 = 160.0
 
+/// The app's logo on the welcome screen and in a settings row, and its corners as a share of its
+/// side.
+pub const LOGO_LG: f32 = 128.0
+pub const LOGO_SM: f32 = 64.0
+pub const LOGO_ROUND: f32 = 0.2
+
 // --- Controls ---
 
 /// Room layouts leave for an edge. Edges themselves are drawn [`Palette.hair`] wide.

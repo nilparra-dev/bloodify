@@ -33,6 +33,9 @@ pub struct App {
     pub notices: Notices
     pub live: bool
     pub windows_dark: bool
+    /// The uploaded logo and the window scale it was made for.
+    pub logo: Option<ui.ImageId>
+    pub logo_scale: f32
     /// The primary mouse button is down, or was until [`PRESS_SHOWN_MS`] ago.
     pub pointer_down: bool
     pub press_token: u64
@@ -95,6 +98,8 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         notices: Notices.new()
         live
         windows_dark
+        logo: .None
+        logo_scale: 0.0
         pointer_down: false
         press_token: 0u64
         keyboard: false
@@ -733,7 +738,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
     let screen = Screen { win_w: s.window_w, win_h: s.window_h }
     let queue_side = s.queue.open && queue_beside(s.window_w)
     // Pages size their columns from the window width, so take off what the queue uses.
-    let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h }
+    let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h, logo: s.logo }
     let notice = current_notice(s)
     let root_style = v.style(ui.Style { bg: .Some(pal.backdrop) })
     let panel_style = v.style(ui.Style { bg: .Some(pal.panel), border_w: pal.hair, border: .Some(pal.border), radius: design.RADIUS_XL, clip_children: true })
@@ -845,6 +850,16 @@ priv fn install_app_fonts(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>)
         .Some(base) => design.install_fonts(mut runner, base)
         .None => design.install_system_fonts(mut runner)
     }
+}
+
+/// Uploads the logo at `scale`. The pages go without it when its file is missing.
+priv fn upload_logo(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, scale: f32) -> Option<ui.ImageId>
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    let .Some(base) = font_base(desktop.updates.current_exe_path()) else { return .None }
+    let .Some(logo) = read_logo(base, scale) else { return .None }
+    let id = ui.ImageId.none()
+    let _ = runner.with_window(ui.app.MAIN, |mut sh| { id = sh.upload_image(logo.pixels.view_of(), logo.w.to_u64(), logo.h.to_u64()) })
+    if id.is_none() { .None } else { .Some(id) }
 }
 
 /// Folder that holds `assets\fonts` for the program at `exe`: its own folder in an installed
@@ -1138,6 +1153,19 @@ pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
                 mut state,
                 ui.app.MAIN,
                 desktop.Msg.Updates(desktop.updates.Msg.Tick),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
+        }
+        // The logo is remade when the window moves to a screen with another scale.
+        if state.placement.visible && state.placement.scale != state.logo_scale {
+            state.logo_scale = state.placement.scale
+            let old = state.logo
+            state.logo = upload_logo(mut runner, state.logo_scale)
+            if old is .Some(id) { let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(id) }) }
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Shell(desktop.ShellMsg.GeometryTick),
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
         }

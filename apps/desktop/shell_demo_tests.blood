@@ -893,6 +893,20 @@ test "bundled fonts are found beside the program and above a build folder" {
     }
 }
 
+test "the logo is made at the exact size the screen needs" {
+    provide { std.sys.MemFs } {
+        assert desktop.shell.read_logo("C:\\App", 1.25) is .None
+        let _ = (try std.sys.Fs.make_dir_all("C:\\App\\assets\\logo"))
+        let side = 512u32
+        let source = image.Image { w: side, h: side, pixels: Vec.filled<u8>(side.to_u64() * side.to_u64() * 4u64, 255u8) }
+        let png = image.png_encode(source)?
+        let _ = (try std.sys.Fs.write(std.path.join("C:\\App", desktop.shell.LOGO_FILE), png))
+        let .Some(logo) = desktop.shell.read_logo("C:\\App", 1.25) else { assert false; return }
+        assert logo.w == 160u32 && logo.h == 160u32
+        assert logo.pixels.len() == 160u64 * 160u64 * 4u64
+    }
+}
+
 test "a click shows its press for a moment and never a focus ring" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()

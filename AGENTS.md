@@ -93,6 +93,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - Do not fade in a panel that takes focus as it opens: `ui` refuses focus to invisible nodes. Fade the backdrop and let the panel rise.
 - `ui.app.Runner.window_handle` is the toolkit's own handle. Native calls need `windows_host.app_window()`.
 - Draw edges `pal.hair` wide, one physical pixel at any scale. `BORDER_W` only reserves room in layouts.
+- The logo comes from `assets/logo/master.png`; `assets/make-icon.py` makes the icon and `logo.png` from it. The shell uploads it at the window's scale and pages read it from `Screen.logo`, drawing it with `design.logo`.
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
 - Every page fills the window. Check a page at 880 and at 1920 points wide.
 - `design.TEXT_SCALE` multiplies type sizes and the fixed heights that hold text through `font`, `font_aligned`, `numbers_font` and `text_scaled`; light `text_faint` is `#6e6e6e` for placeholders and disabled text.

@@ -1,8 +1,10 @@
+<img src="assets/app-icon.png" alt="Bloodify" width="128">
+
 # Bloodify
 
 Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It gives you your library, playlists, albums, liked songs and artists in one window, with search, a command palette on `Ctrl+K`, a player bar, a queue panel, tray controls, media keys and signed background updates.
 
-Bloodify is not made or endorsed by Spotify.
+Bloodify is not made or endorsed by Spotify or by the makers of Blood.
 
 To see the app without an account, build it and run the demo library:
 
@@ -34,7 +36,7 @@ Build the app and the per-user installer from the repository root:
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-The installer is written to `build\installer\Bloodify-1.0.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
+The installer is written to `build\installer\Bloodify-1.0.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the logo, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
 
 You can also run `build\Bloodify.exe` straight from the repository after `scripts\build.cmd`. The app looks for `assets\fonts` next to `Bloodify.exe`, one folder above it or in the current directory, and falls back to Segoe UI and Consolas when the files are missing.
 
@@ -102,7 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries. A normal run prints none.
 
-Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 106 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
+Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 107 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 
 Repository layout:
 
@@ -115,7 +117,7 @@ packages/spotify/      live Account and Catalog layers over the Spotify Web API
 packages/soloist/      live Player layer for Soloist install, supervision and playback
 packages/storage/      live Settings, LibraryCache and ArtworkStore layers
 packages/windows_host/ live Windows system services, the only package with C sources
-assets/                app icon and bundled fonts with their licences
+assets/                logo, app icon and bundled fonts with their licences
 installer/             per-user Inno Setup script and build script
 scripts/               toolchain, check and build
 docs/                  architecture and release guide for maintainers

@@ -16,6 +16,8 @@
 - Settings uses the whole width of the window, and Home shows more playlists per row in large windows.
 - A Quick find field at the top of the sidebar opens the command palette.
 - `--demo` draws covers for its invented albums and playlists.
+- Bloodify has a new logo: a bone-coloured B with blood running down it. It is the app icon, and it shows on the welcome screen and in Settings.
+- The icon beside the clock is Bloodify's own instead of the Windows default.
 
 ### Fixed
 
