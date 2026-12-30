@@ -21,6 +21,7 @@
 - The icon beside the clock is Bloodify's own instead of the Windows default.
 
 - You can approve the player from a phone, so Spotify does not have to be installed on it. Before, phones could not find PCs with many network adapters, such as those of VPNs and virtual machines.
+- Bloodify keeps a log of failures and their reasons in `%LOCALAPPDATA%\Bloodify\bloodify.log`. It never names songs, playlists, searches or accounts.
 
 ### Fixed
 

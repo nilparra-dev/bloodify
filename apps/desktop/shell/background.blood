@@ -146,6 +146,7 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
 /// Updates the shell's notice model, player setup and session flags from every answer, tagged
 /// or not, before the answer is routed. Successful tagged answers clear the offline notice.
 pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
+    app.diagnostics.answer(answer, app.player_setup, app.session)
     match answer {
         .Catalog(ev) => match ev {
             .Playlists { outcome, .. } => observe_outcome(mut app, outcome)

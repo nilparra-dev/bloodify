@@ -134,14 +134,25 @@ priv fn long_secret(token: str) -> bool {
     dots <= 4u64
 }
 
-/// Appends one scrubbed line. When the file would pass `limit_bytes`, the oldest whole lines are
-/// dropped so the file never grows past the limit; a single line longer than the limit is
-/// truncated to the limit. Filesystem failures are ignored: logging never fails its caller.
+/// One line waiting to be written.
+@derive(Eq, Show)
+pub struct LogEntry {
+    pub level: LogLevel
+    pub message: str
+}
+
+/// Appends one scrubbed line. See [[Logger.write_all]].
 pub fn Logger.write(l: Logger, level: LogLevel, message: str) -> () needs { std.sys.Fs, std.sys.Clock } {
-    if l.limit_bytes == 0u64 { return }
-    let safe = redact(message)
-    let text = "${now_ms()} ${level_text(level)} ${safe}\n"
-    let line: Vec<u8> = std.bytes.of_str(text)
+    l.write_all([LogEntry { level, message: message.clone() }])
+}
+
+/// Appends scrubbed lines in one write, each stamped with the PC's local time. When the file would
+/// pass `limit_bytes`, the oldest whole lines are dropped so the file never grows past the limit; a
+/// single line longer than the limit is truncated to the limit. Filesystem failures are ignored:
+/// logging never fails its caller.
+pub fn Logger.write_all(l: Logger, entries: Vec<LogEntry>) -> () needs { std.sys.Fs, std.sys.Clock } {
+    if l.limit_bytes == 0u64 || entries.is_empty() { return }
+    let stamp = local_stamp()
     let content = std.bytes.Bytes.new()
     match try std.sys.Fs.read_regular_bounded(l.path, l.limit_bytes) {
         .Ok(old) => {
@@ -150,32 +161,44 @@ pub fn Logger.write(l: Logger, level: LogLevel, message: str) -> () needs { std.
         }
         .Err(_) => ()
     }
-    content.push_bytes(line.view_of())
-    if line.len() > l.limit_bytes {
-        content.consume(content.len() - l.limit_bytes)
+    for entry in entries {
+        content.push_str("${stamp} ${level_text(entry.level)} ${redact(entry.message)}\n")
     }
-    while content.len() > l.limit_bytes {
+    if content.len() > l.limit_bytes {
         let view = content.view_of()
-        let cut = 0u64
-        let found = for i in 0..view.len() {
+        let cut = content.len() - l.limit_bytes
+        // Start at a whole line, unless one line alone is over the limit.
+        for i in cut - 1u64..view.len() - 1u64 {
             if view[i] == '\n' {
                 cut = i + 1u64
-                break true
+                break
             }
-        } else {
-            false
         }
-        if found && cut > 0u64 {
-            content.consume(cut)
-        } else {
-            content.consume(content.len() - l.limit_bytes)
-        }
+        content.consume(cut)
     }
-    let bytes = content.view_of()
-    let _ = write_atomic(l.path, bytes)
+    let _ = write_atomic(l.path, content.view_of())
 }
 
-/// Writes one scrubbed line to the app log file.
-pub fn log(level: LogLevel, message: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    Logger.app().write(level, message)
+/// The last line of the log, or `.None` when there is no log yet.
+pub fn Logger.last_line(l: Logger) -> Option<str> needs { std.sys.Fs } {
+    let raw = match try std.sys.Fs.read_regular_bounded(l.path, l.limit_bytes) {
+        .Ok(bytes) => std.bytes.Bytes.into_str_lossy(bytes)
+        .Err(_) => return .None
+    }
+    let last: Option<str> = .None
+    for line in raw.split("\n") {
+        if line.trim().len() > 0u64 { last = .Some(line.trim().clone()) }
+    }
+    last
+}
+
+/// `2026-12-30 16:45:02.317` in the PC's time zone, or in UTC with a `Z` when it is not known.
+priv fn local_stamp() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let (when, zone) = match try std.time.local(now) {
+        .Ok(local) => (local, "")
+        .Err(_) => (std.time.utc(now), "Z")
+    }
+    let nanos = std.time.format_civil(when, "%N")
+    "${std.time.format_civil(when, "%F %T")}.${nanos[0..3]}${zone}"
 }

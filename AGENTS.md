@@ -9,6 +9,7 @@ The repository root is the workspace. Blood 0.0.26 is pinned in `workspace.blood
 ```powershell
 scripts\check.cmd        # blood check, lint, fixable-lint dry run, native tests
 scripts\build.cmd        # builds build\Bloodify.exe and prints its path
+scripts\dev.cmd          # builds, runs with --debug --timings and keeps the output in build\dev.log (owner only)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
@@ -16,7 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 
 - `.toolchain\` and `build\` are gitignored. `toolchain.ps1` never installs anything: if Clang 16 or newer or the Visual Studio C++ tools are missing, it names what is missing and exits non-zero.
 - Run `scripts\check.cmd` before every commit. It must pass without edits or skipped checks.
-- Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` or `build\Bloodify.exe` and reviews it. `--timings` adds `timings:` lines for startup steps, slow frames and frame summaries; a normal run prints none.
+- Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` or `build\Bloodify.exe` and reviews it. `--timings` adds `timings:` lines for startup steps, slow frames and frame summaries; a normal run prints none. To investigate a report, read `%LOCALAPPDATA%\Bloodify\bloodify.log` and `build\dev.log` first.
 - Without `--demo` the app starts on the live layers. Testing live sign-in, playback or Soloist needs a real account, a real browser and a real PC; automated tests stay on `music.memory.Demo` and headless scenes.
 
 ## Where things live
@@ -80,6 +81,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - `ArtworkStore.cache_info` answers `CacheInfo` with disk bytes, entries and the byte limit (`ARTWORK_DISK_LIMIT_BYTES`, 512 MiB, matching the default `Preferences.cache_limit_mb` = 512). `ArtworkStore.clear_cache` deletes the cached files and answers `Cleared`. Both obey `cancel(owner)`. One artwork job accepts at most 32 waiters and the store holds at most 256 jobs, queued results and pending operations; requests past a bound answer `Problem.Unexpected` at once.
 - `Desktop.open_spotify` opens the installed Spotify app, or answers `Problem.NotFound`. The setup guide uses it because Soloist signs in only when the user picks it in a Spotify app. Soloist refuses `activate` and every other command until then. `Desktop.spotify_installed` picks the guide's first set of steps.
 - `Desktop.announce_player(pid)` announces Soloist under the computer's own name while it waits for approval, because Soloist lists at most eight addresses and phones miss a PC with more. The worker withdraws it with `stop_announcing` once signed in.
+- Failures reach the log through `App.diagnostics`: `observe_answer` queues lines and the launcher writes them after each turn in live mode. Give new `Problem` values a short `detail`, and never put a song, playlist, search or account in one.
 - `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry. `Desktop.verify_authenticode(path)` checks a file's Authenticode signature without launching it and answers `Valid`, `Unsigned` or `Invalid` (`Problem.NotFound` when the file is missing).
 - `product.SOLOIST_REQUIRES_SIGNATURE` is true. Official Soloist Windows builds carry a valid Authenticode signature from Spotify AB (verified 30 December 2026), and the installer must reject any download without a valid one.
 - `Preferences` stores window placement in `window_x`, `window_y`, `window_w`, `window_h` and `window_placed`. `Preferences.sanitized` clamps the size to 880..=16384 by 560..=16384 and clears `window_placed` when the saved size was out of range or the position is absurd.

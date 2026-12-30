@@ -554,6 +554,7 @@ test "log file stays under its limit, keeps the newest lines and redacts secrets
         let base = std.r#test.TempDir.path(temp)
         let path = std.path.join(base, "bloodify.log")
         let logger = storage.Logger.at(path, 600u64)
+        assert logger.last_line() is .None
         std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
         let i = 0u64
         while i < 60u64 {
@@ -565,6 +566,14 @@ test "log file stays under its limit, keeps the newest lines and redacts secrets
         let text = std.sys.Fs.read_text(path)?
         assert text.contains("event number 59 finished")
         assert !text.contains("event number 0 finished")
+        // Trimming starts at a whole line, and each line carries a readable date.
+        assert text.starts_with("2023-11-1")
+        logger.write_all([
+            storage.LogEntry { level: .Error, message: "first of two" }
+            storage.LogEntry { level: .Info, message: "second of two" }
+        ])
+        assert logger.last_line() is .Some(line) && line.ends_with("INFO second of two")
+        assert std.sys.Fs.read_text(path)?.contains("ERROR first of two")
 
         logger.write(.Warn, "Authorization: Bearer supersecret user@example.com access_token=abc123 https://x.test/a?token=999")
         let after = std.sys.Fs.read_text(path)?

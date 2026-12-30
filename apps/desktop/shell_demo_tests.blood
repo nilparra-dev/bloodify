@@ -235,6 +235,30 @@ test "notices rise from failures, clear on recovery and pick the next step" {
     }
 }
 
+test "the log names failures and setup steps, counts repeats and spots a cut-off run" {
+    let d = desktop.shell.Diagnostics {}
+    d.start(true, .Some("2026-12-30 16:45:02.317 WARN search failed: offline (timeout)"))
+    let owner = music.new_owner()
+    let failed = desktop.shell.ServiceAnswer.Catalog(.Search { request: music.new_request(owner), outcome: .Err(.Offline { detail: "timeout" }) })
+    for _ in 0..3u64 { d.answer(failed, .Starting, .SignedOut) }
+    let setup = music.PlayerSetup.Failed { problem: .Unexpected { detail: "code 1" } }
+    d.answer(desktop.shell.ServiceAnswer.Player(.Setup { setup }), .Starting, .SignedOut)
+    let active = music.Session.Active { account_id: "listener-id", display_name: "Listener" }
+    d.answer(desktop.shell.ServiceAnswer.Account(music.AccountEvent { request: .None, outcome: .Ok(active) }), .Starting, .SignedOut)
+    d.finish()
+
+    let text = ""
+    for line in d.take() { text = "${text}${line.message}\n" }
+    assert text.contains("previous run did not close normally")
+    assert text.contains("search failed: offline (timeout)\nprevious line repeated 2 more times\nplayer setup: failed, unexpected (code 1)\naccount: signed in\n")
+    assert text.ends_with("app closed\n")
+    assert !text.contains("istener")
+
+    let clean = desktop.shell.Diagnostics {}
+    clean.start(true, .Some("2026-12-30 16:45:02.317 INFO app closed"))
+    assert clean.take().len() == 1u64
+}
+
 test "cached playlists show before the account session answers" {
     provide {
         HeldAccount,
