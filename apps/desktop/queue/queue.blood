@@ -14,6 +14,7 @@ pub struct State {
 pub enum Msg {
     Toggle
     Service(desktop.shell.ServiceAnswer)
+    Image(desktop.shell.ImageReady)
 }
 
 pub fn State.new() -> State {
@@ -57,6 +58,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             .Player(.Queue { queue }) => state.queue = queue
             _ => {}
         }
+        .Image(_ready) => {}
     }
     desktop.shell.Outcome.none()
 }

@@ -16,6 +16,7 @@ pub enum Msg {
     Prev
     Next
     Service(desktop.shell.ServiceAnswer)
+    Image(desktop.shell.ImageReady)
 }
 
 pub fn State.new() -> State {
@@ -124,5 +125,6 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             }
             desktop.shell.Outcome.none()
         }
+        .Image(_ready) => desktop.shell.Outcome.none()
     }
 }

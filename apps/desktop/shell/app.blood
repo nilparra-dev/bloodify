@@ -13,6 +13,7 @@ pub struct App {
     pub window_h: f32
     pub nav: Nav
     pub background: Background
+    pub pending_uploads: PendingUploads
     pub sidebar: Sidebar
     pub preferences: music.Preferences
     pub session: music.Session
@@ -39,6 +40,7 @@ pub fn App.new() -> App needs { music.Account, music.Catalog, music.Player, musi
         window_h: WINDOW_H
         nav: Nav.new()
         background
+        pending_uploads: PendingUploads.new()
         sidebar: Sidebar.new()
         preferences: music.Preferences.defaults()
         session: music.Session.SignedOut
@@ -145,6 +147,9 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h }
             let o = desktop.palette.on(mut s.palette, desktop.palette.Msg.Open, ctx, mut cmds)
             finish(mut s, owner, o, mut cmds)
+        }
+        .ImageUploaded(ready) => {
+            send_image_ready(mut cmds, ready)
         }
         .Quit => {
             music.Player.shutdown()
@@ -256,11 +261,41 @@ pub fn launch() -> u8
     let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
     defer runner.close()
     let state = App.new()
+    let registry = ImageRegistry.new()
     while runner.next(
         mut state,
         declare,
         draw,
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
-    ) {}
+    ) {
+        while state.pending_uploads.take() is .Some(upload) {
+            let existing = registry.find(upload.url, upload.width, upload.height)
+            let image = match existing {
+                .Some(id) => id
+                .None => {
+                    let uploaded = ui.ImageId.none()
+                    let opened = runner.with_window(ui.app.MAIN, |mut sh| {
+                        uploaded = sh.upload_image(upload.pixels.view_of(), upload.width.to_u64(), upload.height.to_u64())
+                    })
+                    if !opened || uploaded.is_none() { continue }
+                    let evicted = registry.insert(ImageKey { url: upload.url.clone(), width: upload.width, height: upload.height }, uploaded)
+                    if evicted is .Some(old) {
+                        let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
+                    }
+                    uploaded
+                }
+            }
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
+        }
+    }
+    let ids = registry.take_all()
+    for id in move ids {
+        let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(id) })
+    }
     if runner.open_error_count() > 0u64 { 2u8 } else { 0u8 }
 }

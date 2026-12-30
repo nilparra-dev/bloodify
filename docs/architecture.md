@@ -125,7 +125,7 @@ A feature never touches `Background` or the services' queues. It calls a service
 
 - `main.blood` checks for `--demo`, prints `text.need_demo()` and returns 1 otherwise, then provides `ui.WindowHost` and `music.memory.Demo` around `shell.launch()`.
 - `text.blood` holds every user-facing sentence in English. Views read from it. `problem_line(Problem)` is the one mapping from failures to sentences.
-- `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, quit).
+- `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, image upload delivery, quit).
 - `shell/nav.blood` holds `Route` and `Nav`: current route, page owner, and back and forward stacks capped at `MAX_HISTORY` (64). `Route` has `Home`, `Library`, `Search`, `Playlist { uri }`, `Album { uri }`, `LikedSongs`, `Artist { uri }`, `Setup` and `Settings`; playlist, album and liked songs all draw `collection`.
 - `shell/app.blood` holds `App`, one field per feature, `App.new()` with the six startup requests, `update` with one arm per feature, `draw` with one call per feature, and `launch`.
 - `shell/sidebar.blood`, `shell/page.blood`, `shell/layout.blood`, `shell/textfit.blood` draw the sidebar, the shared empty state, the layout arithmetic and single-line text cutting measured with `v.measure_text`.
@@ -141,13 +141,24 @@ pub fn draw(state: State, pal: design.Palette, screen: shell.Screen, mut v: ui.V
 pub fn on(mut state: State, move msg: Msg, ctx: shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> shell.Outcome
 ```
 
-- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) receive `Msg.Page(PageMsg)` with `Entered { owner, route }`, `Left`, `Resized` and `Answer(ServiceAnswer)`. A page ignores the routes and answers that are not its own.
-- Chrome features (`player`, `queue`, `palette`) are drawn by the shell's own calls (`player.draw_bar`, `queue.draw_panel`, `palette.draw`), get the long-lived shell owner in `Ctx.owner`, and receive shell-owner answers and ownerless player snapshots through `Msg.Service(ServiceAnswer)`. `player` and `queue` read player snapshots; `palette` reads catalog search answers.
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) receive `Msg.Page(PageMsg)` with `Entered { owner, route }`, `Left`, `Resized`, `Answer(ServiceAnswer)` and `Image(ImageReady)`. A page ignores the routes, answers and image ids that are not its own.
+- Chrome features (`player`, `queue`, `palette`) are drawn by the shell's own calls (`player.draw_bar`, `queue.draw_panel`, `palette.draw`), get the long-lived shell owner in `Ctx.owner`, and receive shell-owner answers and ownerless player snapshots through `Msg.Service(ServiceAnswer)` and artwork ids through `Msg.Image(ImageReady)`. `player` and `queue` read player snapshots; `palette` reads catalog search answers.
 - `Ctx` carries the request owner and window size. `Screen` carries window size for drawing. Palettes are passed as a read borrow.
 - Drawing reads state only. Anything that starts work runs in `on` and returns the number of requests in `Outcome`.
 - A feature reaches other features only through `desktop.Msg`. The player bar's Queue button sends `Msg.Queue(queue.Msg.Toggle)`; the shell routes it.
 
 Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist`, `search`, `settings`, `setup`, `palette` and `queue` keep only the state they will need. The player bar and queue panel read their snapshots from `ServiceAnswer`, and the player bar sends play, pause, previous and next commands with an optimistic status change.
+
+### Artwork images
+
+`ui.app` draws images from a `ui.ImageId`, and only `Window.upload_image` on the runner's live window creates one. Features never touch the window. The shell owns the bridge from `ArtworkStore` answers to image ids:
+
+1. A feature calls `music.ArtworkStore.get(ctx.owner, url, want_px)` in `on` and counts the request with `Outcome.requested(1)`. It keeps the URL and request id in its state.
+2. `route_answer` still sends `ServiceAnswer.ArtworkStore(.Ready { request, outcome, .. })` to its owner as before. When `outcome` is `.Ok(bitmap)`, it also copies the bitmap's URL, size and pixels into `App.pending_uploads`, a FIFO capped at `MAX_PENDING_UPLOADS` (32). A bitmap past the cap drops the oldest pending one. A failed answer queues nothing, so the feature keeps its placeholder.
+3. After each live turn in `launch()`, the shell drains pending uploads. It looks up the key (URL, width and height) in `ImageRegistry`, an LRU capped at `MAX_UPLOADED_IMAGES` (128) entries. A hit reuses the existing id and marks it most recently used. A miss uploads the pixels through `runner.with_window(ui.app.MAIN, ...)` and `Window.upload_image`. A closed window or an upload that returns `ImageId.none()` drops the bitmap. When the registry is full, the least recently used id is evicted and released with `Window.release_image`. The pending pixels are dropped after upload. The registry keeps only the key, the id and the last-use stamp.
+4. The shell sends itself `ShellMsg.ImageUploaded(ImageReady { request, image })` with `Runner.send`. That update broadcasts `PageMsg.Image(ImageReady)` to every routed page and `Msg.Image(ImageReady)` to the chrome features. When the run loop ends, the shell releases every remaining registry id with `Window.release_image` before `runner.close()`.
+
+A feature compares `ImageReady.request` with the artwork request it is waiting for. On a match it stores `image` and passes `image: .Some(id)` to `design.artwork`, `design.song_row` or `design.collection_header`. Otherwise it ignores the message. Demo mode uses the in-memory `ArtworkStore`, which answers `NotFound`, so normally nothing is queued. Headless tests call `App.new()` and `update` directly without `launch()`, so they never upload and only the bounded queue is exercised.
 
 ### The demo playlist page
 

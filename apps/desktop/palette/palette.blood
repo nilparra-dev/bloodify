@@ -15,6 +15,7 @@ pub enum Msg {
     Open
     Close
     Service(desktop.shell.ServiceAnswer)
+    Image(desktop.shell.ImageReady)
 }
 
 pub fn State.new() -> State {
@@ -73,6 +74,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .Open => state.open = true
         .Close => { state.open = false; state.query = "" }
         .Service(_) => {}
+        .Image(_ready) => {}
     }
     desktop.shell.Outcome.none()
 }

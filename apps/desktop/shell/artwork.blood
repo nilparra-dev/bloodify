@@ -1,0 +1,110 @@
+/// Window image uploads: the bounded queue of decoded bitmaps waiting for the UI thread and the
+/// bounded id registry that deduplicates uploads by URL and pixel size.
+namespace desktop.shell
+
+/// Most decoded bitmaps waiting for upload. Newer answers beyond this drop the oldest.
+pub const MAX_PENDING_UPLOADS: u64 = 32
+
+/// Most uploaded images kept alive at once. The least recently used image is released first.
+pub const MAX_UPLOADED_IMAGES: u64 = 128
+
+/// Identifies one uploaded image: the artwork URL and the pixel size it was decoded at.
+@derive(Eq, Show)
+pub struct ImageKey {
+    pub url: str
+    pub width: u32
+    pub height: u32
+}
+
+/// A decoded artwork bitmap waiting for the window to upload it to the GPU.
+pub struct PendingUpload {
+    pub request: music.RequestId
+    pub url: str
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+/// FIFO queue of pending uploads, capped at [[MAX_PENDING_UPLOADS]].
+pub struct PendingUploads {
+    items: Vec<PendingUpload> = []
+}
+
+pub fn PendingUploads.new() -> PendingUploads {
+    PendingUploads {}
+}
+
+/// Adds an upload; when the queue is full the oldest pending bitmap is dropped.
+pub fn PendingUploads.push(mut q: PendingUploads, move upload: PendingUpload) {
+    if q.items.len() >= MAX_PENDING_UPLOADS {
+        let _ = q.items.try_remove(0u64)
+    }
+    q.items.push(move upload)
+}
+
+/// Removes and returns the oldest pending upload.
+pub fn PendingUploads.take(mut q: PendingUploads) -> Option<PendingUpload> {
+    q.items.try_remove(0u64)
+}
+
+priv struct ImageEntry {
+    key: ImageKey
+    image: ui.ImageId
+    stamp: u64
+}
+
+/// Uploaded images by URL and size, with a last-use stamp per entry for LRU eviction.
+pub struct ImageRegistry {
+    entries: Vec<ImageEntry> = []
+    tick: u64 = 0u64
+}
+
+pub fn ImageRegistry.new() -> ImageRegistry {
+    ImageRegistry {}
+}
+
+/// Returns the image already uploaded for `url` at `width` x `height`, marking it most recently
+/// used.
+pub fn ImageRegistry.find(mut r: ImageRegistry, url: str, width: u32, height: u32) -> Option<ui.ImageId> {
+    let i: u64 = 0u64
+    while i < r.entries.len() {
+        if r.entries[i].key.url == url && r.entries[i].key.width == width && r.entries[i].key.height == height {
+            r.tick += 1u64
+            r.entries[i].stamp = r.tick
+            return .Some(r.entries[i].image)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Records a newly uploaded image under `key`. Callers check [[ImageRegistry.find]] first.
+/// Returns the least recently used image id that had to be evicted when the registry was full,
+/// for the caller to release.
+pub fn ImageRegistry.insert(mut r: ImageRegistry, move key: ImageKey, image: ui.ImageId) -> Option<ui.ImageId> {
+    let evicted: Option<ui.ImageId> = .None
+    if r.entries.len() >= MAX_UPLOADED_IMAGES {
+        let oldest = 0u64
+        let i: u64 = 1u64
+        while i < r.entries.len() {
+            if r.entries[i].stamp < r.entries[oldest].stamp { oldest = i }
+            i += 1u64
+        }
+        if r.entries.try_remove(oldest) is .Some(old) {
+            evicted = .Some(old.image)
+        }
+    }
+    r.tick += 1u64
+    r.entries.push(ImageEntry { key: move key, image, stamp: r.tick })
+    evicted
+}
+
+/// Empties the registry and returns every image id so the caller can release them on the window.
+pub fn ImageRegistry.take_all(mut r: ImageRegistry) -> Vec<ui.ImageId> {
+    let ids: Vec<ui.ImageId> = []
+    while r.entries.try_remove(0u64) is .Some(entry) {
+        ids.push(entry.image)
+    }
+    r.tick = 0u64
+    ids
+}

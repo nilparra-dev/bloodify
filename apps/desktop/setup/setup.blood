@@ -38,6 +38,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 .Player(.Setup { setup }) => state.player = setup
                 _ => {}
             }
+            .Image(_) => {}
         }
         .Reload => {}
     }

@@ -146,9 +146,11 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
         .Some(request) => {
             app.background.complete(request)
             if request.owner == me {
+                queue_artwork_upload(mut app, answer.clone())
                 apply_shell_answer(mut app, answer.clone())
                 send_chrome(mut cmds, answer)
             } else if request.owner == page_owner {
+                queue_artwork_upload(mut app, answer.clone())
                 send_pages(mut cmds, PageMsg.Answer(answer.clone()))
             } else {
                 let _ = answer
@@ -165,6 +167,29 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
             }
             _ => {}
         }
+    }
+}
+
+/// Copies a decoded artwork bitmap into the bounded upload queue. The shell uploads it after the
+/// turn and sends the image id back to the requesting feature.
+priv fn queue_artwork_upload(mut app: App, move answer: ServiceAnswer) {
+    match move answer {
+        .ArtworkStore(ev) => match move ev {
+            .Ready { request, outcome, .. } => match move outcome {
+                .Ok(bitmap) => {
+                    app.pending_uploads.push(PendingUpload {
+                        request
+                        url: bitmap.url
+                        width: bitmap.width
+                        height: bitmap.height
+                        pixels: bitmap.pixels
+                    })
+                }
+                .Err(_) => {}
+            }
+            _ => {}
+        }
+        _ => {}
     }
 }
 
@@ -192,6 +217,7 @@ priv fn send_chrome(mut cmds: ui.Cmds<desktop.Msg>, answer: ServiceAnswer) {
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Service(answer.clone())))
 }
 
+/// Sends `page` to every routed page feature.
 priv fn send_pages(mut cmds: ui.Cmds<desktop.Msg>, page: PageMsg) {
     cmds.send(desktop.Msg.Home(desktop.home.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Library(desktop.library.Msg.Page(page.clone())))
@@ -200,4 +226,12 @@ priv fn send_pages(mut cmds: ui.Cmds<desktop.Msg>, page: PageMsg) {
     cmds.send(desktop.Msg.Search(desktop.search.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Settings(desktop.settings.Msg.Page(page.clone())))
+}
+
+/// Tells every routed page and chrome feature which window image answers `ready.request`.
+pub fn send_image_ready(mut cmds: ui.Cmds<desktop.Msg>, ready: ImageReady) {
+    send_pages(mut cmds, PageMsg.Image(ready))
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.Image(ready)))
+    cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Image(ready)))
+    cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Image(ready)))
 }

@@ -70,6 +70,14 @@ pub fn ServiceAnswer.request(answer: ServiceAnswer) -> Option<music.RequestId> {
     }
 }
 
+/// An artwork bitmap uploaded to the window for the request that asked for it. The feature that
+/// owns `request` keeps the image id to draw it.
+@derive(Copy, Eq, Show)
+pub struct ImageReady {
+    pub request: music.RequestId
+    pub image: ui.ImageId
+}
+
 /// Lifecycle notice the shell sends every routed page feature when the route, window or
 /// answers change.
 @derive(Eq, Show)
@@ -84,4 +92,7 @@ pub enum PageMsg {
     /// An answer owned by the current page owner, or an ownerless player snapshot. Each page
     /// keeps its own request ids and ignores answers that are not its own.
     Answer(ServiceAnswer)
+    /// The window now holds the uploaded bitmap for `request`. Pages store the image id for
+    /// that artwork request and ignore ids that are not their own.
+    Image(ImageReady)
 }

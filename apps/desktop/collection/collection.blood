@@ -178,6 +178,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 .Catalog(ev) => receive(mut state, move ev, ctx)
                 _ => desktop.shell.Outcome.none()
             }
+            .Image(_) => desktop.shell.Outcome.none()
         }
         .Scrolled(dy) => {
             let _ = state.list.scroll_by(dy)

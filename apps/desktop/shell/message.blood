@@ -30,5 +30,7 @@ pub enum ShellMsg {
     /// The window size, focus or scale changed.
     Resized(ui.WindowInfo)
     OpenPalette
+    /// An artwork bitmap was uploaded or reused; tell every feature its image id.
+    ImageUploaded(desktop.shell.ImageReady)
     Quit
 }
