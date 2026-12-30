@@ -1,0 +1,191 @@
+/// Design tokens for Bloodify: the dark and light palettes, type scale, weights, spacing,
+/// radii, layout sizes and the focus ring. The shell draws from these, never from literal
+/// colours or sizes.
+namespace design
+
+/// One theme's colours. `border`, `border_strong` and `hover` are translucent and composite
+/// over whatever surface sits under them.
+@derive(Eq)
+pub struct Palette {
+    /// Window, sidebar and player bar.
+    pub backdrop: ui.Color
+    /// Content panel.
+    pub panel: ui.Color
+    /// Selected rows, fields and menus.
+    pub raised: ui.Color
+    /// Pressed and nested surfaces.
+    pub raised_strong: ui.Color
+    /// Titles and main text.
+    pub text: ui.Color
+    /// Artists and details.
+    pub text_muted: ui.Color
+    /// Placeholders and disabled text only.
+    pub text_faint: ui.Color
+    /// Dividers: white or black at 8%.
+    pub border: ui.Color
+    /// Field and control edges: white or black at 20%.
+    pub border_strong: ui.Color
+    /// Hover fill: white at 6% in dark, black at 4% in light.
+    pub hover: ui.Color
+    /// Play button, progress and switches. Blood red.
+    pub accent: ui.Color
+    /// Playing song and active icons; the red safe for small text on `panel`.
+    pub accent_text: ui.Color
+    /// Keyboard focus ring.
+    pub focus: ui.Color
+}
+
+/// Dark palette: greys from the `oc-2` theme.
+pub fn dark() -> Palette {
+    Palette {
+        backdrop: ui.Color.srgb(0x08u8, 0x08u8, 0x08u8, 1.0)
+        panel: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
+        raised: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
+        raised_strong: ui.Color.srgb(0x2eu8, 0x2eu8, 0x2eu8, 1.0)
+        text: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
+        text_muted: ui.Color.srgb(0xaeu8, 0xaeu8, 0xaeu8, 1.0)
+        text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
+        border: ui.Color.srgb(255u8, 255u8, 255u8, 0.08)
+        border_strong: ui.Color.srgb(255u8, 255u8, 255u8, 0.20)
+        hover: ui.Color.srgb(255u8, 255u8, 255u8, 0.06)
+        accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
+        accent_text: ui.Color.srgb(0xffu8, 0x40u8, 0x57u8, 1.0)
+        focus: ui.Color.srgb(0xa2u8, 0xbcu8, 0xffu8, 1.0)
+    }
+}
+
+/// Light palette: greys from the `oc-2` theme.
+pub fn light() -> Palette {
+    Palette {
+        backdrop: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
+        panel: ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+        raised: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
+        raised_strong: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
+        text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
+        text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
+        text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
+        border: ui.Color.srgb(0u8, 0u8, 0u8, 0.08)
+        border_strong: ui.Color.srgb(0u8, 0u8, 0u8, 0.20)
+        hover: ui.Color.srgb(0u8, 0u8, 0u8, 0.04)
+        accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
+        accent_text: ui.Color.srgb(0xc5u8, 0x1au8, 0x33u8, 1.0)
+        focus: ui.Color.srgb(0x76u8, 0x98u8, 0xfdu8, 1.0)
+    }
+}
+
+/// True when the chosen mode resolves to the dark palette. `FollowWindows` reads whether
+/// Windows apps are set to dark.
+pub fn is_dark(mode: music.ThemeMode, windows_is_dark: bool) -> bool {
+    match mode {
+        .Dark => true
+        .Light => false
+        .FollowWindows => windows_is_dark
+    }
+}
+
+/// The palette for the chosen theme mode.
+pub fn resolve(mode: music.ThemeMode, windows_is_dark: bool) -> Palette {
+    if is_dark(mode, windows_is_dark) { dark() } else { light() }
+}
+
+// --- Type ---
+
+/// Type sizes in points: 12, 13 (controls), 14 (body), 16, 20 and 28.
+pub const TYPE_XS: f32 = 12.0
+pub const TYPE_CONTROL: f32 = 13.0
+pub const TYPE_BODY: f32 = 14.0
+pub const TYPE_TITLE: f32 = 16.0
+pub const TYPE_HEADING: f32 = 20.0
+pub const TYPE_DISPLAY: f32 = 28.0
+
+/// Font weights: regular, medium and bold.
+pub const WEIGHT_REGULAR: u16 = 440
+pub const WEIGHT_MEDIUM: u16 = 530
+pub const WEIGHT_BOLD: u16 = 670
+
+/// The one token that names the font used for times and durations. The owner may replace it
+/// with Inter; nothing else in the repository names OpenMono.
+pub const font_numbers: str = "OpenMono"
+
+/// Weight to the toolkit's face slot. Until the bundled weight files are registered these map
+/// to the toolkit's regular, semibold and bold faces.
+pub fn face(weight: u16) -> u8 {
+    if weight >= WEIGHT_BOLD { ui.FACE_BOLD }
+    else if weight >= WEIGHT_MEDIUM { ui.FACE_SEMIBOLD }
+    else { ui.FACE_REGULAR }
+}
+
+/// A text font from the scale.
+pub fn font(size: f32, weight: u16) -> ui.Font {
+    ui.Font.sized(size, face(weight))
+}
+
+/// The font for times and durations. Until the files behind the `font_numbers` token are
+/// bundled, the toolkit's monospace face stands in.
+pub fn numbers_font(size: f32) -> ui.Font {
+    let _ = font_numbers
+    ui.Font.sized(size, ui.FACE_MONO)
+}
+
+// --- Spacing ---
+
+/// The 4 px spacing unit.
+pub const SPACE_UNIT: f32 = 4.0
+pub const SPACE_1: f32 = 4.0
+pub const SPACE_2: f32 = 8.0
+pub const SPACE_3: f32 = 12.0
+pub const SPACE_4: f32 = 16.0
+pub const SPACE_5: f32 = 20.0
+pub const SPACE_6: f32 = 24.0
+pub const SPACE_8: f32 = 32.0
+pub const SPACE_10: f32 = 40.0
+pub const SPACE_12: f32 = 48.0
+
+/// `steps` times the 4 px unit.
+pub fn space(steps: u64) -> f32 {
+    steps.to_f32() * SPACE_UNIT
+}
+
+// --- Radii ---
+
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 6.0
+pub const RADIUS_LG: f32 = 8.0
+pub const RADIUS_XL: f32 = 12.0
+
+// --- Layout ---
+
+/// Sidebar width and item height.
+pub const SIDEBAR_W: f32 = 240.0
+pub const SIDEBAR_ITEM_H: f32 = 32.0
+/// Gap between the window edge and the raised content panel.
+pub const PANEL_MARGIN: f32 = 8.0
+/// Inset from the content panel's edge and the height of a page header.
+pub const PAGE_EDGE: f32 = 20.0
+pub const PAGE_HEADER_H: f32 = 52.0
+/// Song row heights: with artwork and without.
+pub const SONG_ROW_H: f32 = 48.0
+pub const SONG_ROW_NO_ART_H: f32 = 36.0
+/// Player bar height along the bottom.
+pub const PLAYER_BAR_H: f32 = 72.0
+/// Smallest window, in logical points.
+pub const WINDOW_MIN_W: f32 = 880.0
+pub const WINDOW_MIN_H: f32 = 560.0
+/// Below this window width the queue covers the content instead of sitting beside it.
+pub const QUEUE_BREAKPOINT: f32 = 1040.0
+
+// --- Focus ---
+
+/// Width of the keyboard focus ring in points.
+pub const FOCUS_RING_W: f32 = 2.0
+
+/// Keyboard focus ring around a control of the given corner radius, in the theme's focus
+/// colour.
+pub fn focus_ring(p: Palette, radius: f32) -> ui.Style {
+    ui.Style { border_w: FOCUS_RING_W, border: .Some(p.focus), radius }
+}
+
+/// Text and icons on top of `accent`: white in both themes, 4.9:1 against the accent red.
+pub fn on_accent() -> ui.Color {
+    ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+}
