@@ -1,0 +1,32 @@
+/// Live `Hashing`: SHA-256 and system-preferred random bytes through Windows CNG.
+namespace windows_host
+
+/// Most bytes one `random_bytes` call will allocate. Callers needing more loop.
+pub const RANDOM_MAX_BYTES: u64 = 1_048_576
+
+/// SHA-256 and random bytes over Windows CNG. The C layer uses one-shot BCrypt calls with no
+/// shared state, so concurrent calls are safe.
+pub layer Hashing.Cng: music.Hashing needs { NativeSys } {
+    fn sha256(data: [u8]) -> [u8; 32] {
+        let out: [u8; 32] = [0u8; 32]
+        let rc = NativeSys.wh_sha256(data, mut out)
+        assert rc == 0u32
+        out
+    }
+
+    fn random_bytes(count: u64) -> Result<Vec<u8>, music.Problem> {
+        if count > RANDOM_MAX_BYTES {
+            return .Err(music.Problem.Unexpected { detail: "random byte request exceeds the 1 MiB limit" })
+        }
+        let out: Vec<u8> = Vec.filled<u8>(count, 0u8)
+        if count == 0u64 {
+            return .Ok(out)
+        }
+        let dst: [u8] = out.slice_mut(0u64, count)
+        let rc = NativeSys.wh_random_bytes(mut dst)
+        if rc != 0u32 {
+            return .Err(music.Problem.Unexpected { detail: "Windows random generator failed ($rc)" })
+        }
+        .Ok(out)
+    }
+}

@@ -1,0 +1,330 @@
+/// Live `Processes`: child processes in kill-on-close job objects, streamed events on a worker
+/// pool, bounded stdin queue and asynchronous stop/kill. Each process is watched by one of four
+/// worker threads; the native record table holds up to 16.
+namespace windows_host
+
+const PROCESS_WORKERS: u64 = 4u64
+const PROCESS_QUEUE_CAP: u64 = 8u64
+const PROCESS_WORKER_STACK: u64 = 524_288u64
+const PROCESS_MAX_PROGRAM_BYTES: u64 = 32_768u64
+const PROCESS_MAX_ARG_BYTES: u64 = 32_768u64
+const PROCESS_MAX_ARGS: u64 = 128u64
+const PROCESS_MAX_ARGS_BLOB: u64 = 1024u64 * 1024u64
+const PROCESS_MAX_CWD_BYTES: u64 = 32_768u64
+const PROCESS_EVENT_BUFFER: u64 = 8192u64
+const PROCESS_EVENT_TIMEOUT_MS: u32 = 250u32
+const ERROR_NOT_FOUND: u32 = 1168u32
+const ERROR_BROKEN_PIPE: u32 = 109u32
+const ERROR_BUFFER_OVERFLOW: u32 = 234u32
+const ERROR_FILE_NOT_FOUND: u32 = 2u32
+const ERROR_PATH_NOT_FOUND: u32 = 3u32
+
+priv struct ProcJob {
+    id: u64,
+    program: str,
+    args: Vec<u8>,
+    cwd: str,
+    piped: bool,
+    sink: std.sync.Sink<music.ProcessEvent>,
+}
+
+priv struct ProcWorkerArg {
+    recv: std.sync.Receiver<ProcJob>,
+}
+
+priv struct ProcPool {
+    jobs: std.sync.Channel<ProcJob>,
+    workers: Vec<std.sys.Thread<()>>,
+    worker_count: u64,
+}
+
+priv fn process_text_has_nul(text: str) -> bool {
+    for b in std.bytes.of_str(text) {
+        if b == 0u8 { return true }
+    }
+    false
+}
+
+priv fn process_start_problem(code: u32) -> music.Problem {
+    if code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND {
+        music.Problem.NotFound { detail: "program not found" }
+    } else {
+        music.Problem.Unexpected { detail: "could not start process (error $code)" }
+    }
+}
+
+priv fn encode_process_args(args: Vec<str>) -> Result<Vec<u8>, music.Problem> {
+    if args.len() > PROCESS_MAX_ARGS {
+        return .Err(music.Problem.Unexpected { detail: "too many process arguments" })
+    }
+    let blob = std.bytes.Bytes.new()
+    blob.push_u32_le(args.len().to_u32())
+    let total: u64 = 4u64
+    for arg in args {
+        let bytes = std.bytes.of_str(arg)
+        if bytes.len() > PROCESS_MAX_ARG_BYTES {
+            return .Err(music.Problem.Unexpected { detail: "a process argument is too long" })
+        }
+        total += 4u64 + bytes.len()
+        if total > PROCESS_MAX_ARGS_BLOB {
+            return .Err(music.Problem.Unexpected { detail: "process arguments are too long" })
+        }
+        blob.push_u32_le(bytes.len().to_u32())
+        blob.push_bytes(bytes)
+    }
+    .Ok(std.bytes.Bytes.into_vec(move blob))
+}
+
+priv fn reject_job(move job: ProcJob, problem: music.Problem) -> Result<music.ProcessId, music.Problem> needs { NativeSys } {
+    NativeSys.wh_proc_release(job.id)
+    let _ = job.sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+    std.sync.Sink.release(move job.sink)
+    .Err(problem.clone())
+}
+
+priv fn run_proc_job(move job: ProcJob) needs { NativeSys } {
+    let ProcJob { id, program, args, cwd, piped, sink } = move job
+    let program_bytes = std.bytes.of_str(program)
+    let cwd_bytes = std.bytes.of_str(cwd)
+    let piped_flag: u32 = if piped { 1u32 } else { 0u32 }
+    let rc = NativeSys.wh_proc_start(id, program_bytes, args, cwd_bytes, piped_flag)
+    if rc != 0u32 {
+        let problem = process_start_problem(rc)
+        let _ = sink.try_send(music.ProcessEvent.Failed { problem })
+        std.sync.Sink.release(move sink)
+        NativeSys.wh_proc_release(id)
+        return
+    }
+
+    let buf: [u8; 8192] = [0u8; 8192]
+    let sink_open: bool = true
+    let finished: bool = false
+    while !finished {
+        let kind: u32 = 0u32
+        let code: i32 = 0i32
+        let pid: u32 = 0u32
+        let data_len: u32 = 0u32
+        let wait = NativeSys.wh_proc_next_event(id, PROCESS_EVENT_TIMEOUT_MS, mut kind, mut code, mut pid, mut data_len, mut buf)
+        if wait == 0u32 {
+            continue
+        }
+        if wait == 2u32 {
+            break
+        }
+        match kind {
+            1u32 => {
+                if sink_open {
+                    let sent = sink.send(music.ProcessEvent.Started { pid })
+                    if sent is .Err(.Closed { .. }) {
+                        sink_open = false
+                        NativeSys.wh_proc_kill(id)
+                    }
+                }
+            }
+            2u32 => {
+                if sink_open {
+                    let data: Vec<u8> = buf[0..data_len.to_u64()].to_vec()
+                    let sent = sink.send(music.ProcessEvent.Stdout { data })
+                    if sent is .Err(.Closed { .. }) {
+                        sink_open = false
+                        NativeSys.wh_proc_kill(id)
+                    }
+                }
+            }
+            3u32 => {
+                if sink_open {
+                    let data: Vec<u8> = buf[0..data_len.to_u64()].to_vec()
+                    let sent = sink.send(music.ProcessEvent.Stderr { data })
+                    if sent is .Err(.Closed { .. }) {
+                        sink_open = false
+                        NativeSys.wh_proc_kill(id)
+                    }
+                }
+            }
+            4u32 => {
+                if sink_open {
+                    let _ = sink.send(music.ProcessEvent.Exited { code })
+                }
+                finished = true
+            }
+            5u32 => {
+                if sink_open {
+                    let problem = process_start_problem(code.to_u64().to_u32())
+                    let _ = sink.send(music.ProcessEvent.Failed { problem })
+                }
+                finished = true
+            }
+            _ => ()
+        }
+    }
+    std.sync.Sink.release(move sink)
+    NativeSys.wh_proc_release(id)
+}
+
+priv fn proc_worker(move arg: ProcWorkerArg) -> () needs { NativeSys } {
+    let ProcWorkerArg { recv } = move arg
+    defer std.sync.Receiver.release(move recv)
+    loop {
+        let next: Option<ProcJob> = try { .Some(std.sync.Receiver.recv(recv)?) } catch {
+            std.sync.ChannelClosed { .. } => .None
+        }
+        let .Some(job) = next else { break }
+        run_proc_job(move job)
+    }
+}
+
+priv fn new_proc_pool() -> ProcPool needs { NativeSys, std.sys.Threads } {
+    NativeSys.wh_proc_startup()
+    let jobs = std.sync.Channel.new<ProcJob>(PROCESS_QUEUE_CAP)
+    let workers: Vec<std.sys.Thread<()>> = []
+    let started: u64 = 0u64
+    std.sync.Channel.with_receiver(jobs, { recv =>
+        let i: u64 = 0u64
+        while i < PROCESS_WORKERS {
+            let child = std.sync.Receiver.share(recv)
+            let arg = ProcWorkerArg { recv: child }
+            let options = std.sys.Thread.Options { name: .Some("windows-host-proc"), stack_bytes: .Some(PROCESS_WORKER_STACK) }
+            match std.sys.Thread.spawn(move arg, options, proc_worker) {
+                .Ok(handle) => {
+                    workers.push(handle)
+                    started += 1u64
+                }
+                .Err(err) => {
+                    let ProcWorkerArg { recv: returned } = move err.arg
+                    std.sync.Receiver.release(move returned)
+                }
+            }
+            i += 1u64
+        }
+    })
+    ProcPool { jobs, workers, worker_count: started }
+}
+
+priv fn new_proc_pool_mutex() -> Mutex<ProcPool> needs { NativeSys, std.sys.Threads } {
+    Mutex.new(new_proc_pool())
+}
+
+priv fn drop_proc_job(move job: ProcJob) needs { NativeSys } {
+    let ProcJob { id, program, args, cwd, piped, sink } = move job
+    let _ = program
+    let _ = args
+    let _ = cwd
+    let _ = piped
+    NativeSys.wh_proc_release(id)
+    std.sync.Sink.release(move sink)
+}
+
+priv fn shutdown_proc_pool(move pool: Mutex<ProcPool>) needs { NativeSys } {
+    let state = Mutex.into_inner(move pool)
+    let ProcPool { jobs, workers, worker_count: _ } = move state
+    std.sync.Channel.close(jobs)
+    NativeSys.wh_proc_shutdown()
+    for handle in move workers {
+        std.sys.Thread.join(move handle)
+    }
+    let leftover = std.sync.Channel.into_vec(move jobs)
+    for job in move leftover {
+        drop_proc_job(move job)
+    }
+}
+
+priv fn submit_proc_job(pool: view Mutex<ProcPool>, move job: ProcJob) -> Option<ProcJob> {
+    if pool.with({ p => p.worker_count == 0u64 }) {
+        return .Some(job)
+    }
+    let sent = pool.with { p =>
+        std.sync.Channel.try_send(p.jobs, move job)
+    }
+    match move sent {
+        .Ok(()) => .None
+        .Err(err) => match move err {
+            .Full { item } => .Some(item)
+            .Closed { item } => .Some(item)
+        }
+    }
+}
+
+/// Child processes in job objects. `start` reserves a native record and returns at once; the
+/// process is created, watched and cleaned up on the worker pool. Events arrive on the sink.
+pub layer Processes.Win32: music.Processes needs { NativeSys, std.sys.Threads } {
+    let pool: Mutex<ProcPool> = new_proc_pool_mutex()
+    defer shutdown_proc_pool(move pool)
+
+    fn start(spec: music.ProcessSpec, move sink: std.sync.Sink<music.ProcessEvent>) -> Result<music.ProcessId, music.Problem> {
+        if spec.program.trim().len() == 0u64 {
+            let problem = music.Problem.NotFound { detail: "program is empty" }
+            let _ = sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+            std.sync.Sink.release(move sink)
+            return .Err(problem)
+        }
+        if spec.program.len() > PROCESS_MAX_PROGRAM_BYTES || process_text_has_nul(spec.program) {
+            let problem = music.Problem.Unexpected { detail: "program path is invalid" }
+            let _ = sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+            std.sync.Sink.release(move sink)
+            return .Err(problem)
+        }
+        let args_blob = match encode_process_args(spec.args) {
+            .Ok(blob) => blob
+            .Err(problem) => {
+                let _ = sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+                std.sync.Sink.release(move sink)
+                return .Err(problem)
+            }
+        }
+        let cwd = match spec.cwd {
+            .Some(value) => value.clone()
+            .None => ""
+        }
+        if cwd.len() > PROCESS_MAX_CWD_BYTES || process_text_has_nul(cwd) {
+            let problem = music.Problem.Unexpected { detail: "working directory is invalid" }
+            let _ = sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+            std.sync.Sink.release(move sink)
+            return .Err(problem)
+        }
+        let raw = NativeSys.wh_proc_create()
+        if raw == 0u64 {
+            let problem = music.Problem.Unexpected { detail: "too many processes are running" }
+            let _ = sink.try_send(music.ProcessEvent.Failed { problem: problem.clone() })
+            std.sync.Sink.release(move sink)
+            return .Err(problem)
+        }
+        let job = ProcJob {
+            id: raw
+            program: spec.program.clone()
+            args: args_blob
+            cwd
+            piped: spec.piped
+            sink: move sink
+        }
+        match submit_proc_job(pool, move job) {
+            .None => .Ok(music.ProcessId { raw })
+            .Some(returned) => {
+                let problem = music.Problem.Unexpected { detail: "the process worker queue is full" }
+                reject_job(move returned, problem)
+            }
+        }
+    }
+
+    fn write_stdin(id: music.ProcessId, data: [u8]) -> Result<(), music.Problem> {
+        let rc = NativeSys.wh_proc_write(id.raw, data)
+        match rc {
+            0u32 => .Ok(())
+            ERROR_NOT_FOUND => .Err(music.Problem.NotFound { detail: "process is not running" })
+            ERROR_BROKEN_PIPE => .Err(music.Problem.Unexpected { detail: "process standard input is closed" })
+            ERROR_BUFFER_OVERFLOW => .Err(music.Problem.Unexpected { detail: "standard input buffer is full" })
+            _ => .Err(music.Problem.Unexpected { detail: "standard input write failed ($rc)" })
+        }
+    }
+
+    fn close_stdin(id: music.ProcessId) {
+        NativeSys.wh_proc_close_stdin(id.raw)
+    }
+
+    fn stop(id: music.ProcessId) {
+        NativeSys.wh_proc_stop(id.raw)
+    }
+
+    fn kill(id: music.ProcessId) {
+        NativeSys.wh_proc_kill(id.raw)
+    }
+}

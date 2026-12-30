@@ -1,0 +1,110 @@
+/// Live `Archives`: extracts one named regular file from a zip, in memory, with bounds on the
+/// archive, the entry and the inflated output.
+namespace windows_host
+
+/// Largest archive file read from disk. Larger zips are refused before parsing.
+pub const ARCHIVE_MAX_BYTES: u64 = 64u64 * 1024u64 * 1024u64
+/// Largest single entry returned, regardless of what the caller asks for.
+pub const ARCHIVE_ENTRY_MAX_BYTES: u64 = 64u64 * 1024u64 * 1024u64
+/// Largest sum of declared uncompressed sizes across all entries in the archive.
+pub const ARCHIVE_INFLATED_SUM_MAX: u64 = 128u64 * 1024u64 * 1024u64
+const ARCHIVE_MAX_ENTRIES: u64 = 4096u64
+const ENTRY_NAME_MAX_BYTES: u64 = 65_535u64
+
+priv fn zip_problem(err: zip.Error) -> music.Problem {
+    match err {
+        .Missing => music.Problem.NotFound { detail: "entry not found in archive" }
+        .EntryTooLarge { .. } | .InflatedTooLarge { .. } | .AggregateTooLarge { .. } | .ArchiveTooLarge { .. } | .TooManyEntries { .. } => music.Problem.Unexpected { detail: "archive or entry exceeds the size limit" }
+        .Unsupported { .. } => music.Problem.Unexpected { detail: "archive uses an unsupported zip feature" }
+        .InvalidName { .. } | .DuplicateEntry | .Overlap | .Truncated | .Malformed | .SizeMismatch | .CrcMismatch => music.Problem.Unexpected { detail: "archive is malformed" }
+    }
+}
+
+/// True when `name` is a relative entry name that stays inside the archive: no NUL, no leading
+/// slash or backslash, no drive colon, no backslash, and no `.` or `..` segments.
+priv fn entry_name_safe(name: str) -> bool {
+    let len = name.len()
+    if len == 0u64 || len > ENTRY_NAME_MAX_BYTES { return false }
+    let bytes = std.bytes.of_str(name)
+    let first = bytes[0u64]
+    if first == '/' || first == '\\' || first == ':' { return false }
+    let seg_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= len {
+        let at_end = i == len
+        let c = if at_end { '/' } else { bytes[i] }
+        if c == 0u8 || c == '\\' || c == ':' { return false }
+        if c == '/' {
+            let seg_len = i - seg_start
+            if seg_len == 0u64 { return false }
+            if seg_len == 1u64 && bytes[seg_start] == '.' { return false }
+            if seg_len == 2u64 && bytes[seg_start] == '.' && bytes[seg_start + 1u64] == '.' { return false }
+            seg_start = i + 1u64
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// True when the entry's external attributes say it is not a regular file (directory, symlink or
+/// other special file).
+priv fn entry_not_regular(external_attrs: u32, path: str) -> bool {
+    if path.ends_with("/") { return true }
+    // DOS directory attribute in the low byte.
+    if (external_attrs & 0x10u32) != 0u32 { return true }
+    let mode = (external_attrs >> 16u32) & 0xFFFFu32
+    let kind = mode & 0xF000u32
+    // Unix file type bits: 0 means none recorded; 0x8000 is a regular file. Everything else is a
+    // directory, symlink or special file.
+    kind != 0u32 && kind != 0x8000u32
+}
+
+/// Extracts one entry from a zip file using the pure-Blood zip reader. Only the named entry is
+/// decoded; the archive path is read as a regular file with a size cap.
+pub layer Archives.Zip: music.Archives needs { std.sys.Fs } {
+    fn extract(archive_path: str, entry_name: str, max_bytes: u64) -> Result<Vec<u8>, music.Problem> {
+        if archive_path.len() == 0u64 {
+            return .Err(music.Problem.NotFound { detail: "archive path is empty" })
+        }
+        if !entry_name_safe(entry_name) {
+            return .Err(music.Problem.Unexpected { detail: "archive entry name is outside the archive" })
+        }
+        if max_bytes > ARCHIVE_ENTRY_MAX_BYTES {
+            return .Err(music.Problem.Unexpected { detail: "archive entry limit exceeds the maximum" })
+        }
+        let file: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(archive_path, ARCHIVE_MAX_BYTES)? } catch {
+            std.sys.IoError { kind, .. } => match kind {
+                .NotFound => return .Err(music.Problem.NotFound { detail: "archive file not found" }),
+                _ => return .Err(music.Problem.Unexpected { detail: "could not read the archive file" }),
+            },
+        }
+        let opts = zip.Options {
+            max_entries: ARCHIVE_MAX_ENTRIES
+            max_archive_bytes: ARCHIVE_MAX_BYTES
+            max_entry_bytes: max_bytes
+            max_inflated_bytes: ARCHIVE_INFLATED_SUM_MAX
+            max_inflate_bytes: max_bytes
+        }
+        let archive = try { zip.Archive.from_bytes_with(file.view_of(), opts)? } catch {
+            err => return .Err(zip_problem(err)),
+        }
+        let .Some(index) = zip.Archive.find(archive, entry_name) else {
+            return .Err(music.Problem.NotFound { detail: "entry not found in archive" })
+        }
+        let entries = zip.Archive.entries(archive)
+        let entry = entries[index]
+        if entry_not_regular(entry.external_attrs, entry.path) {
+            return .Err(music.Problem.Unexpected { detail: "archive entry is not a regular file" })
+        }
+        if entry.uncompressed_size > max_bytes {
+            return .Err(music.Problem.Unexpected { detail: "archive entry exceeds the size limit" })
+        }
+        let bytes: Vec<u8> = try { zip.Archive.bytes_at(archive, index, opts)? } catch {
+            err => return .Err(zip_problem(err)),
+        }
+        if bytes.len() > max_bytes {
+            return .Err(music.Problem.Unexpected { detail: "archive entry exceeds the size limit" })
+        }
+        .Ok(bytes)
+    }
+}
