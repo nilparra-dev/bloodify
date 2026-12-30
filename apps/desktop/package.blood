@@ -3,6 +3,13 @@ Package {
     name: "desktop"
     version: "0.1.0"
     entry: "desktop.main"
+    windows: Windows {
+        icon: "app.ico"
+        product: "Bloodify"
+        description: "Bloodify"
+        company: "Bloodify"
+        copyright: "Copyright (c) 2026 Bloodify contributors"
+    }
     caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
     deps: [
         Dep { name: "music" }
