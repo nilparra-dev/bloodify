@@ -17,6 +17,8 @@ pub const ARTWORK_MAX_SOURCE_PIXELS: u64 = 16_000_000u64
 
 /// Largest target bitmap accepted, 1024 x 1024 pixels (4 MiB of RGBA8).
 pub const ARTWORK_MAX_TARGET_PIXELS: u64 = 1_048_576u64
+/// Largest target side in pixels; keeps side and pixel arithmetic bounded.
+priv const ARTWORK_MAX_TARGET_DIM: u64 = 4096u64
 
 priv const ARTWORK_URL_MAX_BYTES: u64 = 1024u64
 priv const ARTWORK_QUEUE_LIMIT: u64 = 256u64
@@ -262,6 +264,7 @@ priv fn artwork_decode_file(bytes: [u8], key: str, url: str) -> Option<music.Art
     let width = std.bytes.load_u32_le(bytes, 8u64)
     let height = std.bytes.load_u32_le(bytes, 12u64)
     if width == 0u32 || height == 0u32 { return .None }
+    if width.to_u64() > ARTWORK_MAX_TARGET_DIM || height.to_u64() > ARTWORK_MAX_TARGET_DIM { return .None }
     let key_len = std.bytes.load_u32_le(bytes, 16u64).to_u64()
     if key_len > ARTWORK_URL_MAX_BYTES + 32u64 { return .None }
     if ARTWORK_HEADER_PREFIX + key_len + 8u64 > n { return .None }
@@ -287,7 +290,7 @@ priv fn artwork_target_size(src_w: u32, src_h: u32, want: u32) -> Option<(u32, u
     let w = artwork_ceil_div(src_w.to_u64() * want64, short)
     let h = artwork_ceil_div(src_h.to_u64() * want64, short)
     if w == 0u64 || h == 0u64 { return .None }
-    if w > 4096u64 || h > 4096u64 { return .None }
+    if w > ARTWORK_MAX_TARGET_DIM || h > ARTWORK_MAX_TARGET_DIM { return .None }
     if w * h > ARTWORK_MAX_TARGET_PIXELS { return .None }
     .Some((w.to_u32(), h.to_u32()))
 }

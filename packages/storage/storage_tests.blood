@@ -342,7 +342,18 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
             if entry.name.ends_with(".art") { art_path = std.path.join(storage.artwork_dir(), entry.name) }
         }
         assert art_path.len() > 0u64
-        std.sys.Fs.write_atomic(art_path, std.bytes.of_str("damaged"))?
+        // A valid header with huge dimensions must be rejected before the pixel byte count overflows.
+        let key = "8\n${url}"
+        let crafted: std.bytes.Bytes = std.bytes.Bytes.new()
+        let magic: Vec<u8> = std.bytes.of_str("BART")
+        crafted.push_bytes(magic.view_of())
+        crafted.push_u32_le(1u32)
+        crafted.push_u32_le(0xffff_ffffu32)
+        crafted.push_u32_le(0xffff_ffffu32)
+        crafted.push_u32_le(key.len().to_u32())
+        crafted.push_str(key)
+        crafted.push_u64_le(0u64)
+        std.sys.Fs.write_atomic(art_path, crafted.view_of())?
         let http3 = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http3)
         {
