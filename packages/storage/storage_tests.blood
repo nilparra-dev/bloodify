@@ -1,0 +1,568 @@
+/// Storage layer tests: damaged and stale files, atomic writes, artwork LRU caches with a fake
+/// HTTP layer, cancellation, account cleanup and the bounded log.
+namespace storage.tests
+
+priv struct FakeHttpState {
+    body: Vec<u8>
+    status: u16
+    requests: u64
+    cancels: u64
+    offline: bool
+}
+
+priv layer FakeHttp(state: std.sync.Shared<std.sync.Mutex<FakeHttpState>>): music.Http {
+    fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
+        let _ = request
+        let req = music.new_request(owner)
+        let (status, offline, body) = std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| -> (u16, bool, Vec<u8>) {
+            st.requests += 1u64
+            (st.status, st.offline, st.body.clone())
+        })
+        let outcome: Result<music.HttpResponse, music.Problem> = if offline {
+            .Err(music.Problem.Offline { detail: "fake offline" })
+        } else {
+            .Ok(music.HttpResponse { status, body })
+        }
+        let _ = sink.try_send(music.HttpEvent { request: req, outcome })
+        std.sync.Sink.release(move sink)
+        req
+    }
+
+    fn cancel(id: music.RequestId) {
+        let _ = id
+        std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| { st.cancels += 1u64 })
+    }
+}
+
+priv fn fake_http_state(body: Vec<u8>) -> std.sync.Shared<std.sync.Mutex<FakeHttpState>> {
+    std.sync.Shared.new_mutex<FakeHttpState>(FakeHttpState {
+        body: body.clone()
+        status: 200u16
+        requests: 0u64
+        cancels: 0u64
+        offline: false
+    })
+}
+
+priv fn fake_requests(state: view std.sync.Shared<std.sync.Mutex<FakeHttpState>>) -> u64 {
+    std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| -> u64 { st.requests })
+}
+
+priv fn fake_cancels(state: view std.sync.Shared<std.sync.Mutex<FakeHttpState>>) -> u64 {
+    std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| -> u64 { st.cancels })
+}
+
+priv fn test_png(size: u32) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = Vec.with_capacity_u8(size.to_u64() * size.to_u64() * 4u64)
+    for y in 0..size {
+        for x in 0..size {
+            pixels.push(((x * 7u32 + y * 3u32) & 255u32).to_u8())
+            pixels.push(120u8)
+            pixels.push(200u8)
+            pixels.push(255u8)
+        }
+    }
+    image.png_encode(image.Image { w: size, h: size, pixels })?
+}
+
+priv fn wait_settings(count: u64) -> Vec<music.SettingsEvent> needs { music.Settings } {
+    let out: Vec<music.SettingsEvent> = Vec.new<music.SettingsEvent>()
+    let steps = 0u64
+    while out.len() < count && steps < 2_000_000u64 {
+        let evs = music.Settings.poll(8u64)
+        for ev in move evs {
+            out.push(move ev)
+        }
+        steps += 1u64
+    }
+    out
+}
+
+priv fn wait_library(count: u64) -> Vec<music.LibraryCacheEvent> needs { music.LibraryCache } {
+    let out: Vec<music.LibraryCacheEvent> = Vec.new<music.LibraryCacheEvent>()
+    let steps = 0u64
+    while out.len() < count && steps < 2_000_000u64 {
+        let evs = music.LibraryCache.poll(8u64)
+        for ev in move evs {
+            out.push(move ev)
+        }
+        steps += 1u64
+    }
+    out
+}
+
+priv fn wait_artwork(count: u64) -> Vec<music.ArtworkStoreEvent> needs { music.ArtworkStore } {
+    let out: Vec<music.ArtworkStoreEvent> = Vec.new<music.ArtworkStoreEvent>()
+    let steps = 0u64
+    while out.len() < count && steps < 4_000_000u64 {
+        let evs = music.ArtworkStore.poll(8u64)
+        for ev in move evs {
+            out.push(move ev)
+        }
+        steps += 1u64
+    }
+    out
+}
+
+priv fn set_test_root(path: str) needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("LOCALAPPDATA", path)
+}
+
+test "settings round trip, sanitize on write and recover a damaged file with defaults" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = std.r#test.TempDir.path(temp)
+        set_test_root(root)
+        provide { std.sys.Threads.Live, storage.Settings.Live } {
+        let owner = music.new_owner()
+
+        // Missing file reads as defaults.
+        let _ = music.Settings.load(owner)
+        let first = wait_settings(1u64)
+        assert first.len() == 1u64
+        for ev in first {
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 70u8 && p.theme is .FollowWindows
+        }
+
+        // Out-of-range values are sanitized before writing and when reading back.
+        let wanted = music.Preferences {
+            volume: 250u8
+            cache_limit_mb: 1u64
+            window_x: 90_000i32
+            window_w: 200u32
+            window_placed: true
+            theme: .Dark
+            client_id: "client-123"
+        }
+        let _ = music.Settings.save(owner, wanted)
+        let saved = wait_settings(1u64)
+        assert saved.len() == 1u64
+        for ev in saved {
+            match ev {
+                .Saved { settings, outcome, .. } => {
+                    assert outcome is .Ok(())
+                    assert settings.volume == 100u8 && settings.cache_limit_mb == 64u64
+                    assert settings.window_w == 880u32 && !settings.window_placed
+                    assert settings.theme is .Dark && settings.client_id == "client-123"
+                }
+                _ => assert false
+            }
+        }
+        let file = storage.settings_path()
+        assert std.sys.Fs.exists(file)?
+        let _ = music.Settings.load(owner)
+        for ev in wait_settings(1u64) {
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.client_id == "client-123"
+        }
+
+        // A damaged file is moved to settings.json.bad and defaults replace it.
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("{ damaged"))?
+        let _ = music.Settings.load(owner)
+        let recovered = wait_settings(1u64)
+        assert recovered.len() == 1u64
+        for ev in recovered {
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 70u8 && p.client_id == ""
+        }
+        let bad = storage.settings_bad_path()
+        assert std.sys.Fs.exists(bad)?
+        let bad_text = std.sys.Fs.read_text(bad)?
+        assert bad_text == "{ damaged"
+        let fresh_text = std.sys.Fs.read_text(file)?
+        assert fresh_text.contains("\"volume\":70") || fresh_text.contains("\"volume\": 70")
+        // No temporary siblings are left beside the settings file.
+        let entries = std.sys.Fs.list(storage.app_data_dir())?
+        for entry in entries {
+            assert !entry.name.contains(".tmp")
+        }
+        }
+    }
+}
+
+test "library cache round trips, stamps version and rejects stale, damaged or foreign snapshots" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("library")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        provide { std.sys.Threads.Live, storage.LibraryCache.Live } {
+        let owner = music.new_owner()
+        let path = storage.library_cache_path()
+
+        // Missing cache answers None.
+        let _ = music.LibraryCache.load(owner)
+        for ev in wait_library(1u64) {
+            assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
+        }
+
+        let source = music.demo.cached_library(music.demo.build_library())
+        let _ = music.LibraryCache.store(owner, source)
+        let stored = wait_library(1u64)
+        assert stored.len() == 1u64
+        for ev in stored {
+            assert ev is .Stored { outcome: .Ok(()), .. }
+        }
+        assert std.sys.Fs.exists(path)?
+        let _ = music.LibraryCache.load(owner)
+        let loaded = wait_library(1u64)
+        assert loaded.len() == 1u64
+        for ev in loaded {
+            match ev {
+                .Loaded { outcome, .. } => match outcome {
+                    .Ok(slot) => assert slot is .Some(lib) && lib.version == music.CACHE_VERSION && lib.playlists.len() == 40u64 && lib.saved_at_ms == 1_700_000_000_000u64
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+
+        // Damaged content answers None and the file is discarded.
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("not a snapshot"))?
+        let _ = music.LibraryCache.load(owner)
+        for ev in wait_library(1u64) {
+            assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
+        }
+        assert !std.sys.Fs.exists(path)?
+
+        // Unknown version is discarded.
+        let _ = music.LibraryCache.store(owner, source)
+        let _ = wait_library(1u64)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{\"version\":99,\"saved_at_ms\":1,\"playlists\":[],\"saved_albums\":[],\"followed_artists\":[]}"))?
+        let _ = music.LibraryCache.load(owner)
+        for ev in wait_library(1u64) {
+            assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
+        }
+        assert !std.sys.Fs.exists(path)?
+
+        // Older than 24 hours is stale and answers None.
+        let _ = music.LibraryCache.store(owner, source)
+        let _ = wait_library(1u64)
+        std.sys.Clock.Test.advance(std.time.millis(storage.LIBRARY_CACHE_MAX_AGE_MS.to_i64() + 1i64))
+        let _ = music.LibraryCache.load(owner)
+        for ev in wait_library(1u64) {
+            assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
+        }
+        assert !std.sys.Fs.exists(path)?
+
+        let _ = music.LibraryCache.clear(owner)
+        for ev in wait_library(1u64) {
+            assert ev is .Cleared { outcome: .Ok(()), .. }
+        }
+        }
+    }
+}
+
+test "artwork serves, deduplicates, caches in memory and reads back from disk" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("artwork")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let png = test_png(16u32)?
+        let url = "https://cdn.test/a.png"
+
+        // First layer: two concurrent gets share one download and one decode.
+        let http1 = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http1)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http1), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+                let owner = music.new_owner()
+                let r1 = music.ArtworkStore.get(owner, url, 8u64)
+                let r2 = music.ArtworkStore.get(owner, url, 8u64)
+                let events = wait_artwork(2u64)
+                assert events.len() == 2u64
+                for ev in events {
+                    match ev {
+                        .Ready { request, url: u, outcome } => {
+                            assert request == r1 || request == r2
+                            assert u == url
+                            match outcome {
+                                .Ok(bitmap) => assert bitmap.width == 8u32 && bitmap.height == 8u32 && bitmap.pixels.len() == 256u64 && bitmap.url == url
+                                .Err(_) => assert false
+                            }
+                        }
+                        _ => assert false
+                    }
+                }
+                assert fake_requests(http1) == 1u64
+
+                // A repeated get is answered from the memory cache without another download.
+                let r3 = music.ArtworkStore.get(owner, url, 8u64)
+                for ev in wait_artwork(1u64) {
+                    assert ev is .Ready { request, outcome: .Ok(_), .. } && request == r3
+                }
+                assert fake_requests(http1) == 1u64
+
+                // Unsupported URL schemes fail as NotFound without HTTP.
+                let rbad = music.ArtworkStore.get(owner, "http://cdn.test/a.png", 8u64)
+                for ev in wait_artwork(1u64) {
+                    assert ev is .Ready { request, outcome: .Err(p), .. } && request == rbad && (p is .NotFound { .. })
+                }
+                assert fake_requests(http1) == 1u64
+            }
+        }
+
+        // A fresh layer reads the decoded bitmap back from disk without HTTP.
+        let http2 = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http2)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http2), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+                let owner = music.new_owner()
+                let r = music.ArtworkStore.get(owner, url, 8u64)
+                for ev in wait_artwork(1u64) {
+                    match ev {
+                        .Ready { request, outcome, .. } => {
+                            assert request == r
+                            match outcome {
+                                .Ok(bitmap) => assert bitmap.width == 8u32 && bitmap.height == 8u32 && bitmap.pixels.len() == 256u64
+                                .Err(_) => assert false
+                            }
+                        }
+                        _ => assert false
+                    }
+                }
+                assert fake_requests(http2) == 0u64
+                let _ = music.ArtworkStore.cache_info(owner)
+                for ev in wait_artwork(1u64) {
+                    match ev {
+                        .CacheInfo { outcome, .. } => match outcome {
+                            .Ok(info) => assert info.entries == 1u64 && info.bytes_on_disk > 256u64 && info.limit_bytes == 1_000_000u64
+                            .Err(_) => assert false
+                        }
+                        _ => assert false
+                    }
+                }
+            }
+        }
+
+        // A damaged disk entry is removed and replaced by a fresh download.
+        let entries = std.sys.Fs.list(storage.artwork_dir())?
+        let art_path = ""
+        for entry in entries {
+            if entry.name.ends_with(".art") { art_path = std.path.join(storage.artwork_dir(), entry.name) }
+        }
+        assert art_path.len() > 0u64
+        std.sys.Fs.write_atomic(art_path, std.bytes.of_str("damaged"))?
+        let http3 = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http3)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http3), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+                let owner = music.new_owner()
+                let r = music.ArtworkStore.get(owner, url, 8u64)
+                for ev in wait_artwork(1u64) {
+                    match ev {
+                        .Ready { request, outcome, .. } => {
+                            assert request == r
+                            match outcome {
+                                .Ok(bitmap) => assert bitmap.width == 8u32 && bitmap.pixels.len() == 256u64
+                                .Err(_) => assert false
+                            }
+                        }
+                        _ => assert false
+                    }
+                }
+                assert fake_requests(http3) == 1u64
+                assert std.sys.Fs.stat(art_path)?.len > 256u64
+            }
+        }
+    }
+}
+
+test "artwork evicts least recently used entries from memory and disk" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("artlru")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let png = test_png(8u32)?
+        let url_a = "https://cdn.test/a.png"
+        let url_b = "https://cdn.test/b.png"
+        let url_c = "https://cdn.test/c.png"
+
+        // Memory limit holds two 8x8 bitmaps (256 bytes each); the third evicts the LRU entry.
+        let http = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 600u64, disk_bytes: .Some(0u64) }) } {
+                let owner = music.new_owner()
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                let _ = music.ArtworkStore.get(owner, url_b, 8u64)
+                let _ = wait_artwork(1u64)
+                // Touch A so B becomes the least recently used.
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http) == 2u64
+                let _ = music.ArtworkStore.get(owner, url_c, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http) == 3u64
+                // A is still in memory; B was evicted and fetches again.
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http) == 3u64
+                let _ = music.ArtworkStore.get(owner, url_b, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http) == 4u64
+            }
+        }
+        // Clear disk between the two scenarios.
+        let http_clear = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http_clear)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http_clear), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
+                let owner = music.new_owner()
+                let _ = music.ArtworkStore.clear_cache(owner)
+                let _ = wait_artwork(1u64)
+            }
+        }
+
+        // Disk limit holds two ~304-byte files; a third evicts the oldest mtime.
+        let http_disk = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http_disk)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http_disk), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
+                let owner = music.new_owner()
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                std.sys.Clock.Test.advance(std.time.seconds(10i64))
+                let _ = music.ArtworkStore.get(owner, url_b, 8u64)
+                let _ = wait_artwork(1u64)
+                std.sys.Clock.Test.advance(std.time.seconds(10i64))
+                // Reading A from disk makes it newer than B.
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http_disk) == 2u64
+                std.sys.Clock.Test.advance(std.time.seconds(10i64))
+                let _ = music.ArtworkStore.get(owner, url_c, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http_disk) == 3u64
+                // A is still on disk; B was evicted and downloads again.
+                let _ = music.ArtworkStore.get(owner, url_a, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http_disk) == 3u64
+                let _ = music.ArtworkStore.get(owner, url_b, 8u64)
+                let _ = wait_artwork(1u64)
+                assert fake_requests(http_disk) == 4u64
+            }
+        }
+    }
+}
+
+test "artwork clears cache, reports cache info and cancels a closed owner's answers" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("artclear")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let png = test_png(8u32)?
+        let http = fake_http_state(png)
+        defer std.sync.Shared.release_mutex(move http)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+                let owner = music.new_owner()
+                let _ = music.ArtworkStore.get(owner, "https://cdn.test/a.png", 8u64)
+                let _ = wait_artwork(1u64)
+                let _ = music.ArtworkStore.cache_info(owner)
+                let _ = music.ArtworkStore.clear_cache(owner)
+                let events = wait_artwork(2u64)
+                assert events.len() == 2u64
+                let saw_info = false
+                let saw_clear = false
+                for ev in events {
+                    match ev {
+                        .CacheInfo { outcome, .. } => match outcome {
+                            .Ok(info) => { assert info.entries == 1u64 && info.bytes_on_disk > 0u64; saw_info = true }
+                            .Err(_) => assert false
+                        }
+                        .Cleared { outcome, .. } => { assert outcome is .Ok(()); saw_clear = true }
+                        _ => assert false
+                    }
+                }
+                assert saw_info && saw_clear
+                let _ = music.ArtworkStore.cache_info(owner)
+                for ev in wait_artwork(1u64) {
+                    match ev {
+                        .CacheInfo { outcome, .. } => match outcome {
+                            .Ok(info) => assert info.entries == 0u64 && info.bytes_on_disk == 0u64
+                            .Err(_) => assert false
+                        }
+                        _ => assert false
+                    }
+                }
+
+                // A closed owner's get, cache_info and clear answers are dropped.
+                let closed = music.new_owner()
+                let _ = music.ArtworkStore.get(closed, "https://cdn.test/b.png", 8u64)
+                let _ = music.ArtworkStore.cache_info(closed)
+                let _ = music.ArtworkStore.clear_cache(closed)
+                music.ArtworkStore.cancel(closed)
+                let quiet = 0u64
+                while quiet < 500_000u64 {
+                    assert music.ArtworkStore.poll(8u64).is_empty()
+                    quiet += 1u64
+                }
+                assert fake_cancels(http) >= 1u64
+            }
+        }
+    }
+}
+
+test "clear account removes library and artwork but keeps settings and log" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("clear")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = std.r#test.TempDir.path(temp)
+        set_test_root(root)
+        let data = storage.app_data_dir()
+        let lib = storage.library_cache_path()
+        let art = storage.artwork_dir()
+        let art_file = std.path.join(art, "cached.art")
+        let settings = storage.settings_path()
+        let log_file = storage.log_path()
+        std.sys.Fs.make_dir_all(art)?
+        std.sys.Fs.write_atomic(lib, std.bytes.of_str("cache"))?
+        std.sys.Fs.write_atomic(art_file, std.bytes.of_str("pixels"))?
+        std.sys.Fs.write_atomic(settings, std.bytes.of_str("settings"))?
+        std.sys.Fs.write_atomic(log_file, std.bytes.of_str("log"))?
+        assert storage.clear_account() is .Ok(())
+        assert !std.sys.Fs.exists(lib)?
+        assert !std.sys.Fs.exists(art_file)?
+        assert !std.sys.Fs.exists(art)?
+        assert std.sys.Fs.exists(settings)?
+        assert std.sys.Fs.exists(log_file)?
+        assert std.sys.Fs.exists(data)?
+        // Clearing again when already clear succeeds.
+        assert storage.clear_account() is .Ok(())
+    }
+}
+
+test "log file stays under its limit, keeps the newest lines and redacts secrets" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("log")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp)
+        let path = std.path.join(base, "bloodify.log")
+        let logger = storage.Logger.at(path, 600u64)
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let i = 0u64
+        while i < 60u64 {
+            logger.write(.Info, "event number ${i} finished")
+            i += 1u64
+        }
+        let size = std.sys.Fs.stat(path)?.len
+        assert size <= 600u64 && size > 0u64
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("event number 59 finished")
+        assert !text.contains("event number 0 finished")
+
+        logger.write(.Warn, "Authorization: Bearer supersecret user@example.com access_token=abc123 https://x.test/a?token=999")
+        let after = std.sys.Fs.read_text(path)?
+        assert std.sys.Fs.stat(path)?.len <= 600u64
+        assert !after.contains("supersecret")
+        assert !after.contains("user@example.com")
+        assert !after.contains("abc123")
+        assert !after.contains("999")
+        assert after.contains("<redacted>")
+        assert storage.redact("client_id=abc 1234567890abcdef1234567890abcdef") == "<redacted> <redacted>"
+    }
+}
