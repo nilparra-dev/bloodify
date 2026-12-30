@@ -31,6 +31,10 @@ pub enum ShellMsg {
     /// The window size, focus or scale changed.
     Resized(ui.WindowInfo)
     OpenPalette
+    /// Open the playlist at this index in the sidebar's current list.
+    SidebarPlaylist(u64)
+    /// Scroll the sidebar playlist list by this many points.
+    SidebarScrolled(f32)
     /// An artwork bitmap was uploaded or reused; tell every feature its image id.
     ImageUploaded(desktop.shell.ImageReady)
     /// Retry the action behind the current notice.

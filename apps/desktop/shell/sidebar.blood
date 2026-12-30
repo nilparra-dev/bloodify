@@ -1,5 +1,8 @@
-/// The sidebar: brand, Back and Forward, the fixed destinations and the playlist list.
+﻿/// The sidebar: brand, Back and Forward, the fixed destinations and the playlist list.
 namespace desktop.shell
+
+/// Extra height `v.list` realizes above and below the sidebar viewport, in points.
+const PLAYLIST_OVERSCAN: f32 = 48.0
 
 /// Playlists shown in the sidebar. Cached playlists are drawn first, then the catalog refresh
 /// replaces them.
@@ -11,10 +14,28 @@ pub struct Sidebar {
     pub from_cache: bool = false
     /// True once a live catalog playlist answer replaced the cache.
     pub from_network: bool = false
+    /// Virtual list for the playlist rows. Rebuilt only when the count or viewport changes.
+    pub list: ui.VList
+    list_total: u64
+    view_h: f32
+}
+
+/// Visible height of the sidebar playlist list at `window_h`.
+pub fn sidebar_list_h(window_h: f32) -> f32 {
+    // Brand, logo, three top destinations, playlist heading and the two bottom destinations
+    // sit above the list, with one gap between every child of the sidebar column.
+    let fixed = design.SPACE_3 * 2.0 + design.SIDEBAR_ITEM_H * 6.0 + design.SPACE_6 + 28.0 + design.SPACE_1 * 9.0
+    let h = window_h - design.PLAYER_BAR_H - fixed
+    if h < 0.0 { 0.0 } else { h }
 }
 
 pub fn Sidebar.new() -> Sidebar {
-    Sidebar {}
+    let view_h = sidebar_list_h(WINDOW_H)
+    Sidebar {
+        list: build_list(0u64, view_h)
+        list_total: 0u64
+        view_h
+    }
 }
 
 /// Empties the sidebar after sign-out.
@@ -24,6 +45,7 @@ pub fn Sidebar.clear(mut sidebar: Sidebar) {
     sidebar.failed = .None
     sidebar.from_cache = false
     sidebar.from_network = false
+    sidebar.rebuild_list(false)
 }
 
 /// Shows cached playlists at once at startup. A live catalog answer already applied wins.
@@ -33,6 +55,7 @@ pub fn Sidebar.apply_cache(mut sidebar: Sidebar, cache: music.CachedLibrary) {
     sidebar.loaded = true
     sidebar.failed = .None
     sidebar.from_cache = true
+    sidebar.rebuild_list(true)
 }
 
 /// Applies a catalog answer addressed to the sidebar. Only playlist pages change it.
@@ -45,6 +68,7 @@ pub fn apply(mut sidebar: Sidebar, move ev: music.CatalogEvent) {
                 sidebar.failed = .None
                 sidebar.from_cache = false
                 sidebar.from_network = true
+                sidebar.rebuild_list(true)
             }
             .Err(problem) => {
                 sidebar.loaded = true
@@ -55,13 +79,41 @@ pub fn apply(mut sidebar: Sidebar, move ev: music.CatalogEvent) {
     }
 }
 
+/// Records the list viewport after a window resize and rebuilds the list when it changed.
+pub fn Sidebar.resize(mut sidebar: Sidebar, window_h: f32) {
+    let h = sidebar_list_h(window_h)
+    if h == sidebar.view_h { return }
+    let offset = sidebar.list.offset()
+    sidebar.view_h = h
+    sidebar.list = build_list(sidebar.playlists.len(), h)
+    if offset > 0i64 { let _ = sidebar.list.scroll_to(offset) }
+}
+
+/// Scrolls the playlist list by `dy` points from a wheel event.
+pub fn Sidebar.scroll(mut sidebar: Sidebar, dy: f32) {
+    let _ = sidebar.list.scroll_by(dy)
+}
+
+priv fn Sidebar.rebuild_list(mut sidebar: Sidebar, keep_offset: bool) {
+    let total = sidebar.playlists.len()
+    if sidebar.list_total == total { return }
+    let offset = if keep_offset { sidebar.list.offset() } else { 0i64 }
+    sidebar.list = build_list(total, sidebar.view_h)
+    sidebar.list_total = total
+    if offset > 0i64 { let _ = sidebar.list.scroll_to(offset) }
+}
+
+priv fn build_list(total: u64, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SIDEBAR_ITEM_H + design.SPACE_1))
+    let heads: Vec<bool> = Vec.filled<bool>(total, false)
+    ui.VList.from(total, 0u64, heights, heads, view_h, PLAYLIST_OVERSCAN)
+}
+
 /// Draws the sidebar column.
 pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Screen, mut v: ui.View<desktop.Msg>) {
     let _ = screen
     let brand = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let label_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
-    let label = v.style(ui.Style { font: label_font, color: .Some(pal.text) })
-    let label_muted = v.style(ui.Style { font: label_font, color: .Some(pal.text_muted) })
     let section = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     let hint = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let control = v.style(ui.Style {
@@ -73,21 +125,10 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SPACE_2, design.SPACE_1)
     })
-    let normal_row = v.style(ui.Style {
-        hover_bg: .Some(pal.hover)
-        pressed_bg: .Some(pal.raised)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_3, 0.0)
-    })
-    let chosen_row = v.style(ui.Style {
-        bg: .Some(pal.raised)
-        hover_bg: .Some(pal.raised)
-        pressed_bg: .Some(pal.raised_strong)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_3, 0.0)
-    })
     let playlist_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
     let playlist_label_w = design.SIDEBAR_W - design.SPACE_3 * 4.0
+    let playlist_label_st = v.style(ui.Style { font: playlist_font, color: .Some(pal.text_muted) })
+    let playlist_label_selected_st = v.style(ui.Style { font: playlist_font, color: .Some(pal.text) })
 
     v.col("sidebar", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, gap: design.SPACE_1, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_3) }) { mut v =>
         v.row("brand", ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, gap: design.SPACE_2 }) { mut v =>
@@ -97,9 +138,9 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
             v.button_styled("forward", desktop.text.nav_forward(), control, desktop.Msg.Shell(desktop.ShellMsg.Forward))
         }
         draw_spotify_logo(mut v, pal)
-        nav_item(mut v, "nav_home", desktop.text.nav_home(), nav.current is .Home, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Home)))
-        nav_item(mut v, "nav_search", desktop.text.nav_search(), nav.current is .Search, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Search)))
-        nav_item(mut v, "nav_library", desktop.text.nav_library(), nav.current is .Library, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Library)))
+        nav_item(mut v, "nav_home", desktop.text.nav_home(), nav.current is .Home, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Home)))
+        nav_item(mut v, "nav_search", desktop.text.nav_search(), nav.current is .Search, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Search)))
+        nav_item(mut v, "nav_library", desktop.text.nav_library(), nav.current is .Library, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Library)))
         v.row("playlists_head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_2) }) { mut v =>
             v.text("label", desktop.text.nav_playlists(), section)
         }
@@ -107,44 +148,86 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
             v.row("playlists_loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_loading(), hint)
             }
+            v.space()
         } else if sidebar.failed is .Some(_) && sidebar.playlists.is_empty() {
             v.row("playlists_failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_failed(), hint)
             }
+            v.space()
         } else if sidebar.playlists.is_empty() {
             v.row("playlists_empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_empty(), hint)
             }
+            v.space()
         } else {
-            v.scroll("playlists_scroll", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_1 }) { mut v =>
-                for i in 0..sidebar.playlists.len() {
-                    let uri = sidebar.playlists[i].uri.clone()
-                    let selected = match nav.current {
-                        .Playlist { uri: current } => current == uri
-                        _ => false
-                    }
-                    let st = if selected { chosen_row } else { normal_row }
-                    let label_st = if selected { label } else { label_muted }
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }) { mut v =>
-                        v.on_click(desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Playlist { uri: uri.clone() })))
-                        let fitted = fit_text(mut v, sidebar.playlists[i].name, playlist_font, playlist_label_w)
-                        v.text("name", fitted, label_st)
+            let at = sidebar.list.shown()
+            v.col("playlists_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let rows_open = v.open_list("playlists", ui.Box.fill(), at)
+                for i in at.first..at.end {
+                    if i < sidebar.playlists.len() {
+                        draw_playlist_row(sidebar, nav, i, pal, label_font, playlist_label_w, playlist_label_st, playlist_label_selected_st, mut v)
+                    } else {
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H } }, |mut _v| {})
                     }
                 }
+                v.end(move rows_open)
+                v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+                    .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Shell(desktop.ShellMsg.SidebarScrolled(dy)))
+                    _ => ui.Reply.Pass
+                } })
             }
         }
-        v.space()
-        nav_item(mut v, "nav_setup", desktop.text.nav_setup(), nav.current is .Setup, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
-        nav_item(mut v, "nav_settings", desktop.text.nav_settings(), nav.current is .Settings, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Settings)))
+        nav_item(mut v, "nav_setup", desktop.text.nav_setup(), nav.current is .Setup, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
+        nav_item(mut v, "nav_settings", desktop.text.nav_settings(), nav.current is .Settings, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Settings)))
     }
 }
 
-priv fn nav_item(mut v: ui.View<desktop.Msg>, key: str, text: str, selected: bool, normal: ui.StyleId, chosen: ui.StyleId, label: ui.StyleId, move msg: desktop.Msg) {
-    let st = if selected { chosen } else { normal }
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }) { mut v =>
-        v.on_click(msg)
-        v.text("label", text, label)
+priv fn draw_playlist_row(sidebar: Sidebar, nav: Nav, i: u64, pal: design.Palette, font: ui.Font, label_w: f32, label_st: ui.StyleId, selected_st: ui.StyleId, mut v: ui.View<desktop.Msg>) {
+    let row_id = v.scope_id().index(i)
+    let selected = match nav.current {
+        .Playlist { uri: current } => current == sidebar.playlists[i].uri
+        _ => false
     }
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { pal.raised } else { pal.hover })
+        pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_3, 0.0)
+        focus_for: row_id
+    })
+    let name = sidebar.playlists[i].name
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }, |mut v| {
+        v.on_click(desktop.Msg.Shell(desktop.ShellMsg.SidebarPlaylist(i)))
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe_label(name)
+        design.fitted_text_box(mut v, "name", name, font, label_w, .Fill, if selected { selected_st } else { label_st })
+    })
+}
+
+priv fn nav_item(mut v: ui.View<desktop.Msg>, key: str, text: str, selected: bool, pal: design.Palette, label_font: ui.Font, move msg: desktop.Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
+        hover_bg: .Some(pal.hover)
+        pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_3, 0.0)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }, |mut v| {
+        v.on_click(msg)
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe_label(text)
+        let label_st = v.style(ui.Style { font: label_font, color: .Some(if selected { pal.text } else { pal.text_muted }) })
+        v.text("label", text, label_st)
+    })
 }
 
 /// Full Spotify logo (mark and wordmark), at least 70 pt wide. The sidebar is never pure black

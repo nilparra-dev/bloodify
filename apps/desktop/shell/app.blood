@@ -298,6 +298,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             if size_changed {
                 s.window_w = w
                 s.window_h = h
+                s.sidebar.resize(h)
             }
             if scale_changed {
                 s.placement.scale = info.scale
@@ -357,6 +358,15 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
             let o = desktop.palette.on(mut s.palette, desktop.palette.Msg.Open, ctx, mut cmds)
             finish(mut s, owner, o, mut cmds)
+        }
+        .SidebarPlaylist(index) => {
+            if index < s.sidebar.playlists.len() {
+                let route = Route.Playlist { uri: s.sidebar.playlists[index].uri.clone() }
+                if s.nav.go(route) { enter_route(mut s, mut cmds) }
+            }
+        }
+        .SidebarScrolled(dy) => {
+            s.sidebar.scroll(dy)
         }
         .ImageUploaded(ready) => {
             send_image_ready(mut cmds, ready)

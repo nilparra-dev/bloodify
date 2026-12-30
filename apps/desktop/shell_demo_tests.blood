@@ -735,6 +735,62 @@ test "playlist draw and steady scroll allocate nothing after warm-up" {
     }
 }
 
+/// Draws only the sidebar so the allocation and accessibility checks cover its own list.
+priv fn draw_sidebar_only(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    let pal = design.resolve(s.preferences.theme, s.windows_dark)
+    let screen = desktop.shell.Screen { win_w: s.window_w, win_h: s.window_h }
+    v.col("root", ui.Box.fill(), |mut v| {
+        desktop.shell.draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
+    })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn redraw_sidebar_zero(mut scene: ui.Scene<desktop.Msg>, app: desktop.shell.App) {
+    scene.invalidate()
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_sidebar_only)
+}
+
+test "sidebar playlists are virtual and redraw without heap allocations" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.sidebar.playlists.len() == 40u64
+        let long_ix = 8u64
+        let long_name = app.sidebar.playlists[long_ix].name.clone()
+        assert long_name.len() > 28u64
+        let uri = app.sidebar.playlists[long_ix].uri.clone()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+        let at0 = app.sidebar.list.shown()
+        assert at0.first == 0u64 && at0.end > long_ix
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        for _ in 0..3u64 {
+            scene.invalidate()
+            let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_sidebar_only)
+        }
+        assert scene.node_count() < 400u64
+        let list = ui.key("root").child("sidebar").child("playlists_scroll").child("playlists")
+        let row = list.index(long_ix)
+        let .Some(row_sem) = scene.a11y.node(row) else { assert false; return }
+        assert row_sem.role is .ListItem
+        assert (row_sem.flags & ui.SELECTED) != 0u8
+        assert scene.a11y.speak(row).contains(long_name)
+        redraw_sidebar_zero(mut scene, app)
+
+        // A wheel over the sidebar scrolls the list without allocating during the redraw.
+        scene.input_with(
+            mut app,
+            ui.Input.Wheel { x: 100.0, y: 420.0, dy: 120.0 },
+            draw_sidebar_only,
+            update_shell_state,
+        )
+        assert app.sidebar.list.offset() > 0i64
+        redraw_sidebar_zero(mut scene, app)
+    }
+}
+
 test "music components redraw without heap allocations" {
     let scene = ui.Scene.open<u8>(128u64, 520.0, 420.0)
     let shell = ui.FakeShell {}
