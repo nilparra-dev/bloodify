@@ -1,0 +1,539 @@
+/// The live `Account` and `Catalog` implementation: one background worker, bounded queues and
+/// host calls pumped from `poll`.
+namespace spotify
+
+/// Runtime state held by the layer. Linear fields are released by `stop_runtime` through the
+/// layer's `defer`.
+priv struct Runtime {
+    state: std.sync.Shared<std.sync.Mutex<CoreState>>
+    jobs: std.sync.Sink<Job>
+    host_ops: std.sync.Channel<HostOp>
+    worker: Option<std.sys.Thread<()>>
+}
+
+priv fn release_spawn_arg(move arg: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) {
+    let (job_ch, host_sink, state_copy) = arg
+    std.sync.Channel.close_drain(move job_ch, |move _job: Job| ())
+    std.sync.Sink.release(move host_sink)
+    std.sync.Shared.release_mutex(move state_copy)
+}
+
+priv fn start_runtime() -> Runtime needs { std.sys.Threads, std.sys.Net, std.sys.Clock } {
+    let state = std.sync.Shared.new_mutex<CoreState>(new_core_state())
+    let job_ch = std.sync.Channel.new<Job>(JOB_QUEUE_CAP)
+    let jobs = job_ch.sink()
+    let host_ops = std.sync.Channel.new<HostOp>(HOST_QUEUE_CAP)
+    let host_sink = host_ops.sink()
+    let args = (job_ch, host_sink, state.share())
+    match std.sys.Thread.spawn(args, worker_main) {
+        .Ok(handle) => Runtime { state, jobs, host_ops, worker: .Some(handle) }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error } = move err
+            let _ = error
+            release_spawn_arg(move arg)
+            Runtime { state, jobs, host_ops, worker: .None }
+        }
+    }
+}
+
+priv fn join_worker(move handle: std.sys.Thread<()>) {
+    let _ = std.sys.Thread.join(move handle)
+}
+
+priv fn stop_runtime(move rt: Runtime) {
+    let Runtime { state, jobs, host_ops, worker } = move rt
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.shutdown = true })
+    std.sync.Sink.release(move jobs)
+    match move worker {
+        .Some(handle) => join_worker(move handle)
+        .None => ()
+    }
+    std.sync.Channel.close_drain(move host_ops, |move op: HostOp| { drop_host_op(move op) })
+    std.sync.Shared.release_mutex(move state)
+}
+
+priv fn pump_host_ops(runtime: Runtime) needs { music.Http, music.Secrets, music.Desktop } {
+    let n = 0u64
+    while n < 64u64 {
+        let next = runtime.host_ops.try_recv()
+        match next {
+            .Ok(op) => {
+                execute_host_op(move op)
+                n += 1u64
+            }
+            .Err(_) => break
+        }
+    }
+}
+
+priv fn drain_account(runtime: Runtime, max: u64) -> Vec<music.AccountEvent> {
+    std.sync.Shared.with_mutex<CoreState, Vec<music.AccountEvent>>(runtime.state, |mut st: CoreState| -> Vec<music.AccountEvent> {
+        let out: Vec<music.AccountEvent> = []
+        let n = 0u64
+        while n < max {
+            match st.account_events.pop_front() {
+                .Some(ev) => {
+                    out.push(move ev)
+                    n += 1u64
+                }
+                .None => break
+            }
+        }
+        out
+    })
+}
+
+priv fn drain_catalog(runtime: Runtime, max: u64) -> Vec<music.CatalogEvent> {
+    std.sync.Shared.with_mutex<CoreState, Vec<music.CatalogEvent>>(runtime.state, |mut st: CoreState| -> Vec<music.CatalogEvent> {
+        let out: Vec<music.CatalogEvent> = []
+        let n = 0u64
+        while n < max {
+            match st.catalog_events.pop_front() {
+                .Some(ev) => {
+                    out.push(move ev)
+                    n += 1u64
+                }
+                .None => break
+            }
+        }
+        out
+    })
+}
+
+priv fn begin_account(runtime: Runtime, owner: music.OwnerId) -> (music.RequestId, bool) {
+    let req = music.new_request(owner)
+    let ticket = req.raw
+    let accepted = std.sync.Shared.with_mutex<CoreState, bool>(runtime.state, |mut st: CoreState| -> bool {
+        if st.pending.len() >= MAX_PENDING_REQUESTS {
+            push_account(mut st, music.AccountEvent {
+                request: .Some(req)
+                outcome: .Err(music.Problem.Unexpected { detail: "too many pending requests" })
+            })
+            false
+        } else {
+            let unique_key = "account:${ticket}"
+            st.pending.push(Pending {
+                ticket
+                key: unique_key
+                waiters: [req]
+                kind: .Account
+                http: .None
+            })
+            true
+        }
+    })
+    (req, accepted)
+}
+
+priv fn send_account_job(runtime: Runtime, ticket: u64, move job: Job) {
+    let sent = runtime.jobs.try_send(job)
+    match sent {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            finish_account(runtime.state, ticket, .Err(music.Problem.Unexpected { detail: "request queue is full" }))
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            finish_account(runtime.state, ticket, .Err(music.Problem.Unexpected { detail: "service is not running" }))
+        }
+    }
+}
+
+priv fn submit_catalog(runtime: Runtime, owner: music.OwnerId, move job: CatalogJob) -> music.RequestId {
+    let req = music.new_request(owner)
+    let key = catalog_key(job.clone())
+    let kind = PendingKind.Catalog(job.clone())
+    let maybe = std.sync.Shared.with_mutex<CoreState, Option<(bool, u64)>>(runtime.state, |mut st: CoreState| -> Option<(bool, u64)> {
+        if !can_submit_pending(st, key) {
+            push_catalog(mut st, catalog_failure(job.clone(), req, music.Problem.Unexpected { detail: "too many pending requests" }))
+            .None
+        } else {
+            .Some(submit_pending(mut st, req, key.clone(), move kind))
+        }
+    })
+    let joined_ticket: (bool, u64) = match maybe {
+        .Some(v) => v
+        .None => return req
+    }
+    let joined = joined_ticket.0
+    let ticket = joined_ticket.1
+    if joined { return req }
+    let sent = runtime.jobs.try_send(Job.Catalog { ticket, job: job.clone() })
+    match sent {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            finish_catalog_problem(runtime.state, ticket, job.clone(), music.Problem.Unexpected { detail: "request queue is full" })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            finish_catalog_problem(runtime.state, ticket, job.clone(), music.Problem.Unexpected { detail: "service is not running" })
+        }
+    }
+    req
+}
+
+priv fn request_matches(req: Option<music.RequestId>, owner_filter: Option<music.OwnerId>, request_filter: Option<music.RequestId>) -> bool {
+    match req {
+        .Some(r) => {
+            let by_owner = match owner_filter {
+                .Some(o) => r.owner == o
+                .None => false
+            }
+            let by_request = match request_filter {
+                .Some(id) => r.raw == id.raw && r.owner == id.owner
+                .None => false
+            }
+            by_owner || by_request
+        }
+        .None => false
+    }
+}
+
+priv enum CancelScope {
+    AccountOnly
+    CatalogOnly
+    Both
+}
+
+priv fn scope_has_account(scope: CancelScope) -> bool {
+    scope is .AccountOnly | .Both
+}
+
+priv fn scope_has_catalog(scope: CancelScope) -> bool {
+    scope is .CatalogOnly | .Both
+}
+
+priv fn pending_in_scope(kind: PendingKind, scope: CancelScope) -> bool {
+    match scope {
+        .AccountOnly => kind is .Account
+        .CatalogOnly => kind is .Catalog { .. }
+        .Both => true
+    }
+}
+
+/// Drops queued answers and pending waiters for an owner or one request within the selected
+/// service. Returns active HTTP request ids that the caller should cancel through
+/// `music.Http.cancel`.
+priv fn cancel_pending(state: std.sync.Shared<std.sync.Mutex<CoreState>>, owner_filter: Option<music.OwnerId>, request_filter: Option<music.RequestId>, scope: CancelScope) -> Vec<music.RequestId> {
+    std.sync.Shared.with_mutex<CoreState, Vec<music.RequestId>>(state, |mut st: CoreState| -> Vec<music.RequestId> {
+        let http_ids: Vec<music.RequestId> = []
+        let i = 0u64
+        while i < st.pending.len() {
+            if !pending_in_scope(st.pending[i].kind, scope) {
+                i += 1u64
+                continue
+            }
+            let old_waiters = std.mem.take<Vec<music.RequestId>>(mut st.pending[i].waiters)
+            let keep: Vec<music.RequestId> = []
+            for r in old_waiters {
+                if !request_matches(.Some(r), owner_filter, request_filter) { keep.push(r) }
+            }
+            st.pending[i].waiters = keep
+            if st.pending[i].waiters.len() == 0u64 {
+                match std.Vec.try_remove(mut st.pending, i) {
+                    .Some(removed) => {
+                        match removed.http {
+                            .Some(h) => http_ids.push(h)
+                            .None => ()
+                        }
+                    }
+                    .None => ()
+                }
+            } else {
+                i += 1u64
+            }
+        }
+        // Drop queued answers for the cancelled owner or request in the same service.
+        if scope_has_account(scope) {
+            let kept_account: std.VecDeque<music.AccountEvent> = std.VecDeque.new<music.AccountEvent>()
+            while st.account_events.pop_front() is .Some(ev) {
+                if !request_matches(ev.request, owner_filter, request_filter) {
+                    kept_account.push_back(move ev)
+                }
+            }
+            while kept_account.pop_front() is .Some(ev) { st.account_events.push_back(move ev) }
+        }
+        if scope_has_catalog(scope) {
+            let kept_catalog: std.VecDeque<music.CatalogEvent> = std.VecDeque.new<music.CatalogEvent>()
+            while st.catalog_events.pop_front() is .Some(ev) {
+                let req = music.memory.catalog_event_request(ev.clone())
+                if !request_matches(.Some(req), owner_filter, request_filter) {
+                    kept_catalog.push_back(move ev)
+                }
+            }
+            while kept_catalog.pop_front() is .Some(ev) { st.catalog_events.push_back(move ev) }
+        }
+        http_ids
+    })
+}
+
+priv fn answer_account_direct(runtime: Runtime, owner: music.OwnerId, outcome: Result<music.Session, music.Problem>) -> music.RequestId {
+    let req = music.new_request(owner)
+    emit_account(runtime.state, .Some(req), outcome)
+    req
+}
+
+/// Shared live core behind the Account and Catalog layers. Both public layers forward to this
+/// one instance so tokens, refresh single-flight, duplicate joins and cancellation are shared.
+pub service Core {
+    fn account_session(owner: music.OwnerId, client_id: str) -> music.RequestId;
+    fn account_sign_in(owner: music.OwnerId, client_id: str) -> music.RequestId;
+    fn account_sign_out(owner: music.OwnerId) -> music.RequestId;
+    fn account_cancel(owner: music.OwnerId);
+    fn account_cancel_request(id: music.RequestId);
+    fn account_poll(max: u64) -> Vec<music.AccountEvent>;
+    fn playlists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn liked_songs(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId;
+    fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId;
+    fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId;
+    fn album_tracks(owner: music.OwnerId, album: music.Uri, cursor: music.PageCursor) -> music.RequestId;
+    fn artist(owner: music.OwnerId, artist: music.Uri) -> music.RequestId;
+    fn artist_albums(owner: music.OwnerId, artist: music.Uri, cursor: music.PageCursor) -> music.RequestId;
+    fn search(owner: music.OwnerId, query: str, cursor: music.PageCursor) -> music.RequestId;
+    fn set_track_saved(owner: music.OwnerId, track: music.Uri, saved: bool) -> music.RequestId;
+    fn set_album_saved(owner: music.OwnerId, album: music.Uri, saved: bool) -> music.RequestId;
+    fn set_artist_followed(owner: music.OwnerId, artist: music.Uri, followed: bool) -> music.RequestId;
+    fn library_contains(owner: music.OwnerId, uris: Vec<music.Uri>) -> music.RequestId;
+    fn create_playlist(owner: music.OwnerId, name: str) -> music.RequestId;
+    fn rename_playlist(owner: music.OwnerId, playlist: music.Uri, name: str) -> music.RequestId;
+    fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId;
+    fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId;
+    fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId;
+    fn catalog_cancel(owner: music.OwnerId);
+    fn catalog_cancel_request(id: music.RequestId);
+    fn catalog_poll(max: u64) -> Vec<music.CatalogEvent>;
+}
+
+/// Live `Core` instance. Provide `spotify.Live` (Core.Live, Account.Live, Catalog.Live) together
+/// with the host services it needs.
+pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, music.Desktop, std.sys.Net, std.sys.Clock, std.sys.Threads } {
+    let runtime: Runtime = start_runtime()
+    defer stop_runtime(move runtime)
+
+    // ---- Account ----
+
+    fn account_session(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let started = begin_account(runtime, owner)
+        let req = started.0
+        let ticket = req.raw
+        if started.1 {
+            send_account_job(runtime, ticket, Job.Session { ticket, client_id: client_id.trim().clone() })
+        }
+        req
+    }
+
+    fn account_sign_in(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let cid = client_id.trim()
+        if cid.len() == 0u64 {
+            std.sync.Shared.with_mutex<CoreState, ()>(runtime.state, |mut st: CoreState| {
+                st.session = music.Session.NeedsClientId
+            })
+            return answer_account_direct(runtime, owner, .Ok(music.Session.NeedsClientId))
+        }
+        if !music.valid_client_id(cid) {
+            return answer_account_direct(runtime, owner, .Err(music.Problem.Unexpected { detail: "client ID must be 32 hexadecimal characters" }))
+        }
+        let e1 = match music.Hashing.random_bytes(64u64) {
+            .Ok(v) => v
+            .Err(p) => return answer_account_direct(runtime, owner, .Err(p))
+        }
+        let verifier = verifier_from_entropy(e1.view_of())
+        let e2 = match music.Hashing.random_bytes(32u64) {
+            .Ok(v) => v
+            .Err(p) => return answer_account_direct(runtime, owner, .Err(p))
+        }
+        let state_token = state_from_entropy(e2.view_of())
+        let verifier_bytes = bytes_of_str(verifier.clone())
+        let digest: [u8; 32] = music.Hashing.sha256(verifier_bytes.view_of())
+        let challenge = challenge_from_digest(digest)
+        let cid_owned = cid.clone()
+        std.sync.Shared.with_mutex<CoreState, ()>(runtime.state, |mut st: CoreState| {
+            st.client_id = cid_owned.clone()
+            st.active_sign_in = .None
+        })
+        let started = begin_account(runtime, owner)
+        let req = started.0
+        let ticket = req.raw
+        if started.1 {
+            send_account_job(runtime, ticket, Job.SignIn { ticket, client_id: cid_owned, verifier, state_token, challenge })
+        }
+        req
+    }
+
+    fn account_sign_out(owner: music.OwnerId) -> music.RequestId {
+        let started = begin_account(runtime, owner)
+        let req = started.0
+        let ticket = req.raw
+        if started.1 {
+            send_account_job(runtime, ticket, Job.SignOut { ticket })
+        }
+        req
+    }
+
+    fn account_cancel(owner: music.OwnerId) {
+        let ids = cancel_pending(runtime.state, .Some(owner), .None, CancelScope.AccountOnly)
+        for id in ids { music.Http.cancel(id) }
+    }
+
+    fn account_cancel_request(id: music.RequestId) {
+        let ids = cancel_pending(runtime.state, .None, .Some(id), CancelScope.AccountOnly)
+        for h in ids { music.Http.cancel(h) }
+    }
+
+    fn account_poll(max: u64) -> Vec<music.AccountEvent> {
+        pump_host_ops(runtime)
+        drain_account(runtime, max)
+    }
+
+    // ---- Catalog ----
+
+    fn playlists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Playlists { cursor })
+    }
+
+    fn liked_songs(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.LikedSongs { cursor })
+    }
+
+    fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.SavedAlbums { cursor })
+    }
+
+    fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.FollowedArtists { cursor })
+    }
+
+    fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.RecentlyPlayed { cursor })
+    }
+
+    fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Playlist { uri: playlist.clone() })
+    }
+
+    fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.PlaylistTracks { uri: playlist.clone(), cursor })
+    }
+
+    fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Album { uri: album.clone() })
+    }
+
+    fn album_tracks(owner: music.OwnerId, album: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.AlbumTracks { uri: album.clone(), cursor })
+    }
+
+    fn artist(owner: music.OwnerId, artist: music.Uri) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Artist { uri: artist.clone() })
+    }
+
+    fn artist_albums(owner: music.OwnerId, artist: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.ArtistAlbums { uri: artist.clone(), cursor })
+    }
+
+    fn search(owner: music.OwnerId, query: str, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Search { query: query.clone(), cursor })
+    }
+
+    fn set_track_saved(owner: music.OwnerId, track: music.Uri, saved: bool) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.SetTrackSaved { uri: track.clone(), saved })
+    }
+
+    fn set_album_saved(owner: music.OwnerId, album: music.Uri, saved: bool) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.SetAlbumSaved { uri: album.clone(), saved })
+    }
+
+    fn set_artist_followed(owner: music.OwnerId, artist: music.Uri, followed: bool) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.SetArtistFollowed { uri: artist.clone(), followed })
+    }
+
+    fn library_contains(owner: music.OwnerId, uris: Vec<music.Uri>) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.LibraryContains { uris: uris.clone() })
+    }
+
+    fn create_playlist(owner: music.OwnerId, name: str) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.CreatePlaylist { name: name.clone() })
+    }
+
+    fn rename_playlist(owner: music.OwnerId, playlist: music.Uri, name: str) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.RenamePlaylist { uri: playlist.clone(), name: name.clone() })
+    }
+
+    fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.AddToPlaylist { uri: playlist.clone(), track: track.clone(), position })
+    }
+
+    fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.RemoveFromPlaylist { uri: playlist.clone(), track: track.clone() })
+    }
+
+    fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.MovePlaylistItem { uri: playlist.clone(), from, to })
+    }
+
+    fn catalog_cancel(owner: music.OwnerId) {
+        let ids = cancel_pending(runtime.state, .Some(owner), .None, CancelScope.CatalogOnly)
+        for id in ids { music.Http.cancel(id) }
+    }
+
+    fn catalog_cancel_request(id: music.RequestId) {
+        let ids = cancel_pending(runtime.state, .None, .Some(id), CancelScope.CatalogOnly)
+        for h in ids { music.Http.cancel(h) }
+    }
+
+    fn catalog_poll(max: u64) -> Vec<music.CatalogEvent> {
+        pump_host_ops(runtime)
+        drain_catalog(runtime, max)
+    }
+}
+
+/// The public live `music.Account` layer. Needs `spotify.Core.Live`; provide `spotify.Live`.
+pub layer Account.Live: music.Account needs { Core } {
+    fn session(owner: music.OwnerId, client_id: str) -> music.RequestId { Core.account_session(owner, client_id) }
+    fn sign_in(owner: music.OwnerId, client_id: str) -> music.RequestId { Core.account_sign_in(owner, client_id) }
+    fn sign_out(owner: music.OwnerId) -> music.RequestId { Core.account_sign_out(owner) }
+    fn cancel(owner: music.OwnerId) { Core.account_cancel(owner) }
+    fn cancel_request(id: music.RequestId) { Core.account_cancel_request(id) }
+    fn poll(max: u64) -> Vec<music.AccountEvent> { Core.account_poll(max) }
+}
+
+/// The public live `music.Catalog` layer. Needs `spotify.Core.Live`; provide `spotify.Live`.
+pub layer Catalog.Live: music.Catalog needs { Core } {
+    fn playlists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.playlists(owner, cursor) }
+    fn liked_songs(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.liked_songs(owner, cursor) }
+    fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.saved_albums(owner, cursor) }
+    fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.followed_artists(owner, cursor) }
+    fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.recently_played(owner, cursor) }
+    fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId { Core.playlist(owner, playlist) }
+    fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId { Core.playlist_tracks(owner, playlist, cursor) }
+    fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId { Core.album(owner, album) }
+    fn album_tracks(owner: music.OwnerId, album: music.Uri, cursor: music.PageCursor) -> music.RequestId { Core.album_tracks(owner, album, cursor) }
+    fn artist(owner: music.OwnerId, artist: music.Uri) -> music.RequestId { Core.artist(owner, artist) }
+    fn artist_albums(owner: music.OwnerId, artist: music.Uri, cursor: music.PageCursor) -> music.RequestId { Core.artist_albums(owner, artist, cursor) }
+    fn search(owner: music.OwnerId, query: str, cursor: music.PageCursor) -> music.RequestId { Core.search(owner, query, cursor) }
+    fn set_track_saved(owner: music.OwnerId, track: music.Uri, saved: bool) -> music.RequestId { Core.set_track_saved(owner, track, saved) }
+    fn set_album_saved(owner: music.OwnerId, album: music.Uri, saved: bool) -> music.RequestId { Core.set_album_saved(owner, album, saved) }
+    fn set_artist_followed(owner: music.OwnerId, artist: music.Uri, followed: bool) -> music.RequestId { Core.set_artist_followed(owner, artist, followed) }
+    fn library_contains(owner: music.OwnerId, uris: Vec<music.Uri>) -> music.RequestId { Core.library_contains(owner, uris) }
+    fn create_playlist(owner: music.OwnerId, name: str) -> music.RequestId { Core.create_playlist(owner, name) }
+    fn rename_playlist(owner: music.OwnerId, playlist: music.Uri, name: str) -> music.RequestId { Core.rename_playlist(owner, playlist, name) }
+    fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId { Core.add_to_playlist(owner, playlist, track, position) }
+    fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId { Core.remove_from_playlist(owner, playlist, track) }
+    fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId { Core.move_playlist_item(owner, playlist, from, to) }
+    fn cancel(owner: music.OwnerId) { Core.catalog_cancel(owner) }
+    fn cancel_request(id: music.RequestId) { Core.catalog_cancel_request(id) }
+    fn poll(max: u64) -> Vec<music.CatalogEvent> { Core.catalog_poll(max) }
+}
+
+/// Everything the desktop needs: the shared core and both public service layers.
+pub layer Live = {
+    Core.Live,
+    Account.Live,
+    Catalog.Live,
+}

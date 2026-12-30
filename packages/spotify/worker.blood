@@ -1,0 +1,311 @@
+/// The single background worker, its host-call bridge and the sign-in listener.
+namespace spotify
+
+priv fn now_mono_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000u64
+}
+
+priv fn now_wall_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
+}
+
+priv fn sleep_ms(ms: u64) needs { std.sys.Clock } {
+    if ms == 0u64 { return }
+    let d = if ms > 1_000_000_000u64 { 1_000_000_000i64 } else { ms.to_i64() }
+    std.time.sleep(std.time.millis(d))
+}
+
+/// Releases the linear payload of a host reply that will not be delivered.
+priv fn drop_reply(move reply: HostReply) {
+    match move reply {
+        .HttpStarted { id, events } => {
+            let _ = id
+            std.sync.Channel.release(move events)
+        }
+        .SecretRead(_) => ()
+        .Saved(_) => ()
+        .Opened(_) => ()
+    }
+}
+
+priv fn drop_host_op(move op: HostOp) {
+    match move op {
+        .HttpSend { reply, .. } => std.sync.Sink.release(move reply)
+        .HttpCancel { .. } => ()
+        .SecretRead { reply, .. } => std.sync.Sink.release(move reply)
+        .SecretSave { reply, .. } => std.sync.Sink.release(move reply)
+        .SecretDelete { reply, .. } => std.sync.Sink.release(move reply)
+        .OpenUrl { reply, .. } => std.sync.Sink.release(move reply)
+    }
+}
+
+priv fn is_shutdown(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> bool {
+    std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool { st.shutdown })
+}
+
+priv fn state_pending_active(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64) -> bool {
+    std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool { pending_active(st, ticket) })
+}
+
+priv fn state_set_pending_http(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64, id: Option<music.RequestId>) -> bool {
+    std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool { set_pending_http(mut st, ticket, id) })
+}
+
+priv struct WorkerCtx {
+    state: std.sync.Shared<std.sync.Mutex<CoreState>>
+    host_sink: std.sync.Sink<HostOp>
+    listener: Option<std.os.Fd>
+    listener_ticket: u64
+    deadline_ms: u64
+    sign_in_state: str
+    sign_in_verifier: str
+    sign_in_redirect: str
+    sign_in_client_id: str
+}
+
+/// Sends one host operation, waiting briefly for room, or releases it when the layer is gone.
+priv fn send_host_op(mut ctx: WorkerCtx, move op: HostOp) -> bool needs { std.sys.Clock } {
+    let current: HostOp = op
+    loop {
+        if is_shutdown(ctx.state) {
+            drop_host_op(move current)
+            return false
+        }
+        let res = ctx.host_sink.try_send(move current)
+        match res {
+            .Ok(()) => return true
+            .Err(.Full { item }) => {
+                current = item
+                sleep_ms(2u64)
+            }
+            .Err(.Closed { item }) => {
+                drop_host_op(move item)
+                return false
+            }
+        }
+    }
+}
+
+/// Waits for a host reply, stopping when the layer shuts down. The reply channel is always
+/// consumed here.
+priv fn await_reply(mut ctx: WorkerCtx, move ch: std.sync.Channel<HostReply>) -> Option<HostReply> {
+    let got: Option<HostReply> = loop {
+        if is_shutdown(ctx.state) {
+            break .None
+        }
+        match ch.recv_timeout(REPLY_WAIT_NS) {
+            .Ok(reply) => break .Some(reply)
+            .Err(.Timeout) => continue
+            .Err(.Closed) => break .None
+        }
+    }
+    std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+    got
+}
+
+priv fn host_secret_read(mut ctx: WorkerCtx, target: str) -> Option<Result<Option<str>, music.Problem>> needs { std.sys.Clock } {
+    let ch = std.sync.Channel.new<HostReply>(1u64)
+    let sink = ch.sink()
+    if !send_host_op(mut ctx, HostOp.SecretRead { target: target.clone(), reply: sink }) {
+        std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+        return .None
+    }
+    let reply = await_reply(mut ctx, move ch)
+    match move reply {
+        .Some(ev) => match move ev {
+            HostReply.SecretRead(res) => .Some(res)
+            other => {
+                drop_reply(move other)
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+priv fn host_secret_save(mut ctx: WorkerCtx, target: str, secret: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+    let ch = std.sync.Channel.new<HostReply>(1u64)
+    let sink = ch.sink()
+    if !send_host_op(mut ctx, HostOp.SecretSave { target: target.clone(), secret: secret.clone(), reply: sink }) {
+        std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+        return .None
+    }
+    let reply = await_reply(mut ctx, move ch)
+    match move reply {
+        .Some(ev) => match move ev {
+            HostReply.Saved(res) => .Some(res)
+            other => {
+                drop_reply(move other)
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+priv fn host_secret_delete(mut ctx: WorkerCtx, target: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+    let ch = std.sync.Channel.new<HostReply>(1u64)
+    let sink = ch.sink()
+    if !send_host_op(mut ctx, HostOp.SecretDelete { target: target.clone(), reply: sink }) {
+        std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+        return .None
+    }
+    let reply = await_reply(mut ctx, move ch)
+    match move reply {
+        .Some(ev) => match move ev {
+            HostReply.Saved(res) => .Some(res)
+            other => {
+                drop_reply(move other)
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+priv fn host_open_url(mut ctx: WorkerCtx, url: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+    let ch = std.sync.Channel.new<HostReply>(1u64)
+    let sink = ch.sink()
+    if !send_host_op(mut ctx, HostOp.OpenUrl { url: url.clone(), reply: sink }) {
+        std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+        return .None
+    }
+    let reply = await_reply(mut ctx, move ch)
+    match move reply {
+        .Some(ev) => match move ev {
+            HostReply.Opened(res) => .Some(res)
+            other => {
+                drop_reply(move other)
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+/// Outcome of one HTTP call as the worker sees it.
+priv enum HttpCall {
+    Response(music.HttpResponse)
+    Problem(music.Problem)
+    Cancelled
+}
+
+priv fn host_http(mut ctx: WorkerCtx, ticket: u64, request: music.HttpRequest) -> HttpCall needs { std.sys.Clock } {
+    let ch = std.sync.Channel.new<HostReply>(1u64)
+    let sink = ch.sink()
+    if !send_host_op(mut ctx, HostOp.HttpSend { request: request.clone(), reply: sink }) {
+        std.sync.Channel.close_drain(move ch, |move extra: HostReply| { drop_reply(move extra) })
+        return .Cancelled
+    }
+    let first = await_reply(mut ctx, move ch)
+    match move first {
+        .Some(ev) => match move ev {
+            HostReply.HttpStarted { id, events } => run_http_events(mut ctx, ticket, id, move events)
+            other => {
+                drop_reply(move other)
+                .Problem(music.Problem.Offline { detail: "network request could not start" })
+            }
+        }
+        .None => .Problem(music.Problem.Offline { detail: "network request could not start" })
+    }
+}
+
+priv fn run_http_events(mut ctx: WorkerCtx, ticket: u64, http_id: music.RequestId, move events: std.sync.Channel<music.HttpEvent>) -> HttpCall needs { std.sys.Clock } {
+    let alive = state_set_pending_http(ctx.state, ticket, .Some(http_id))
+    if !alive || !state_pending_active(ctx.state, ticket) {
+        let _ = send_host_op(mut ctx, HostOp.HttpCancel { id: http_id })
+        std.sync.Channel.release(move events)
+        return .Cancelled
+    }
+    let call: HttpCall = loop {
+        if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) {
+            let _ = send_host_op(mut ctx, HostOp.HttpCancel { id: http_id })
+            break .Cancelled
+        }
+        let next = events.recv_timeout(REPLY_WAIT_NS)
+        match next {
+            .Ok(ev) => {
+                match ev.outcome {
+                    .Ok(resp) => break .Response(resp.clone())
+                    .Err(p) => break .Problem(transport_problem(p.clone()))
+                }
+            }
+            .Err(.Timeout) => continue
+            .Err(.Closed) => break .Problem(music.Problem.Offline { detail: "connection closed" })
+        }
+    }
+    let _ = state_set_pending_http(ctx.state, ticket, .None)
+    std.sync.Channel.release(move events)
+    if !state_pending_active(ctx.state, ticket) { return .Cancelled }
+    call
+}
+
+/// One host operation executed on the caller of `poll`. Only quick local calls run here;
+/// `Http.send` itself starts background work and returns at once.
+priv fn execute_host_op(move op: HostOp) needs { music.Http, music.Secrets, music.Desktop } {
+    match move op {
+        .HttpSend { request, reply } => {
+            let events = std.sync.Channel.new<music.HttpEvent>(1u64)
+            let sink = events.sink()
+            let http_owner = music.OwnerId { raw: 0u64 }
+            let id = music.Http.send(http_owner, request, move sink)
+            let delivered = reply.try_send(HostReply.HttpStarted { id, events: move events })
+            match delivered {
+                .Ok(()) => ()
+                .Err(.Full { item }) => {
+                    drop_reply(move item)
+                    music.Http.cancel(id)
+                }
+                .Err(.Closed { item }) => {
+                    drop_reply(move item)
+                    music.Http.cancel(id)
+                }
+            }
+            std.sync.Sink.release(move reply)
+        }
+        .HttpCancel { id } => {
+            music.Http.cancel(id)
+        }
+        .SecretRead { target, reply } => {
+            let res = music.Secrets.read(target)
+            let delivered = reply.try_send(HostReply.SecretRead(res))
+            match delivered {
+                .Ok(()) => ()
+                .Err(.Full { item }) => drop_reply(move item)
+                .Err(.Closed { item }) => drop_reply(move item)
+            }
+            std.sync.Sink.release(move reply)
+        }
+        .SecretSave { target, secret, reply } => {
+            let res = music.Secrets.save(target, secret)
+            let delivered = reply.try_send(HostReply.Saved(res))
+            match delivered {
+                .Ok(()) => ()
+                .Err(.Full { item }) => drop_reply(move item)
+                .Err(.Closed { item }) => drop_reply(move item)
+            }
+            std.sync.Sink.release(move reply)
+        }
+        .SecretDelete { target, reply } => {
+            let res = music.Secrets.delete(target)
+            let delivered = reply.try_send(HostReply.Saved(res))
+            match delivered {
+                .Ok(()) => ()
+                .Err(.Full { item }) => drop_reply(move item)
+                .Err(.Closed { item }) => drop_reply(move item)
+            }
+            std.sync.Sink.release(move reply)
+        }
+        .OpenUrl { url, reply } => {
+            let res = music.Desktop.open_url(url)
+            let delivered = reply.try_send(HostReply.Opened(res))
+            match delivered {
+                .Ok(()) => ()
+                .Err(.Full { item }) => drop_reply(move item)
+                .Err(.Closed { item }) => drop_reply(move item)
+            }
+            std.sync.Sink.release(move reply)
+        }
+    }
+}

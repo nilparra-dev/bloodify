@@ -1,5 +1,2 @@
-/// Sign-in and the Spotify Web API.
+/// Sign-in and the Spotify Web API. See `README.md` for the layer surface and threading model.
 namespace spotify
-
-/// The package is present; `Account` and `Catalog` layers arrive later.
-pub fn placeholder() -> str { "spotify" }
