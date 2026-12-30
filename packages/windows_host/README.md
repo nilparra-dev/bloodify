@@ -97,13 +97,16 @@ and loopback HTTP.
   path. Single instance uses a `Local\` named mutex and an auto-reset named event: a second
   launch signals the event and returns `Ok(false)`, and the first instance reports
   `DesktopEvent.SecondInstance` from `poll_events`.
-- **Tray and events.** `show_tray` parses the menu blob, stores the tooltip/menu (up to 16
-  items), starts one hidden message-window thread and shows `Shell_NotifyIconW` with the
+- **Tray and events.** `show_tray` parses the menu blob, stores the tooltip/menu (up to 24
+  items, with check marks, separators and one level of submenus), starts one hidden message-window thread and shows `Shell_NotifyIconW` with the
   program's own icon, or `IDI_APPLICATION` when it has none. Left click on the icon selects the first menu item; right
-  click shows the popup menu; both produce `TrayCommand { id }`. Events go into a bounded
+  click shows the popup menu and a middle click is `play_pause`; all produce `TrayCommand { id }`. Events go into a bounded
   256-entry queue drained by `poll_events(max)`. Tray commands are offered first to the sink
   passed to `show_tray` while it is open; if that sink is closed or full they stay in
   `poll_events`. Media keys and `SecondInstance` always come from `poll_events`.
+- **Taskbar.** `show_taskbar` puts previous, play/pause, next and like under the window's preview and the
+  song in its tooltip, `set_taskbar_tasks` fills the right-click menu of the icon, and `send_command`
+  hands a playback command to the running copy of the app. Clicks and commands arrive as `TrayCommand`.
 - **Monitors and window geometry.** `monitor_work_areas` returns up to 16 physical monitor
   frames and work areas with each monitor's DPI scale and primary flag;
   `window_rect(handle)` returns a native window's outer rectangle in physical pixels. The
@@ -142,6 +145,6 @@ zip built in a temporary directory, process stdout/exit/stdin/failure and stop/k
 HTTP responses/headers/truncation/validation, timeout and cancellation, redirects and redirect
 loops, and desktop scheme/signature/media-input validation. Tray icon, SMTC, media keys,
 clipboard, startup entry and single-instance behaviour need a real desktop session and are
-not tested automatically.
+not tested automatically. Neither are the taskbar buttons and tasks.
 
 Package third-party notices are in `THIRD-PARTY-NOTICES.md`; repository-wide notices are in the root `THIRD-PARTY-NOTICES.md`.

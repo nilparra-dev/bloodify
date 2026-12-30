@@ -113,6 +113,16 @@ pub struct CursorCache {
     pub cursor: str
 }
 
+/// The release behind a song that Spotify answered as its music video. `artwork` is empty when a
+/// search found none, so that it is not searched again.
+@derive(Eq)
+pub struct SongRelease {
+    pub video: music.Uri
+    pub album_name: str = ""
+    pub album_uri: Option<music.Uri> = .None
+    pub artwork: music.Artwork = music.Artwork {}
+}
+
 /// Everything shared between the UI-facing methods, the worker and the host pump.
 pub struct CoreState {
     pub account_events: std.VecDeque<music.AccountEvent>
@@ -127,6 +137,8 @@ pub struct CoreState {
     pub shutdown: bool
     pub following_cache: Vec<CursorCache>
     pub recent_cache: Vec<CursorCache>
+    /// Releases found for songs that Spotify answered as music videos.
+    pub song_releases: Vec<SongRelease>
 }
 
 /// Empty token record.
@@ -156,6 +168,7 @@ pub fn new_core_state() -> CoreState {
         shutdown: false
         following_cache: []
         recent_cache: []
+        song_releases: []
     }
 }
 

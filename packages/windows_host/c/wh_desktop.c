@@ -9,7 +9,7 @@
 #include <softpub.h>
 
 #define WH_EVENT_QUEUE_CAP 256u
-#define WH_TRAY_MAX_ITEMS 16u
+#define WH_TRAY_MAX_ITEMS 24u
 #define WH_TRAY_ID_MAX 128u
 #define WH_TRAY_LABEL_MAX 127u
 #define WH_TRAY_TOOLTIP_MAX 127u
@@ -27,7 +27,10 @@ typedef struct WhUiEvent {
 typedef struct WhTrayItem {
     char id[WH_TRAY_ID_MAX + 1u];
     wchar_t label[WH_TRAY_LABEL_MAX + 1u];
+    wchar_t menu[WH_TRAY_LABEL_MAX + 1u]; // name of the submenu that holds the item, or empty
     bool enabled;
+    bool checked;
+    bool separator;
 } WhTrayItem;
 
 typedef struct WhTrayState {
@@ -160,9 +163,19 @@ static void tray_show_menu(HWND hwnd) {
     if (snapshot.count == 0u) return;
     HMENU menu = CreatePopupMenu();
     if (menu == NULL) return;
+    HMENU sub = NULL; // destroyed with `menu`, which owns it
+    const wchar_t *sub_name = L"";
     for (size_t i = 0u; i < snapshot.count; i++) {
-        UINT flags = MF_STRING | (snapshot.items[i].enabled ? 0u : (UINT)MF_GRAYED);
-        (void)AppendMenuW(menu, flags, (UINT_PTR)(i + 1u), snapshot.items[i].label);
+        const WhTrayItem *item = &snapshot.items[i];
+        if (wcscmp(item->menu, sub_name) != 0) {
+            sub_name = item->menu;
+            sub = sub_name[0] != L'\0' ? CreatePopupMenu() : NULL;
+            if (sub != NULL) (void)AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, sub_name);
+        }
+        UINT flags = item->separator ? (UINT)MF_SEPARATOR : (UINT)MF_STRING;
+        if (!item->enabled) flags |= MF_GRAYED;
+        if (item->checked) flags |= MF_CHECKED;
+        (void)AppendMenuW(sub != NULL ? sub : menu, flags, (UINT_PTR)(i + 1u), item->label);
     }
     POINT pt;
     if (!GetCursorPos(&pt)) { pt.x = 0; pt.y = 0; }
@@ -196,7 +209,9 @@ static LRESULT CALLBACK host_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WH_WM_TRAY_CALLBACK: {
         UINT ev = g_tray_v4 ? LOWORD(lp) : (UINT)lp;
         if (g_tray_v4) {
-            if (ev == NIN_SELECT || ev == NIN_KEYSELECT) {
+            if (ev == WM_MBUTTONUP) {
+                (void)wh_taskbar_take_command("play_pause", 10u);
+            } else if (ev == NIN_SELECT || ev == NIN_KEYSELECT) {
                 tray_emit_default();
             } else if (ev == WM_CONTEXTMENU) {
                 tray_show_menu(hwnd);
@@ -207,6 +222,11 @@ static LRESULT CALLBACK host_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             tray_show_menu(hwnd);
         }
         return 0;
+    }
+    case WM_COPYDATA: {
+        const COPYDATASTRUCT *data = (const COPYDATASTRUCT *)lp;
+        if (data == NULL || data->dwData != WH_COPY_COMMAND || data->lpData == NULL) return 0;
+        return wh_taskbar_take_command((const char *)data->lpData, (size_t)data->cbData) ? 1 : 0;
     }
     case WM_HOTKEY:
         (void)wh_media_handle_hotkey(wp);
@@ -235,12 +255,12 @@ static DWORD WINAPI host_thread_proc(LPVOID param) {
     wc.cbSize = (DWORD)sizeof(wc);
     wc.lpfnWndProc = host_wndproc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"BloodifyHostWindow";
+    wc.lpszClassName = WH_HOST_WINDOW_CLASS;
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         if (ready != NULL) (void)SetEvent(ready);
         return 0u;
     }
-    HWND hwnd = CreateWindowExW(0u, L"BloodifyHostWindow", L"Bloodify", WS_POPUP, 0, 0, 0, 0, NULL, NULL,
+    HWND hwnd = CreateWindowExW(0u, WH_HOST_WINDOW_CLASS, L"Bloodify", WS_POPUP, 0, 0, 0, 0, NULL, NULL,
                                 inst, NULL);
     if (hwnd == NULL) {
         if (ready != NULL) (void)SetEvent(ready);
@@ -420,6 +440,7 @@ static uint32_t g_pointer_presses = 0u;
 
 static LRESULT CALLBACK titlebar_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     WNDPROC next = g_titlebar_next;
+    if (wh_taskbar_message(hwnd, msg, wp)) return 0;
     if (msg == WM_NCHITTEST) {
         POINT pt = { (LONG)(short)LOWORD(lp), (LONG)(short)HIWORD(lp) };
         UINT dpi = GetDpiForWindow(hwnd);
@@ -768,7 +789,20 @@ uint32_t wh_desktop_show_tray(const uint8_t *tooltip, uint64_t tooltip_len,
             free(wlabel);
             pos += (size_t)label_len;
             if (pos >= menu_len) return 1u;
-            parsed.items[i].enabled = menu_blob[pos++] != 0u;
+            uint8_t bits = menu_blob[pos++];
+            parsed.items[i].enabled = (bits & 1u) != 0u;
+            parsed.items[i].checked = (bits & 2u) != 0u;
+            parsed.items[i].separator = (bits & 4u) != 0u;
+            if (pos >= menu_len) return 1u;
+            size_t name_len = menu_blob[pos++];
+            if (name_len > menu_len - pos) return 1u;
+            wchar_t *wname = NULL;
+            size_t wname_len = 0u;
+            if (!wh_utf8_to_wide(menu_blob + pos, name_len, &wname, &wname_len)) return 1u;
+            size_t m = wname_len > WH_TRAY_LABEL_MAX ? WH_TRAY_LABEL_MAX : wname_len;
+            if (m > 0u) memcpy(parsed.items[i].menu, wname, m * sizeof(wchar_t));
+            free(wname);
+            pos += name_len;
         }
         if (pos != menu_len) return 1u;
         parsed.count = (size_t)count;

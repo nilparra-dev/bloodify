@@ -62,7 +62,10 @@ Package {
             "wh_desktop_place_window",
             "wh_desktop_set_titlebar_controls",
             "wh_desktop_input_state",
-            "wh_desktop_app_window"
+            "wh_desktop_app_window",
+            "wh_taskbar_update",
+            "wh_taskbar_set_tasks",
+            "wh_taskbar_send_command"
         ]
         windows: Link {
             c_sources: [
@@ -71,6 +74,7 @@ Package {
                 "c/wh_http.c",
                 "c/wh_process.c",
                 "c/wh_desktop.c",
+                "c/wh_taskbar.c",
                 "c/wh_media.c",
                 "c/wh_announce.c"
             ]
@@ -98,6 +102,8 @@ Package {
                 "wintrust",
                 "shell32",
                 "user32",
+                "gdi32",
+                "uuid",
                 "ole32",
                 "advapi32",
                 "windowsapp",

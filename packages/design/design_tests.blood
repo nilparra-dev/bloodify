@@ -310,3 +310,22 @@ test "seek bar follows the pointer and commits once on release" {
     let _ = w.step_with(app, mut sh, text, seek_app_draw)
     assert w.a11y.speak(action) == "Seek, button, 75"
 }
+
+// --- Cover colour ---
+
+test "the colour of a cover stands out from its greys and never hides the text on it" {
+    // Three grey pixels and one vivid red one.
+    let pixels: [u8; 16] = [90u8, 90u8, 90u8, 255u8, 80u8, 80u8, 80u8, 255u8, 220u8, 20u8, 30u8, 255u8, 90u8, 90u8, 90u8, 255u8]
+    let .Some(tone) = design.tone_color(design.cover_tone(pixels)) else { assert false; return }
+    assert tone.r > tone.g * 3.0 && tone.r > tone.b * 3.0
+    assert design.cover_tone([]) == 0u32 && design.tone_color(0u32) is .None
+
+    let palettes: [design.Palette; 2] = [design.dark(), design.light()]
+    for pal in palettes {
+        for each in [0xff000000u32, 0xffffffffu32, 0xffffe000u32, 0xff1030ffu32, 0xffdc1f3au32] {
+            let .Some(color) = design.tone_color(each) else { assert false; return }
+            let top = design.tint(pal, color)
+            assert design.contrast(pal.text_muted, top) >= 4.5 && design.contrast(pal.text, top) >= 4.5
+        }
+    }
+}

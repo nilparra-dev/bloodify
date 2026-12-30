@@ -230,6 +230,12 @@ pub struct TrayItem {
     pub id: str
     pub label: str
     pub enabled: bool = true
+    /// Shows a check mark, for a mode that is on.
+    pub checked: bool = false
+    /// A line between groups. It has an id but is never sent back.
+    pub separator: bool = false
+    /// Name of the submenu that holds the item. Items of one submenu follow each other.
+    pub menu: str = ""
 }
 
 /// Decoded cover art for the system media controls: RGBA8 pixels, row-major, `width * height *

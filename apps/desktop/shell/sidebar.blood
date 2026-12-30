@@ -3,12 +3,26 @@
 namespace desktop.shell
 
 /// Extra height `v.list` realizes above and below the sidebar viewport, in points.
-const PLAYLIST_OVERSCAN: f32 = 48.0
+const PLAYLIST_OVERSCAN: f32 = 56.0
+
+/// Size the covers are decoded at, and most of them kept.
+const COVER_PX: u64 = 96u64
+const COVERS_MAX: u64 = 48u64
+
+/// The cover of one playlist, by address.
+priv struct SidebarCover {
+    url: str
+    request: Option<music.RequestId>
+    image: Option<ui.ImageId> = .None
+}
 
 /// Playlists shown in the sidebar. Cached playlists are drawn first, then the catalog refresh
 /// replaces them.
 pub struct Sidebar {
     pub playlists: Vec<music.Playlist> = []
+    /// Second line of each row, built when the playlists arrive.
+    details: Vec<str> = []
+    covers: Vec<SidebarCover> = []
     pub loaded: bool = false
     pub failed: Option<music.Problem> = .None
     /// True while the shown playlists came from the on-disk library cache.
@@ -42,6 +56,7 @@ pub fn Sidebar.new() -> Sidebar {
 /// Empties the sidebar after sign-out.
 pub fn Sidebar.clear(mut sidebar: Sidebar) {
     sidebar.playlists.clear()
+    sidebar.covers.clear()
     sidebar.loaded = true
     sidebar.failed = .None
     sidebar.from_cache = false
@@ -95,7 +110,42 @@ pub fn Sidebar.scroll(mut sidebar: Sidebar, dy: f32) {
     let _ = sidebar.list.scroll_by(dy)
 }
 
+/// Requests the covers of the rows on screen that have not been asked for. Returns how many.
+pub fn Sidebar.request_covers(mut sidebar: Sidebar, owner: music.OwnerId) -> u64 needs { music.ArtworkStore } {
+    let at = sidebar.list.shown()
+    let count = 0u64
+    for i in at.first..at.end {
+        if i >= sidebar.playlists.len() { break }
+        let .Some(art) = sidebar.playlists[i].artwork.image_for(COVER_PX) else { continue }
+        let known = false
+        for each in sidebar.covers { if each.url == art.url { known = true } }
+        if known { continue }
+        if sidebar.covers.len() >= COVERS_MAX { let _ = sidebar.covers.try_remove(0u64) }
+        sidebar.covers.push(SidebarCover { url: art.url.clone(), request: .Some(music.ArtworkStore.get(owner, art.url, COVER_PX)) })
+        count += 1u64
+    }
+    count
+}
+
+pub fn Sidebar.receive_image(mut sidebar: Sidebar, ready: ImageReady) {
+    for each in mut sidebar.covers { if each.request == .Some(ready.request) { each.image = .Some(ready.image) } }
+}
+
+/// Adds every image the sidebar can draw to `out`.
+pub fn Sidebar.images_in_use(sidebar: Sidebar, mut out: Vec<ui.ImageId>) {
+    for each in sidebar.covers { if each.image is .Some(image) { out.push(image) } }
+}
+
+priv fn Sidebar.cover(sidebar: Sidebar, i: u64) -> Option<ui.ImageId> {
+    for size in sidebar.playlists[i].artwork.images {
+        for each in sidebar.covers { if each.url == size.url { return each.image } }
+    }
+    .None
+}
+
 priv fn Sidebar.rebuild_list(mut sidebar: Sidebar, keep_offset: bool) {
+    sidebar.details.clear()
+    for playlist in sidebar.playlists { sidebar.details.push(desktop.text.sidebar_playlist_detail(playlist.owner_name)) }
     let total = sidebar.playlists.len()
     if sidebar.list_total == total { return }
     let offset = if keep_offset { sidebar.list.offset() } else { 0i64 }
@@ -105,7 +155,7 @@ priv fn Sidebar.rebuild_list(mut sidebar: Sidebar, keep_offset: bool) {
 }
 
 priv fn build_list(total: u64, view_h: f32) -> ui.VList {
-    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SIDEBAR_ITEM_H))
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SIDEBAR_LIST_ROW_H))
     let heads: Vec<bool> = Vec.filled<bool>(total, false)
     ui.VList.from(total, 0u64, heights, heads, view_h, PLAYLIST_OVERSCAN)
 }
@@ -126,14 +176,8 @@ pub fn draw_titlebar(nav: Nav, pal: design.Palette, mut v: ui.View<desktop.Msg>)
 
 /// Draws the sidebar column.
 pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = screen
     let section = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     let hint = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let playlist_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
-    let playlist_selected_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
-    let playlist_label_w = design.SIDEBAR_W - design.SPACE_2 * 2.0 - design.SIDEBAR_ITEM_PAD_X * 2.0
-    let playlist_label_st = v.style(ui.Style { font: playlist_font, color: .Some(pal.text_muted) })
-    let playlist_label_selected_st = v.style(ui.Style { font: playlist_selected_font, color: .Some(pal.text) })
 
     v.col("sidebar", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, pad: ui.Insets.xy(design.SPACE_2, 0.0) }) { mut v =>
         draw_find(mut v, pal)
@@ -166,9 +210,9 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
                 let rows_open = v.open_list("playlists", ui.Box.fill(), at)
                 for i in at.first..at.end {
                     if i < sidebar.playlists.len() {
-                        draw_playlist_row(sidebar, nav, i, pal, playlist_font, playlist_label_w, playlist_label_st, playlist_label_selected_st, mut v)
+                        draw_playlist_row(sidebar, nav, i, pal, screen.now, mut v)
                     } else {
-                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H } }, |mut _v| {})
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_LIST_ROW_H } }, |mut _v| {})
                     }
                 }
                 v.end(move rows_open)
@@ -211,28 +255,37 @@ priv fn draw_find(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
     }
 }
 
-priv fn draw_playlist_row(sidebar: Sidebar, nav: Nav, i: u64, pal: design.Palette, font: ui.Font, label_w: f32, label_st: ui.StyleId, selected_st: ui.StyleId, mut v: ui.View<desktop.Msg>) {
+/// A playlist with its cover. The one being played has a red name and the moving bars.
+priv fn draw_playlist_row(sidebar: Sidebar, nav: Nav, i: u64, pal: design.Palette, now: NowPlaying, mut v: ui.View<desktop.Msg>) {
     let row_id = v.scope_id().index(i)
-    let selected = match nav.current {
-        .Playlist { uri: current } => current == sidebar.playlists[i].uri
-        _ => false
-    }
+    let uri = sidebar.playlists[i].uri
+    let selected = nav.current is .Playlist { uri: open } && open == uri
+    let current = now.context is .Some(context) && context == uri
     let st = v.style(ui.Style {
         bg: .Some(if selected { pal.selected } else { ui.Color.clear() })
         hover_bg: .Some(if selected { pal.selected } else { pal.hover })
         pressed_bg: .Some(pal.raised_strong)
-        border_w: pal.hair
-        border: .Some(ui.Color.clear())
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0)
+        radius: design.RADIUS_LG
+        pad: ui.Insets.xy(design.SPACE_2, 0.0)
         focus_for: pal.focus_target(row_id)
     })
     let name = sidebar.playlists[i].name
-    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }, |mut v| {
+    let bars_w = if current { design.ICON_SM + design.SPACE_3 } else { 0.0 }
+    let text_w = design.SIDEBAR_W - design.SPACE_2 * 4.0 - design.SIDEBAR_COVER - design.SPACE_3 - bars_w
+    let name_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let detail_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let name_st = v.style(ui.Style { font: name_font, color: .Some(if current { pal.accent_text } else { pal.text }) })
+    let detail_st = v.style(ui.Style { font: detail_font, color: .Some(pal.text_muted) })
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_LIST_ROW_H }, align: .Center, gap: design.SPACE_3, style: st }, |mut v| {
         v.on_click(desktop.Msg.Shell(desktop.ShellMsg.SidebarPlaylist(i)))
         v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         v.describe_label(name)
-        design.fitted_text_box(mut v, "name", name, font, label_w, .Fill, if selected { selected_st } else { label_st })
+        design.artwork(mut v, "cover", design.ArtworkSpec { size: design.SIDEBAR_COVER, image: sidebar.cover(i) }, pal)
+        v.col("text", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
+            design.fitted_text_box(mut v, "name", name, name_font, text_w, .Fill, name_st)
+            design.fitted_text_box(mut v, "detail", sidebar.details[i], detail_font, text_w, .Fill, detail_st)
+        })
+        if current { design.playing_indicator(mut v, "bars", now.playing, pal.accent_text, design.ICON_SM, "") }
     })
 }
 

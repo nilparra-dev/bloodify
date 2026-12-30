@@ -69,6 +69,8 @@ This means the background pump must keep running while a request is outstanding 
 | Playback | `GET /me/player/devices`, `PUT /me/player/play`, `PUT /me/player` |
 | Search and profile | `GET /search`, `GET /me`, `GET /me/player/recently-played`, `GET /me/top/tracks`, `GET /me/top/artists` |
 
+Spotify can answer a song as its music video, with a still of the video in place of the cover. Pages of songs replace those with the album and cover of the release, found with one search per song (at most eight per page) and remembered while the app runs. When nothing matches, the still stays.
+
 Each page size is clamped to the endpoint cap (playlists 50, library lists 50, playlist items 100, album tracks 50, artist albums 10, search 10 per kind, recently played 50, following 50). Search uses its own next cursor per kind. Cursor-based following and recently played pages walk from the previous cursor when the caller skips ahead. Library checks batch at most 40 URIs per request and return one result per input URI in order; playlist URIs always answer `false`.
 
 Parsers treat responses as untrusted: missing and null fields fall back to defaults, unknown album types become `Album`, episodes and invalid items are skipped, local tracks stay visible with a synthetic track URI and `playable = false`, restrictions or `is_playable = false` mark tracks unplayable, and malformed JSON becomes `Unexpected` without echoing the body.

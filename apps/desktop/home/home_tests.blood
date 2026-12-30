@@ -35,7 +35,7 @@ test "home names playlist cards fully and marks its headings" {
         assert scene.a11y.speak(home.child("page_header").child("title")).contains("heading")
         assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("songs").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title())
         let card = home.child("home_scroll").child("home_body").child("playlists_section")
-            .child("playlist_row_8").child("playlist_card_8")
+            .child("playlist_row_8").child("playlist_card_8").child("card")
         let spoken = scene.a11y.speak(card)
         assert spoken.contains(long_name)
         assert spoken.contains(long_owner)

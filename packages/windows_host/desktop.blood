@@ -4,7 +4,7 @@ namespace windows_host
 
 const DESKTOP_MAX_MEDIA_DIM: u32 = 2048u32
 const DESKTOP_MEDIA_TEXT_MAX: u64 = 4096u64
-const DESKTOP_TRAY_MAX_ITEMS: u64 = 16u64
+const DESKTOP_TRAY_MAX_ITEMS: u64 = 24u64
 const DESKTOP_TRAY_ID_MAX: u64 = 128u64
 const DESKTOP_TRAY_LABEL_MAX: u64 = 512u64
 const DESKTOP_EVENT_ID_MAX: u64 = 128u64
@@ -146,7 +146,7 @@ pub layer Desktop.Windows: music.Desktop needs { NativeSys } {
         for item in menu {
             let id_bytes = std.bytes.of_str(item.id)
             let label_bytes = std.bytes.of_str(item.label)
-            if id_bytes.len() == 0u64 || id_bytes.len() > DESKTOP_TRAY_ID_MAX || label_bytes.len() > DESKTOP_TRAY_LABEL_MAX {
+            if id_bytes.len() == 0u64 || id_bytes.len() > DESKTOP_TRAY_ID_MAX || label_bytes.len() > DESKTOP_TRAY_LABEL_MAX || item.menu.len() > 255u64 {
                 std.sync.Sink.release(move sink)
                 return .Err(music.Problem.Unexpected { detail: "a tray item id or label is too long" })
             }
@@ -154,7 +154,12 @@ pub layer Desktop.Windows: music.Desktop needs { NativeSys } {
             blob.push_bytes(id_bytes)
             blob.push_u32_le(label_bytes.len().to_u32())
             blob.push_bytes(label_bytes)
-            if item.enabled { blob.push_byte(1u8) } else { blob.push_byte(0u8) }
+            let enabled = if item.enabled { 1u8 } else { 0u8 }
+            let checked = if item.checked { 2u8 } else { 0u8 }
+            let separator = if item.separator { 4u8 } else { 0u8 }
+            blob.push_byte(enabled | checked | separator)
+            blob.push_byte(item.menu.len().to_u8())
+            blob.push_bytes(std.bytes.of_str(item.menu))
         }
         let menu_bytes = std.bytes.Bytes.into_vec(move blob)
         let tip_bytes = std.bytes.of_str(tooltip)

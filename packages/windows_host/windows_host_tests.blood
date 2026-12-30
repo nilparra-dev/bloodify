@@ -578,10 +578,14 @@ test "desktop refuses bad schemes, checks signatures and validates media and tra
         let ch = std.sync.Channel.new<music.DesktopEvent>(4u64)
         defer std.sync.Channel.release(move ch)
         let menu: Vec<music.TrayItem> = []
-        for i in 0..17u64 {
+        for i in 0..25u64 {
             menu.push(music.TrayItem { id: "id-${i}", label: "Item ${i}" })
         }
         assert music.Desktop.show_tray("tooltip", menu, ch.sink()) is .Err(p) && (p is .Unexpected { .. })
+
+        // No window and no command another program could make up reach the taskbar code.
+        assert !windows_host.show_taskbar(0u64, windows_host.TaskbarState {})
+        assert !windows_host.send_command("quit")
     }
 }
 

@@ -96,10 +96,39 @@ pub fn player_queue() -> str { "Queue" }
 pub fn player_queue_hide() -> str { "Hide queue" }
 pub fn player_unknown_artist() -> str { "Unknown artist" }
 
+pub fn player_mute() -> str { "Mute" }
+pub fn player_unmute() -> str { "Turn sound back on" }
+pub fn player_expand() -> str { "Open the now playing screen" }
+pub fn player_collapse() -> str { "Close the now playing screen" }
+pub fn player_go_album() -> str { "Open the album" }
+pub fn player_go_artist() -> str { "Open the artist" }
+pub fn player_playing_from(name: str) -> str { "Playing from ${name}" }
+pub fn play_list(name: str) -> str { "Play ${name}" }
+pub fn pause_list(name: str) -> str { "Pause ${name}" }
+
+// --- Cover viewer ---
+
+pub fn viewer_open() -> str { "Open the cover" }
+pub fn viewer_close() -> str { "Close the cover" }
+pub fn viewer_cover(title: str) -> str { "Cover of ${title}" }
+
+// --- Sidebar ---
+
+pub fn sidebar_playlist_detail(owner: str) -> str {
+    let name = owner.trim()
+    if name.is_empty() { "Playlist" } else { "Playlist · ${name}" }
+}
+
 // --- Tray ---
 
 pub fn tray_open() -> str { "Open" }
 pub fn tray_quit() -> str { "Quit" }
+pub fn sleep_timer() -> str { "Sleep timer" }
+pub fn sleep_minutes(minutes: u64) -> str { "In ${minutes} minutes" }
+pub fn sleep_song() -> str { "When this song ends" }
+pub fn sleep_off() -> str { "Off" }
+pub fn task_play_pause() -> str { "Play or pause" }
+pub fn task_like() -> str { "Like or unlike this song" }
 pub fn tray_now_playing(title: str, artist: str) -> str {
     if title.len() == 0u64 { artist.clone() }
     else if artist.len() == 0u64 { title.clone() }

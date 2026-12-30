@@ -1,0 +1,127 @@
+/// Pointer behaviour of the player bar, the now playing screen and the pages, and a layout check of
+/// every page from the smallest window to a large one.
+namespace desktop.tests
+
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) { desktop.shell.draw(ui.app.MAIN, s, mut v) }
+
+/// The middle of the node `id`.
+priv fn middle(scene: ui.Scene<desktop.Msg>, id: ui.Id) -> (f32, f32) {
+    let ids: [ui.Id; 1] = [id]
+    let found = ui.snapshot_rects(scene, ids)
+    if found.is_empty() { return (0.0 - 1.0, 0.0 - 1.0) }
+    let r = found[0].rect
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+priv fn click(mut scene: ui.Scene<desktop.Msg>, mut app: desktop.shell.App, x: f32, y: f32)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    scene.input_with(mut app, ui.Input.Move { x, y }, shell_draw, update_shell_state)
+    scene.input_with(mut app, ui.Input.Down { x, y }, shell_draw, update_shell_state)
+    scene.input_with(mut app, ui.Input.Up { x, y }, shell_draw, update_shell_state)
+}
+
+test "the small cover opens the now playing screen with a click or a pull, and a short pull does not" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let (x, y) = middle(scene, ui.key("root").child("window").child("player_bar").child("now_playing").child("art"))
+        assert x > 0.0
+        click(mut scene, mut app, x, y)
+        assert app.player.lift is .None
+        assert app.player.expanded
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, update_shell_state)
+        assert !app.player.expanded
+
+        let pulls: [(f32, bool); 2] = [(30.0, false), (200.0, true)]
+        for (pull, opens) in pulls {
+            scene.input_with(mut app, ui.Input.Down { x, y }, shell_draw, update_shell_state)
+            scene.input_with(mut app, ui.Input.Move { x, y: y - pull * 0.5 }, shell_draw, update_shell_state)
+            scene.input_with(mut app, ui.Input.Move { x, y: y - pull }, shell_draw, update_shell_state)
+            assert app.player.lift is .Some(_)
+            scene.input_with(mut app, ui.Input.Up { x, y: y - pull }, shell_draw, update_shell_state)
+            assert app.player.expanded == opens && app.player.lift is .None
+        }
+        // Going to another page closes it, or the page would open unseen.
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Library)))
+        assert !app.player.expanded
+    }
+}
+
+test "a song's number plays and pauses it, and a card's round button does not open the card" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 1400.0)
+        app.window_h = 1400.0
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let home = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel").child("home")
+        let card = home.child("home_scroll").child("home_body").child("artists_section").child("artists_row").child("artist_0")
+        let (cx, cy) = middle(scene, card.child("card"))
+        assert cx > 0.0
+        let play = card.child("play_layer").child("play").child("action")
+        assert scene.a11y.node(play) is .None
+        scene.input_with(mut app, ui.Input.Move { x: cx, y: cy }, shell_draw, update_shell_state)
+        assert scene.hovered() == card.child("card")
+        for t in 1..40u64 {
+            scene.input_with(mut app, ui.Input.Tick { now_ns: t * 16_000_000u64 }, shell_draw, update_shell_state)
+            let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        }
+        assert scene.a11y.node(play) is .Some(_)
+        let (px, py) = middle(scene, play)
+        click(mut scene, mut app, px, py)
+        assert app.nav.current is .Home
+
+        let uri = app.sidebar.playlists[0].uri.clone()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        scene.invalidate()
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let rows = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+            .child("collection_root").child("collection").child("collection_body").child("songs")
+        let (nx, ny) = middle(scene, rows.index(2u64).child("index"))
+        assert nx > 0.0
+        click(mut scene, mut app, nx, ny)
+        assert app.player.playback.item is .Some(item) && item.uri == app.collection.tracks[2].uri
+        assert app.player.playback.status == .Playing
+        click(mut scene, mut app, nx, ny)
+        assert app.player.playback.status == .Paused
+    }
+}
+
+test "every page fits from the smallest window to a large one" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let sizes: [(f32, f32); 3] = [(880.0, 560.0), (1120.0, 720.0), (1920.0, 1080.0)]
+        for (w, h) in sizes {
+            let app = desktop.shell.App.new()
+            app.window_w = w
+            app.window_h = h
+            deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+            let list = app.sidebar.playlists[8].uri.clone()
+            let album = music.demo.track(0u64).album_uri.clone()
+            let artist = music.demo.track(0u64).artist_uris[0].clone()
+            let routes: Vec<desktop.shell.Route> = [.Home, .Playlist { uri: list }, .Artist { uri: artist }, .Library]
+            if album is .Some(uri) { routes.push(.Album { uri: uri.clone() }) }
+            for route in routes {
+                deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(route.clone())))
+                check_layout(app, w, h, "${route}")
+            }
+            deliver(mut app, desktop.Msg.Player(desktop.player.Msg.Expand(true)))
+            check_layout(app, w, h, "Route.now playing")
+        }
+    }
+}
+
+priv fn check_layout(app: desktop.shell.App, w: f32, h: f32, name: str) {
+    let scene = ui.Scene.open<desktop.Msg>(2048u64, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+    let found = ui.lint_layout(scene, ui.LayoutLintConfig {})
+    let report = ""
+    for each in found { report = "${report}\n${name} at ${w}x${h}: ${each.rule.slug()} ${each.detail} x=${each.rect.x} y=${each.rect.y} w=${each.rect.w} h=${each.rect.h}" }
+    assert report == ""
+}

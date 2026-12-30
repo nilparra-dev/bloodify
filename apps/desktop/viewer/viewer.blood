@@ -1,0 +1,81 @@
+/// A cover opened large over the window. It starts from the size already on screen and gets sharp
+/// when the large one arrives.
+namespace desktop.viewer
+
+/// Size asked from the artwork store: the largest Spotify has.
+const COVER_PX: u64 = 640u64
+
+/// Share of the window's shorter side the cover may take.
+const FILL: f32 = 0.78
+
+/// Black over the window: a cover needs more quiet around it than a dialog.
+const DIM: f32 = 0.86
+
+pub struct State {
+    pub open: bool = false
+    pub title: str = ""
+    pub image: Option<ui.ImageId> = .None
+    request: Option<music.RequestId> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// Show `artwork`, with `preview` until its large size arrives.
+    Open { artwork: music.Artwork, title: str, preview: Option<ui.ImageId> }
+    Close
+    Image(desktop.shell.ImageReady)
+}
+
+/// Draws the open cover over the whole window. A click anywhere or Escape closes it.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    if !state.open { return }
+    let close = desktop.Msg.Viewer(Msg.Close)
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()), fade_exit: true, transition: .Curve(design.OVERLAY_SPRING) })
+    let short = std.num.min<f32>(screen.win_w, screen.win_h)
+    let side = std.f32.round(std.num.min<f32>(short * FILL, design.VIEWER_MAX))
+    v.stack("viewer", ui.Box { w: .Fill, h: .Fill, style: layer_st }) { mut v =>
+        let dim = v.style(design.backdrop_style(ui.Color.srgb(0u8, 0u8, 0u8, 1.0).with_alpha(DIM)))
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: dim })
+        v.on_click(close.clone())
+        v.decorative()
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.row("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let rise = v.style(ui.Style { enter_dy: design.OVERLAY_RISE * 2.0, transition: .Curve(design.OVERLAY_SPRING) })
+            v.stack("frame", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: rise }) { mut v =>
+                v.on_click(close.clone())
+                v.describe_label(desktop.text.viewer_close())
+                design.artwork(mut v, "cover", design.ArtworkSpec { size: side, large: true, image: state.image, label: desktop.text.viewer_cover(state.title), shadow: true }, pal)
+            }
+        }
+    }
+}
+
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.ArtworkStore } {
+    match msg {
+        .Open { artwork, title, preview } => {
+            let .Some(art) = artwork.image_for(COVER_PX) else { return desktop.shell.Outcome.none() }
+            state.open = true
+            state.title = title
+            state.image = preview
+            state.request = .Some(music.ArtworkStore.get(ctx.owner, art.url, COVER_PX))
+            cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(true)))
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .Close => {
+            if state.open {
+                state = State {}
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .Image(ready) => {
+            if state.open && state.request == .Some(ready.request) { state.image = .Some(ready.image) }
+            desktop.shell.Outcome.none()
+        }
+    }
+}
+
+/// Adds the cover on screen to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    if state.image is .Some(image) { out.push(image) }
+}

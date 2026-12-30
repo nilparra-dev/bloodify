@@ -16,6 +16,17 @@ enum {
 /// Pushes one user event into the bounded desktop event queue (oldest dropped when full).
 void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len);
 
+/// Class of the hidden message window, by which a second launch finds the running copy.
+#define WH_HOST_WINDOW_CLASS L"BloodifyHostWindow"
+/// Marks a WM_COPYDATA message that carries a playback command.
+#define WH_COPY_COMMAND 0x424C4F44u
+
+/// Handles the messages of the app's taskbar button on the window's thread.
+bool wh_taskbar_message(HWND hwnd, UINT msg, WPARAM wp);
+
+/// Queues a playback command sent by another launch. False for anything else.
+bool wh_taskbar_take_command(const char *id, size_t len);
+
 /// Called on the hidden message thread once its window exists. Sets up the system media
 /// transport controls, or global media hotkeys when SMTC is unavailable.
 void wh_media_thread_init(HWND hwnd);

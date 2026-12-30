@@ -31,6 +31,7 @@ pub enum Icon {
     ChevronLeft
     ChevronRight
     ChevronDown
+    ChevronUp
     More
     Copy
     Clock
@@ -57,9 +58,10 @@ pub struct IconSpec {
 /// `size`, so the same paths stay crisp at 16 and 20 px.
 priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
     let s: f32 = size / 24.0
-    let w: f32 = if size >= ICON_LG { ICON_STROKE_LG } else { ICON_STROKE_SM }
+    let w: f32 = if size > ICON_LG { ICON_STROKE_LG * size / ICON_LG } else if size >= ICON_LG { ICON_STROKE_LG } else { ICON_STROKE_SM }
     let st = ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND }
     let thick = ui.canvas.StrokeStyle { width: w * 2.2, ink, caps: ui.CAP_ROUND }
+    let bar = ui.canvas.StrokeStyle { width: w * 1.5, ink, caps: ui.CAP_ROUND }
     match kind {
         .Play => solid_tri(mut c, s, st, 8.0, 5.5, 19.0, 12.0, 8.0, 18.5)
         .Pause => {
@@ -67,12 +69,12 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
             seg(mut c, s, thick, 15.0, 5.5, 15.0, 18.5)
         }
         .Next => {
-            solid_tri(mut c, s, st, 5.5, 6.0, 14.5, 12.0, 5.5, 18.0)
-            seg(mut c, s, st, 18.5, 6.0, 18.5, 18.0)
+            solid_tri(mut c, s, st, 5.5, 6.0, 15.0, 12.0, 5.5, 18.0)
+            seg(mut c, s, bar, 18.5, 6.2, 18.5, 17.8)
         }
         .Previous => {
-            solid_tri(mut c, s, st, 18.5, 6.0, 9.5, 12.0, 18.5, 18.0)
-            seg(mut c, s, st, 5.5, 6.0, 5.5, 18.0)
+            solid_tri(mut c, s, st, 18.5, 6.0, 9.0, 12.0, 18.5, 18.0)
+            seg(mut c, s, bar, 5.5, 6.2, 5.5, 17.8)
         }
         .Shuffle => {
             poly(mut c, s, st, [pt(s, 3.5, 7.0), pt(s, 8.0, 7.0), pt(s, 16.0, 17.0), pt(s, 20.5, 17.0)])
@@ -158,6 +160,7 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
         .ChevronLeft => poly(mut c, s, st, [pt(s, 14.5, 6.0), pt(s, 8.5, 12.0), pt(s, 14.5, 18.0)])
         .ChevronRight => poly(mut c, s, st, [pt(s, 9.5, 6.0), pt(s, 15.5, 12.0), pt(s, 9.5, 18.0)])
         .ChevronDown => poly(mut c, s, st, [pt(s, 6.0, 9.5), pt(s, 12.0, 15.5), pt(s, 18.0, 9.5)])
+        .ChevronUp => poly(mut c, s, st, [pt(s, 6.0, 15.0), pt(s, 12.0, 9.0), pt(s, 18.0, 15.0)])
         .More => {
             let dot = ui.canvas.StrokeStyle { width: w * 1.5, ink, caps: ui.CAP_ROUND }
             seg(mut c, s, dot, 5.5, 12.0, 5.6, 12.0)

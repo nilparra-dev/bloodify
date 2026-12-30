@@ -1,0 +1,48 @@
+/// The sleep timer: pauses the music after some minutes or when the song on now ends. It is set from
+/// the tray menu and forgotten when the app closes.
+namespace desktop.shell
+
+@derive(Copy, Eq, Show)
+pub enum SleepChoice {
+    Off
+    Minutes(u64)
+    SongEnd
+}
+
+/// Minutes offered in the menu.
+pub const SLEEP_MINUTES: [u64; 3] = [15u64, 30u64, 60u64]
+
+pub struct SleepTimer {
+    pub choice: SleepChoice = .Off
+    /// Numbers each timer, so one that was replaced does nothing when it fires.
+    pub token: u64 = 0
+    /// The song that has to end, for [[SleepChoice.SongEnd]].
+    song: Option<music.Uri> = .None
+}
+
+/// Starts or stops the timer. Picking the choice that is on turns it off.
+pub fn set_sleep(mut app: App, picked: SleepChoice, mut cmds: ui.Cmds<desktop.Msg>) {
+    let choice = if picked == app.sleep.choice { SleepChoice.Off } else { picked }
+    let song: Option<music.Uri> = match app.player.playback.item { .Some(track) => .Some(track.uri.clone()), .None => .None }
+    if choice is .SongEnd && song is .None { return }
+    app.sleep = SleepTimer { choice, token: app.sleep.token + 1u64, song }
+    if choice is .Minutes(minutes) {
+        cmds.after(std.time.millis(minutes.to_i64() * 60_000i64), desktop.Msg.Shell(desktop.ShellMsg.SleepEnded(app.sleep.token)))
+    }
+}
+
+/// True when the timer with this number is still the one running. It is over after this.
+pub fn SleepTimer.finish(mut timer: SleepTimer, token: u64) -> bool {
+    if timer.token != token || !(timer.choice is .Minutes(_)) { return false }
+    timer.choice = .Off
+    true
+}
+
+/// True once, when the song the timer waits for has given way to another one.
+pub fn SleepTimer.song_ended(mut timer: SleepTimer, playback: music.Playback) -> bool {
+    if !(timer.choice is .SongEnd) { return false }
+    let still = playback.item is .Some(track) && timer.song == .Some(track.uri.clone())
+    if still { return false }
+    timer.choice = .Off
+    true
+}

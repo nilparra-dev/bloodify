@@ -1,0 +1,54 @@
+/// The app's button in the Windows taskbar: playback buttons under its preview and the tasks of its
+/// right-click menu. Clicks arrive as `DesktopEvent.TrayCommand` with the ids `previous`,
+/// `play_pause`, `next` and `like`.
+namespace windows_host
+
+/// What the taskbar button shows. The labels name its four buttons for the tooltips.
+@derive(Eq, Show)
+pub struct TaskbarState {
+    /// Tooltip of the preview; empty leaves the window title.
+    pub song: str = ""
+    pub playing: bool = false
+    pub saved: bool = false
+    pub has_song: bool = false
+    pub can_toggle: bool = false
+    pub can_previous: bool = false
+    pub can_next: bool = false
+    pub previous_label: str = ""
+    pub toggle_label: str = ""
+    pub next_label: str = ""
+    pub like_label: str = ""
+}
+
+/// Shows `state` on the taskbar button of the window behind `handle`. Call it from the thread that
+/// owns the window. False when Windows did not take it, for example while the window is hidden.
+pub fn show_taskbar(handle: u64, state: TaskbarState) -> bool needs { NativeSys } {
+    if handle == 0u64 { return false }
+    let flags = (if state.playing { 1u32 } else { 0u32 })
+        | (if state.can_toggle { 2u32 } else { 0u32 })
+        | (if state.can_previous { 4u32 } else { 0u32 })
+        | (if state.can_next { 8u32 } else { 0u32 })
+        | (if state.has_song { 16u32 } else { 0u32 })
+        | (if state.saved { 32u32 } else { 0u32 })
+    let song = std.text.replace(state.song, "\n", " ")
+    let texts = "${song}\n${state.previous_label}\n${state.toggle_label}\n${state.next_label}\n${state.like_label}"
+    NativeSys.wh_taskbar_update(handle, flags, std.bytes.of_str(texts)) == 1u32
+}
+
+/// One entry of the taskbar icon's right-click menu. It starts the app with `--command=id`.
+pub struct TaskbarTask {
+    pub id: str
+    pub title: str
+}
+
+/// Replaces the tasks of the right-click menu. Windows keeps them after the app closes.
+pub fn set_taskbar_tasks(tasks: Vec<TaskbarTask>) -> bool needs { NativeSys } {
+    let lines = ""
+    for task in tasks { lines = "${lines}${task.id}\t${task.title}\n" }
+    NativeSys.wh_taskbar_set_tasks(std.bytes.of_str(lines)) == 1u32
+}
+
+/// Hands a playback command to the copy of the app that is running. False when there is none.
+pub fn send_command(id: str) -> bool needs { NativeSys } {
+    NativeSys.wh_taskbar_send_command(std.bytes.of_str(id)) == 1u32
+}

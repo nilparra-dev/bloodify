@@ -84,17 +84,11 @@ priv fn button_pad(size: ControlSize) -> f32 {
     }
 }
 
-/// Corners of a button or icon button; the smallest size takes the tighter radius.
-priv fn button_radius(size: ControlSize) -> f32 {
-    if size is .Xs { RADIUS_SM } else { RADIUS_MD }
-}
-
-/// How a button kind is painted. Primary has a sheen, so its fill is a gradient and its hover and
-/// press are worked out while drawing; the others change fill in the paint pass.
+/// How a button kind is painted. Labelled buttons are pills with one flat fill. Primary works out
+/// its hover and press while drawing; the others change fill in the paint pass.
 @derive(Copy)
 priv struct Surface {
     fill: ui.Color
-    sheen: Option<ui.Gradient>
     ink: ui.Color
     hover: ui.Color
     pressed: ui.Color
@@ -109,29 +103,19 @@ priv fn surface<Msg>(mut v: ui.View<Msg>, pal: Palette, kind: ButtonKind, id: ui
             let white = on_accent()
             let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
             let held = ui.clamp01(press)
-            // Both states darken the red, which keeps the white label readable.
-            let hover = if v.is_hovered(id) { HOVER_ALPHA } else { 0.0 }
-            let base = ui.Color.over_srgb(pal.accent, black, hover + (PRESSED_ALPHA - hover) * held)
-            Surface {
-                fill: base
-                sheen: .Some(ui.Gradient { from: ui.Color.over_srgb(base, white, SHEEN_ALPHA), to: ui.Color.over_srgb(base, black, SHADE_ALPHA), vertical: true })
-                ink: white
-                hover: base
-                pressed: base
-                border: ui.Color.over_srgb(base, white, ACCENT_EDGE_ALPHA)
-                shadow: pal.shadow
-            }
+            let lit = ui.Color.over_srgb(pal.accent, white, if v.is_hovered(id) { HOVER_ALPHA } else { 0.0 })
+            let base = ui.Color.over_srgb(lit, black, PRESSED_ALPHA * held)
+            Surface { fill: base, ink: white, hover: base, pressed: base, border: base, shadow: 0.0 }
         }
         .Secondary => Surface {
-            fill: pal.raised
-            sheen: .None
+            fill: clear
             ink: pal.text
-            hover: ui.Color.over_srgb(pal.raised, pal.text, RAISED_HOVER)
-            pressed: ui.Color.over_srgb(pal.raised, pal.text, RAISED_PRESSED)
+            hover: pal.hover
+            pressed: pal.pressed
             border: pal.button_edge
-            shadow: pal.shadow
+            shadow: 0.0
         }
-        .Ghost => Surface { fill: clear, sheen: .None, ink: pal.text, hover: pal.hover, pressed: pal.pressed, border: clear, shadow: 0.0 }
+        .Ghost => Surface { fill: clear, ink: pal.text, hover: pal.hover, pressed: pal.pressed, border: clear, shadow: 0.0 }
     }
 }
 
@@ -144,10 +128,10 @@ priv fn disabled_surface(pal: Palette, kind: ButtonKind) -> Surface {
             let faded = ui.Color.over_srgb(pal.panel, pal.accent, DISABLED_FILL)
             (faded, ui.Color.over_srgb(faded, on_accent(), DISABLED_ON_ACCENT), faded)
         }
-        .Secondary => (pal.raised, ui.Color.over_srgb(pal.raised, pal.text, DISABLED_INK), pal.border)
+        .Secondary => (clear, ui.Color.over_srgb(pal.panel, pal.text, DISABLED_INK), pal.border)
         .Ghost => (clear, ui.Color.over_srgb(pal.panel, pal.text, DISABLED_INK), clear)
     }
-    Surface { fill, sheen: .None, ink, hover: fill, pressed: fill, border, shadow: 0.0 }
+    Surface { fill, ink, hover: fill, pressed: fill, border, shadow: 0.0 }
 }
 
 /// How far the control `id` is held down, from 0 to 1, on its way there or back. `name` is unique
@@ -178,13 +162,12 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
     let st = v.style(ui.Style {
         font: text_font
         bg: .Some(look.fill)
-        gradient: look.sheen
         hover_bg: .Some(look.hover)
         pressed_bg: .Some(look.pressed)
         color: .Some(look.ink)
         border_w: pal.hair
         border: .Some(look.border)
-        radius: button_radius(spec.size)
+        radius: h * 0.5
         pad: label_pad(pad_x, pad_x, h)
         shadow_blur: CONTROL_SHADOW_BLUR
         shadow_dy: CONTROL_SHADOW_DY
@@ -228,13 +211,11 @@ pub struct IconButtonSpec {
     pub accent: bool = false
     /// A mode that is switched on, such as shuffle: `accent_text` ink and a dot under the icon.
     pub active: bool = false
-    /// Draws the button as a circle.
-    pub round: bool = false
     /// Which of two icons the button shows, such as play and pause. The icon dips when it flips.
     pub flipped: bool = false
 }
 
-/// Square button holding one icon. `label` is the accessible name and is shown as a tooltip by
+/// Round button holding one icon. `label` is the accessible name and is shown as a tooltip by
 /// the caller when wanted.
 pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Icon, spec: IconButtonSpec, pal: Palette, move msg: Msg) {
     let side = button_height(spec.size)
@@ -247,12 +228,11 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Icon, s
     v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: stack_st }, |mut v| {
         let st = v.style(ui.Style {
             bg: .Some(look.fill)
-            gradient: look.sheen
             hover_bg: .Some(look.hover)
             pressed_bg: .Some(look.pressed)
             border_w: pal.hair
             border: .Some(look.border)
-            radius: if spec.round { side * 0.5 } else { button_radius(spec.size) }
+            radius: side * 0.5
             pad: ui.Insets.zero()
             shadow_blur: CONTROL_SHADOW_BLUR
             shadow_dy: CONTROL_SHADOW_DY
@@ -276,6 +256,60 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Icon, s
                 v.rect("dot", ui.Box { w: .Fixed { pt: ACTIVE_DOT }, h: .Fixed { pt: ACTIVE_DOT }, style: dot_st })
             })
         }
+    })
+}
+
+/// What fills a [[play_button]]: the accent where playing is the page's main action, or the text
+/// ink in the player bar, where it is always there.
+@derive(Copy, Eq, Show)
+pub enum PlayTone { Accent, Ink }
+
+/// Size, state and fill of a round play button.
+@derive(Copy)
+pub struct PlaySpec {
+    pub size: f32 = PLAY_PAGE
+    pub playing: bool = false
+    pub disabled: bool = false
+    pub tone: PlayTone = .Accent
+    /// Lifts the button off a picture.
+    pub shadow: bool = false
+}
+
+/// The round button that plays and pauses. It grows a little under the pointer, sinks while held,
+/// and its symbol dips when it changes.
+pub fn play_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: PlaySpec, pal: Palette, move msg: Msg) {
+    let id = v.scope_id().child(key).child("action")
+    let press = if spec.disabled { 0.0 } else { press_amount(mut v, key, id, pal) }
+    let over = v.is_hovered(id) && !spec.disabled
+    let grow = v.spring("${key}_grow", if over { 1.0 } else { 0.0 }, HOVER_MOTION)
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let (base, ink) = match spec.tone {
+        .Accent => (ui.Color.over_srgb(pal.accent, on_accent(), if over { HOVER_ALPHA } else { 0.0 }), on_accent())
+        .Ink => (pal.text, pal.panel)
+    }
+    let fill = if spec.disabled { ui.Color.over_srgb(pal.panel, base, DISABLED_FILL) } else { ui.Color.over_srgb(base, black, PRESSED_ALPHA * ui.clamp01(press)) }
+    let stack_st = v.style(ui.Style { scale: (1.0 + HOVER_GROW * grow) * (1.0 - PRESS_SINK_ICON * press) })
+    v.stack(key, ui.Box { w: .Fixed { pt: spec.size }, h: .Fixed { pt: spec.size }, style: stack_st }, |mut v| {
+        let st = v.style(ui.Style {
+            bg: .Some(fill)
+            hover_bg: .Some(fill)
+            pressed_bg: .Some(fill)
+            corners: .Circle
+            pad: ui.Insets.zero()
+            shadow_blur: SHADOW_BLUR * 0.5
+            shadow_dy: SHADOW_DY * 0.5
+            shadow_alpha: if spec.shadow { SHADOW_ALPHA } else { 0.0 }
+            focus_for: pal.focus_target(id)
+        })
+        v.button_box("action", "", .Fill, .Fill, st, move msg)
+        v.describe_label(label)
+        if spec.disabled { v.describe(ui.DISABLED, "") }
+        let flip = ui.clamp01(v.spring("flip", if spec.playing { 1.0 } else { 0.0 }, SLIDE_MOTION))
+        let icon_st = v.style(ui.Style { scale: 1.0 - SWAP_SINK * 4.0 * flip * (1.0 - flip) })
+        v.row("overlay", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: icon_st }, |mut v| {
+            v.decorative()
+            icon(mut v, "icon", if spec.playing { .Pause } else { .Play }, IconSpec { size: std.f32.round(spec.size * 0.5), color: ink })
+        })
     })
 }
 
@@ -804,6 +838,15 @@ pub fn toast<Msg: std.Clone>(
 /// the content below.
 pub fn section_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, inset: f32, pal: Palette) {
     let st = v.style(ui.Style { font: font(TYPE_CONTROL, WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(inset, 0.0) }, |mut v| {
+        v.text("label", text, st)
+        v.describe_heading()
+    })
+}
+
+/// Title over a section of a page.
+pub fn section_title<Msg>(mut v: ui.View<Msg>, key: str, text: str, inset: f32, pal: Palette) {
+    let st = v.style(ui.Style { font: font(TYPE_HEADING, WEIGHT_BOLD), color: .Some(pal.text) })
     v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(inset, 0.0) }, |mut v| {
         v.text("label", text, st)
         v.describe_heading()

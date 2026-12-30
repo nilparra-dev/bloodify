@@ -148,6 +148,63 @@ pub fn resolve(mode: music.ThemeMode, windows_is_dark: bool) -> Palette {
     if is_dark(mode, windows_is_dark) { dark() } else { light() }
 }
 
+// --- Cover colour ---
+
+/// Most of a cover's colour the top of a page takes.
+const TINT_MAX: f32 = 0.62
+
+/// `tone`, the main colour of a cover, mixed into the panel as far as the muted text on it stays
+/// readable. A page with no cover colour keeps the plain panel.
+pub fn tint(pal: Palette, tone: ui.Color) -> ui.Color {
+    let amount = TINT_MAX
+    while amount > 0.0 {
+        let mixed = ui.Color.over_srgb(pal.panel, tone, amount)
+        if contrast(pal.text_muted, mixed) >= 4.5 { return mixed }
+        amount -= 0.04
+    }
+    pal.panel
+}
+
+/// WCAG contrast ratio of two opaque colours, from 1 to 21.
+pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let la = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b
+    let lb = 0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b
+    if la >= lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
+}
+
+/// The colour that stands out in a cover: the average of its pixels, where vivid ones count more.
+/// `pixels` are RGBA8. The answer is packed as `0xFFRRGGBB`, and 0 means there is none.
+pub fn cover_tone(pixels: [u8]) -> u32 {
+    let count = pixels.len / 4u64
+    if count == 0u64 { return 0u32 }
+    let step = if count > 1024u64 { count / 1024u64 } else { 1u64 }
+    let r = 0.0
+    let g = 0.0
+    let b = 0.0
+    let total = 0.0
+    let i = 0u64
+    while i < count {
+        let pr = pixels[i * 4u64].to_f32()
+        let pg = pixels[i * 4u64 + 1u64].to_f32()
+        let pb = pixels[i * 4u64 + 2u64].to_f32()
+        let high = std.num.max<f32>(pr, std.num.max<f32>(pg, pb))
+        let low = std.num.min<f32>(pr, std.num.min<f32>(pg, pb))
+        let weight = 1.0 + (high - low) * (high - low) / 512.0
+        r += pr * weight
+        g += pg * weight
+        b += pb * weight
+        total += weight
+        i += step
+    }
+    0xff000000u32 | ((r / total).to_u32() << 16u32) | ((g / total).to_u32() << 8u32) | (b / total).to_u32()
+}
+
+/// The colour packed by [[cover_tone]], or `.None` for 0.
+pub fn tone_color(tone: u32) -> Option<ui.Color> {
+    if tone == 0u32 { return .None }
+    .Some(ui.Color.srgb(((tone >> 16u32) & 255u32).to_u8(), ((tone >> 8u32) & 255u32).to_u8(), (tone & 255u32).to_u8(), 1.0))
+}
+
 // --- Type ---
 
 /// Interface text scale, 1.0 by default. Type sizes and the fixed heights that hold them
@@ -169,7 +226,7 @@ pub const TYPE_TITLE: f32 = 16.0
 pub const TYPE_HEADING: f32 = 20.0
 pub const TYPE_DISPLAY: f32 = 28.0
 /// Name of the playlist, album or artist a page is about.
-pub const TYPE_HERO: f32 = 40.0
+pub const TYPE_HERO: f32 = 48.0
 
 /// Font weights: regular, medium and bold.
 pub const WEIGHT_REGULAR: u16 = 440
@@ -314,8 +371,11 @@ pub const RADIUS_XL: f32 = 12.0
 /// window.
 pub const TITLEBAR_H: f32 = 36.0
 /// Sidebar width and item height.
-pub const SIDEBAR_W: f32 = 240.0
-pub const SIDEBAR_ITEM_H: f32 = 32.0 * TEXT_SCALE
+pub const SIDEBAR_W: f32 = 264.0
+pub const SIDEBAR_ITEM_H: f32 = 36.0 * TEXT_SCALE
+/// A playlist in the sidebar, with its cover.
+pub const SIDEBAR_LIST_ROW_H: f32 = 56.0 * TEXT_SCALE
+pub const SIDEBAR_COVER: f32 = 40.0
 pub const SIDEBAR_ITEM_PAD_X: f32 = 12.0
 /// Gap between the window edge and the raised content panel, and between the panel edge and the
 /// hover fill of its rows.
@@ -329,7 +389,7 @@ pub const PAGE_TOP: f32 = 16.0
 pub const SONG_ROW_H: f32 = 48.0 * TEXT_SCALE
 pub const SONG_ROW_NO_ART_H: f32 = 36.0 * TEXT_SCALE
 /// Player bar height along the bottom.
-pub const PLAYER_BAR_H: f32 = 72.0 * TEXT_SCALE
+pub const PLAYER_BAR_H: f32 = 80.0 * TEXT_SCALE
 /// Smallest window, in logical points.
 pub const WINDOW_MIN_W: f32 = 880.0
 pub const WINDOW_MIN_H: f32 = 560.0
@@ -352,6 +412,19 @@ pub const SLIDE_MOTION: motion.Token = motion.Token {
 pub const OVERLAY_SPRING: motion.Spring = motion.Spring { duration: 0.20, bounce: 0.0 }
 pub const OVERLAY_RISE: f32 = 8.0
 
+/// Controls and covers that react to the pointer.
+pub const HOVER_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.18, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.24, bounce: 0.0 }
+}
+/// The now playing screen on its way up from the player bar and back.
+pub const STAGE_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.34, bounce: 0.0 }
+}
+
+/// How much larger a round play button gets under the pointer.
+pub const HOVER_GROW: f32 = 0.05
 /// How much smaller a held button and a held icon button get.
 pub const PRESS_SINK: f32 = 0.03
 pub const PRESS_SINK_ICON: f32 = 0.10
@@ -369,9 +442,10 @@ pub fn on_accent() -> ui.Color {
 pub const ICON_XS: f32 = 12.0
 pub const ICON_SM: f32 = 16.0
 pub const ICON_LG: f32 = 20.0
+pub const ICON_XL: f32 = 26.0
 /// Stroke widths for the canvas icons at 16 and 20 px.
-pub const ICON_STROKE_SM: f32 = 1.25
-pub const ICON_STROKE_LG: f32 = 1.5
+pub const ICON_STROKE_SM: f32 = 1.5
+pub const ICON_STROKE_LG: f32 = 1.75
 
 // --- Artwork ---
 
@@ -380,7 +454,24 @@ pub const ARTWORK_RADIUS_SM: f32 = 4.0
 pub const ARTWORK_RADIUS_LG: f32 = 8.0
 /// Artwork inside a 48 px song row and at the top of a collection header.
 pub const ARTWORK_ROW_SIZE: f32 = 36.0
-pub const ARTWORK_HEADER_SIZE: f32 = 160.0
+pub const ARTWORK_HEADER_SIZE: f32 = 208.0
+/// The same cover in a window too low for it.
+pub const ARTWORK_HEADER_SIZE_LOW: f32 = 144.0
+/// Window height from which the header shows its full cover.
+pub const HEADER_FULL_MIN_H: f32 = 700.0
+
+/// Side of the cover that heads a page in a window `win_h` points high.
+pub fn header_artwork(win_h: f32) -> f32 {
+    if win_h >= HEADER_FULL_MIN_H { ARTWORK_HEADER_SIZE } else { ARTWORK_HEADER_SIZE_LOW }
+}
+
+/// Largest side of a cover opened on its own, and the shadow under a large cover.
+pub const VIEWER_MAX: f32 = 640.0
+pub const COVER_SHADOW_BLUR: f32 = 40.0
+pub const COVER_SHADOW_DY: f32 = 16.0
+pub const COVER_SHADOW_ALPHA: f32 = 0.45
+/// Black over a cover so that the play symbol on it can be read.
+pub const COVER_DIM: f32 = 0.55
 
 /// The app's logo on the welcome screen and in a settings row, and its corners as a share of its
 /// side.
@@ -399,27 +490,24 @@ pub const DISABLED_FILL: f32 = 0.45
 pub const DISABLED_ON_ACCENT: f32 = 0.70
 /// Whole-control opacity while disabled, for controls other than buttons.
 pub const DISABLED_OPACITY: f32 = 0.45
-/// How far a hover or press darkens the accent fill.
-pub const HOVER_ALPHA: f32 = 0.10
-pub const PRESSED_ALPHA: f32 = 0.22
+/// White a hover adds to the accent fill, and black a press adds. The label stays above 4.5:1.
+pub const HOVER_ALPHA: f32 = 0.05
+pub const PRESSED_ALPHA: f32 = 0.18
 /// How far a hover or press shifts a raised button towards the text ink.
 pub const RAISED_HOVER: f32 = 0.05
 pub const RAISED_PRESSED: f32 = 0.11
-/// An accent surface runs from this much white at the top to this much black at the bottom, with
-/// the plain accent halfway, behind the label. Its edge is a little lighter than its middle.
-pub const SHEEN_ALPHA: f32 = 0.11
-pub const SHADE_ALPHA: f32 = 0.16
-pub const ACCENT_EDGE_ALPHA: f32 = 0.14
+/// White at the end of a switch's fill.
+pub const SHEEN_ALPHA: f32 = 0.08
 
 /// Button heights and horizontal padding by size.
 pub const BUTTON_H_XS: f32 = 24.0 * TEXT_SCALE
 pub const BUTTON_H_SM: f32 = 28.0 * TEXT_SCALE
 pub const BUTTON_H_MD: f32 = 32.0 * TEXT_SCALE
 pub const BUTTON_H_LG: f32 = 36.0 * TEXT_SCALE
-pub const BUTTON_PAD_XS: f32 = 9.0
-pub const BUTTON_PAD_SM: f32 = 11.0
-pub const BUTTON_PAD_MD: f32 = 13.0
-pub const BUTTON_PAD_LG: f32 = 15.0
+pub const BUTTON_PAD_XS: f32 = 10.0
+pub const BUTTON_PAD_SM: f32 = 14.0
+pub const BUTTON_PAD_MD: f32 = 16.0
+pub const BUTTON_PAD_LG: f32 = 20.0
 /// Gap between a button's icon and label, and the padding taken off the icon side.
 pub const BUTTON_ICON_GAP: f32 = 6.0
 pub const BUTTON_ICON_TRIM: f32 = 2.0
@@ -432,6 +520,10 @@ pub fn label_pad(left: f32, right: f32, h: f32) -> ui.Insets {
     let y = if h > LABEL_BOX_H { (h - LABEL_BOX_H) * 0.5 } else { 0.0 }
     ui.Insets { left, top: y, right, bottom: y }
 }
+/// Round play buttons: on a card, in the player bar and at the head of a page.
+pub const PLAY_CARD: f32 = 44.0
+pub const PLAY_BAR: f32 = 36.0
+pub const PLAY_PAGE: f32 = 52.0
 /// Square icon button sides by size.
 pub const ICON_BUTTON_SM: f32 = 28.0 * TEXT_SCALE
 pub const ICON_BUTTON_MD: f32 = 32.0 * TEXT_SCALE
@@ -538,5 +630,9 @@ pub const VOLUME_DEFAULT_W: f32 = 120.0
 pub const VOLUME_STEP: f32 = 0.05
 pub const VOLUME_PAGE_STEP: f32 = 0.10
 
+/// Lines under the cover of a card: its name with the padding around it, and its detail.
+pub const CARD_NAME_H: f32 = 32.0 * TEXT_SCALE
+pub const CARD_DETAIL_H: f32 = 18.0 * TEXT_SCALE
+
 /// Collection header gap between artwork and text.
-pub const COLLECTION_HEADER_GAP: f32 = 20.0
+pub const COLLECTION_HEADER_GAP: f32 = 24.0

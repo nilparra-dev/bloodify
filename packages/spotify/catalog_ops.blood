@@ -219,7 +219,10 @@ priv fn job_liked_songs(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCurso
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_SAVED)
     let resp = api_get_or(mut ctx, ticket, paged_url("/me/tracks", norm.offset, norm.limit))?
     match parse_saved_tracks_page(resp.body.view_of(), cursor) {
-        .Ok(page) => .LikedSongs(page)
+        .Ok(page) => {
+            let _ = use_release_covers(mut ctx, ticket, mut page.items)?
+            .LikedSongs(page)
+        }
         .Err(p) => fail CallErr.Problem(p)
     }
 }
@@ -355,7 +358,90 @@ priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageC
         }
         .None => ()
     }
-    .RecentlyPlayed(rp.page)
+    let plays = rp.page
+    let songs: Vec<music.Track> = []
+    for play in plays.items { songs.push(play.track.clone()) }
+    if use_release_covers(mut ctx, ticket, mut songs)? {
+        for i in 0..songs.len() { plays.items[i].track = songs[i].clone() }
+    }
+    .RecentlyPlayed(plays)
+}
+
+/// Music videos looked up per page of songs.
+const VIDEO_LOOKUPS_MAX: u64 = 8u64
+
+/// Releases remembered for songs that came as music videos.
+const SONG_RELEASES_MAX: u64 = 128u64
+
+/// True for the still of a music video, which Spotify sends in place of the cover when a song was
+/// played as its video. Its image ids start differently from those of covers.
+pub fn is_video_still(artwork: music.Artwork) -> bool {
+    for each in artwork.images { if each.url.contains("/image/ab6742d3") { return true } }
+    false
+}
+
+/// The song among `found` that `video` is the music video of.
+pub fn release_of(video: music.Track, found: Vec<music.Track>) -> Option<music.Track> {
+    for track in found {
+        if track.name != video.name || track.artwork.missing() || is_video_still(track.artwork) { continue }
+        for artist in track.artist_uris {
+            for wanted in video.artist_uris { if artist == wanted { return .Some(track.clone()) } }
+        }
+    }
+    .None
+}
+
+/// Gives the songs that came as music videos the album and cover of their release. True when one
+/// changed. A failed search leaves the still, because the page is worth more than one cover.
+priv fn use_release_covers(mut ctx: WorkerCtx, ticket: u64, mut songs: Vec<music.Track>) -> bool needs { std.sys.Clock } fails { CallErr } {
+    let changed = false
+    let lookups = 0u64
+    for i in 0..songs.len() {
+        if !is_video_still(songs[i].artwork) { continue }
+        let video = songs[i].clone()
+        let known = std.sync.Shared.with_mutex<CoreState, Option<SongRelease>>(ctx.state, |mut st: CoreState| -> Option<SongRelease> {
+            for each in st.song_releases { if each.video == video.uri { return .Some(each.clone()) } }
+            .None
+        })
+        let release = match known {
+            .Some(found) => found
+            .None => {
+                if lookups >= VIDEO_LOOKUPS_MAX || gate_wait_ms(ctx.state) > 0u64 { continue }
+                lookups += 1u64
+                let name = std.text.replace(video.name, "\"", "")
+                let artists = video.artist_names.split(", ")
+                let artist = if artists.is_empty() { "" } else { std.text.replace(artists[0], "\"", "") }
+                let url = add_query(api_base("/search"), "q", "track:\"${name}\" artist:\"${artist}\"")
+                url = add_query(url, "type", "track")
+                url = add_query(url, "limit", "${music.SEARCH_PAGE_SIZE}")
+                let resp = match api_get(mut ctx, ticket, url) {
+                    .Ok(r) => r
+                    .Problem(_) => continue
+                    .Cancelled => fail CallErr.Cancelled
+                }
+                let cursor = music.PageCursor { offset: 0u64, limit: music.SEARCH_PAGE_SIZE }
+                let results = match parse_search(resp.body.view_of(), name, cursor) {
+                    .Ok(r) => r
+                    .Err(_) => continue
+                }
+                let found = match release_of(video, results.tracks.items) {
+                    .Some(track) => SongRelease { video: video.uri.clone(), album_name: track.album_name, album_uri: track.album_uri, artwork: track.artwork }
+                    .None => SongRelease { video: video.uri.clone() }
+                }
+                std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {
+                    if st.song_releases.len() >= SONG_RELEASES_MAX { let _ = st.song_releases.try_remove(0u64) }
+                    st.song_releases.push(found.clone())
+                })
+                found
+            }
+        }
+        if release.artwork.missing() { continue }
+        songs[i].artwork = release.artwork
+        songs[i].album_name = release.album_name
+        songs[i].album_uri = release.album_uri
+        changed = true
+    }
+    changed
 }
 
 priv fn top_url(kind: str, cursor: music.PageCursor) -> str {
@@ -366,7 +452,10 @@ priv fn job_top_tracks(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor
     let norm = clamp_cursor(cursor, PAGE_MAX_TOP, PAGE_MAX_TOP)
     let resp = api_get_or(mut ctx, ticket, top_url("tracks", norm))?
     match parse_album_tracks_page(resp.body.view_of(), norm) {
-        .Ok(page) => .TopTracks(page)
+        .Ok(page) => {
+            let _ = use_release_covers(mut ctx, ticket, mut page.items)?
+            .TopTracks(page)
+        }
         .Err(p) => fail CallErr.Problem(p)
     }
 }
@@ -424,7 +513,10 @@ priv fn job_playlist_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cur
         }
     }
     match parse_playlist_tracks_page(resp.body.view_of(), cursor) {
-        .Ok(page) => .PlaylistTracks(page)
+        .Ok(page) => {
+            let _ = use_release_covers(mut ctx, ticket, mut page.items)?
+            .PlaylistTracks(page)
+        }
         .Err(p) => fail CallErr.Problem(p)
     }
 }

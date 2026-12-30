@@ -14,23 +14,32 @@ pub const LOAD_AHEAD_ROWS: u64 = 80
 pub const LIST_OVERSCAN: f32 = 96.0
 
 /// Height of the action row under the cover, padding included.
-const ACTIONS_H: f32 = design.FIELD_H + design.SPACE_3 * 2.0
+const ACTIONS_H: f32 = design.PLAY_PAGE + design.SPACE_4 * 2.0
 
 /// Height of the row of column titles.
 const COLUMNS_H: f32 = 28.0 * design.TEXT_SCALE
 
-/// Height of everything above the songs: cover, action row and column titles.
-pub const HEADER_H: f32 = design.SPACE_5 + design.ARTWORK_HEADER_SIZE + ACTIONS_H + COLUMNS_H
+/// Height of everything above the songs in a window `window_h` high: cover, action row and column
+/// titles. It is the first row of the list, so it scrolls away with the songs.
+pub fn header_h(window_h: f32) -> f32 {
+    design.SPACE_6 + design.header_artwork(window_h) + ACTIONS_H + COLUMNS_H
+}
 
 /// Songs loaded at most to filter or sort a list. Past this the page says it looked at part of it.
 pub const ARRANGE_MAX: u64 = 2000
 
 const FILTER_W: f32 = 200.0
 
+/// Left part of a row, over its number, where one click plays or pauses the song.
+const PLAY_CELL_W: f32 = design.PANEL_MARGIN + design.SONG_ROW_PAD_X + design.SONG_INDEX_W + design.SONG_ROW_GAP * 0.5
+
 /// Row widths from which the album and the day added get a column.
 const ALBUM_MIN_W: f32 = 600.0
 const DAY_MIN_W: f32 = 760.0
 const DAY_COL_W: f32 = 92.0
+
+/// Rows of the list before the first song: the header.
+const LEAD_ROWS: u64 = 1
 
 /// URIs checked for liked state per `Catalog.library_contains` call.
 pub const SAVE_BATCH: u64 = 50
@@ -40,6 +49,9 @@ pub const MAX_SAVED_KNOWN: u64 = 4096
 
 /// Most routes whose scroll offset is kept for back and forward navigation.
 pub const MAX_SCROLL_ENTRIES: u64 = 32
+
+/// Size of the cover in the header, enough for its largest side at 150%.
+const HEADER_PX: u64 = 320u64
 
 /// Most cover requests made for one page visit.
 pub const MAX_ART: u64 = 128
@@ -60,12 +72,16 @@ priv fn song_row_id(ix: u64) -> ui.Id {
     collection_root_id().child("collection").child("collection_body").child("songs").index(ix)
 }
 
+priv fn lead_id() -> ui.Id {
+    collection_root_id().child("collection").child("collection_body").child("songs").child("lead")
+}
+
 priv fn rename_trigger_id() -> ui.Id {
-    collection_root_id().child("collection").child("actions").child("rename")
+    lead_id().child("actions").child("rename")
 }
 
 priv fn play_trigger_id() -> ui.Id {
-    collection_root_id().child("collection").child("actions").child("play").child("action")
+    lead_id().child("actions").child("play").child("action")
 }
 
 priv fn rename_field_id() -> ui.Id {
@@ -178,6 +194,8 @@ pub struct State {
     hd_meta: str
     hd_desc: str
     hd_art: str
+    /// Main colour of the cover, packed by `design.cover_tone`; 0 until it arrives.
+    hd_tone: u32
     header_dirty: bool
     pub total: u64
     /// Rows the virtual list was built for and the viewport height it was built with.
@@ -189,6 +207,8 @@ pub struct State {
     /// Last row the scroll has shown; pages load ahead of it.
     pub need_end: u64
     pub view_h: f32
+    /// Height of the header row the list was built with.
+    lead_h: f32
     pub playback: music.Playback
     pub selected: Vec<u64>
     pub sel_anchor: Option<u64>
@@ -224,7 +244,6 @@ pub struct State {
     picker_next_offset: u64
     picker_total: u64
     queue_req: Option<music.RequestId>
-    play_req: Option<music.RequestId>
     undo_track: Option<music.Track>
     undo_pos: u64
     undo_playlist: Option<music.Uri>
@@ -249,6 +268,9 @@ pub enum Msg {
     MenuPick(u64)
     Retry
     PlayContext
+    /// Play a song, or pause it when it is the one playing.
+    PlayOrPause(u64)
+    OpenCover
     Shuffle
     ToggleAlbumSaved
     Filter(str)
@@ -293,6 +315,7 @@ pub fn State.new() -> State {
         hd_meta: ""
         hd_desc: ""
         hd_art: ""
+        hd_tone: 0u32
         header_dirty: false
         total: 0u64
         list: empty_list(400.0)
@@ -302,6 +325,7 @@ pub fn State.new() -> State {
         page_pending: false
         need_end: 0u64
         view_h: 400.0
+        lead_h: 0.0
         playback: music.Playback {}
         selected: []
         sel_anchor: .None
@@ -337,7 +361,6 @@ pub fn State.new() -> State {
         picker_next_offset: 0u64
         picker_total: 0u64
         queue_req: .None
-        play_req: .None
         undo_track: .None
         undo_pos: 0u64
         undo_playlist: .None
@@ -348,9 +371,9 @@ pub fn State.new() -> State {
     }
 }
 
-/// Height of the song list at `window_h`.
+/// Height of the list at `window_h`: the whole panel, because the header scrolls in it.
 pub fn list_height(window_h: f32) -> f32 {
-    let h = desktop.shell.content_h(window_h) - HEADER_H
+    let h = desktop.shell.content_h(window_h)
     if h < 80.0 { 80.0 } else { h }
 }
 
@@ -375,9 +398,20 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         if state.sel_anchor is .Some(_) && !state.menu_open && !state.rename_open && !state.picker_open {
             v.key(.Enter, ui.Mods {}, desktop.Msg.Collection(Msg.KeyEnter))
         }
+        // The page takes the colour of its cover at the top and fades into the panel by the songs.
+        if design.tone_color(state.hd_tone) is .Some(tone) && has_metadata(state) {
+            let wash = v.style(ui.Style { gradient: .Some(ui.Gradient { from: design.tint(pal, tone), to: pal.panel, vertical: true }), fade_enter: true, transition: .Curve(design.OVERLAY_SPRING) })
+            // It leaves with the header.
+            let gone = if state.status is .Ready { ui.engine.points(state.list.offset()) } else { 0.0 }
+            let left = header_h(screen.win_h) - gone
+            if left > 0.0 {
+                v.rect("wash", ui.Box { w: .Fill, h: .Fixed { pt: left }, style: wash })
+                v.decorative()
+            }
+        }
         v.col("collection", ui.Box.fill(), |mut v| {
             if state.status is .Loading {
-                draw_skeleton(pal, mut v)
+                draw_skeleton(pal, screen.win_h, mut v)
             } else if !has_metadata(state) {
                 design.error_state(mut v, "collection_failed", design.ErrorState {
                     title: desktop.text.collection_failed_generic()
@@ -388,14 +422,19 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     retry_label: desktop.text.collection_retry()
                 }, pal, .Some(desktop.Msg.Collection(Msg.Retry)))
             } else {
-                draw_header(state, pal, mut v)
-                draw_actions(state, pal, mut v)
-                draw_columns(state, pal, row_w, mut v)
+                // The list draws the header itself, as its first row.
+                let in_list = state.status is .Ready && row_count(state) > 0u64
+                if !in_list { draw_lead(state, pal, screen, row_w, design.PAGE_EDGE, mut v) }
                 v.col("collection_body", ui.Box.fill(), |mut v| {
-                    draw_body(state, pal, row_w, mut v)
+                    draw_body(state, pal, row_w, screen, mut v)
                 })
             }
         })
+        if state.status is .Ready && row_count(state) > 0u64 {
+            let past = ui.engine.points(state.list.offset()) > header_h(screen.win_h) - COLUMNS_H - desktop.shell.PINNED_H
+            let playing = state.uri is .Some(uri) && screen.now.plays_list(uri)
+            desktop.shell.draw_pinned(mut v, desktop.shell.PinnedSpec { title: state.hd_title, shown: past, tone: state.hd_tone, playing, width: row_w }, pal, desktop.Msg.Collection(Msg.PlayContext))
+        }
         draw_menu(state, pal, mut v)
         draw_rename_dialog(state, pal, mut v)
         draw_picker_dialog(state, pal, mut v)
@@ -440,10 +479,11 @@ priv fn has_metadata(state: State) -> bool {
     }
 }
 
-priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_skeleton(pal: design.Palette, win_h: f32, mut v: ui.View<desktop.Msg>) {
+    let side = design.header_artwork(win_h)
     v.col("collection_skeleton", ui.Box.fill(), |mut v| {
-        v.row("header_skel", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
-            design.skeleton(mut v, "cover", .Fixed { pt: design.ARTWORK_HEADER_SIZE }, .Fixed { pt: design.ARTWORK_HEADER_SIZE }, design.ARTWORK_RADIUS_LG, pal)
+        v.row("header_skel", ui.Box { w: .Fill, h: .Hug, align: .End, gap: design.COLLECTION_HEADER_GAP, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
+            design.skeleton(mut v, "cover", .Fixed { pt: side }, .Fixed { pt: side }, design.ARTWORK_RADIUS_LG, pal)
             v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
                 design.skeleton(mut v, "kind", .Fixed { pt: 60.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
                 design.skeleton(mut v, "title", .Fixed { pt: 240.0 }, .Fixed { pt: 28.0 }, design.SKELETON_RADIUS, pal)
@@ -464,16 +504,27 @@ priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     })
 }
 
-priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+/// Cover, buttons and column titles, `edge` points in from the sides.
+priv fn draw_lead(state: State, pal: design.Palette, screen: desktop.shell.Screen, row_w: f32, edge: f32, mut v: ui.View<desktop.Msg>) {
+    v.col("lead", ui.Box { w: .Fill, h: .Fixed { pt: header_h(screen.win_h) }, pad: ui.Insets.xy(edge, 0.0) }, |mut v| {
+        draw_header(state, pal, screen.win_h, mut v)
+        draw_actions(state, pal, screen.now, mut v)
+        draw_columns(state, pal, row_w, mut v)
+    })
+}
+
+priv fn draw_header(state: State, pal: design.Palette, win_h: f32, mut v: ui.View<desktop.Msg>) {
     let image = state.art.image_for_url(state.hd_art)
-    v.col("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
+    v.col("header", ui.Box { w: .Fill, h: .Fixed { pt: design.SPACE_6 + design.header_artwork(win_h) }, pad: ui.Insets { left: 0.0, top: design.SPACE_6, right: 0.0, bottom: 0.0 } }, |mut v| {
+        let opens: Option<desktop.Msg> = if state.hd_art.len() > 0u64 { .Some(desktop.Msg.Collection(Msg.OpenCover)) } else { .None }
         design.collection_header(mut v, "header_row", design.CollectionHeaderSpec {
             title: state.hd_title
             kind: state.hd_kind
             meta: state.hd_meta
             description: state.hd_desc
             image
-        }, pal)
+            artwork_size: design.header_artwork(win_h)
+        }, desktop.text.viewer_open(), pal, opens)
     })
 }
 
@@ -541,16 +592,18 @@ priv fn refresh_header(mut state: State) {
     state.header_dirty = false
 }
 
-priv fn draw_actions(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_actions(state: State, pal: design.Palette, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     let ready = state.status is .Ready && state.total > 0u64
     let editing = state.edit_req is .Some(_)
-    v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: ACTIONS_H }, align: .Center, gap: design.SPACE_2, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
-        design.button(mut v, "play", desktop.text.collection_play(), design.ButtonSpec { kind: .Primary, icon: .Some(.Play), disabled: !ready }, pal, desktop.Msg.Collection(Msg.PlayContext))
-        design.icon_button(mut v, "shuffle", desktop.text.collection_shuffle(), .Shuffle, design.IconButtonSpec { kind: .Secondary, disabled: !ready }, pal, desktop.Msg.Collection(Msg.Shuffle))
+    v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: ACTIONS_H }, align: .Center, gap: design.SPACE_3 }, |mut v| {
+        let playing = state.uri is .Some(uri) && now.plays_list(uri)
+        let play_label = if playing { desktop.text.player_pause() } else { desktop.text.collection_play() }
+        design.play_button(mut v, "play", play_label, design.PlaySpec { playing, disabled: !ready }, pal, desktop.Msg.Collection(Msg.PlayContext))
+        design.icon_button(mut v, "shuffle", desktop.text.collection_shuffle(), .Shuffle, design.IconButtonSpec { size: .Lg, disabled: !ready }, pal, desktop.Msg.Collection(Msg.Shuffle))
         if state.kind == .Album {
             let label = if state.album_saved { desktop.text.collection_unsave_album() } else { desktop.text.collection_save_album() }
             let heart: design.Icon = if state.album_saved { .HeartFilled } else { .Heart }
-            design.icon_button(mut v, "save_album", label, heart, design.IconButtonSpec { kind: .Secondary, accent: state.album_saved, disabled: state.album_save_req is .Some(_) }, pal, desktop.Msg.Collection(Msg.ToggleAlbumSaved))
+            design.icon_button(mut v, "save_album", label, heart, design.IconButtonSpec { size: .Lg, accent: state.album_saved, disabled: state.album_save_req is .Some(_) }, pal, desktop.Msg.Collection(Msg.ToggleAlbumSaved))
         }
         if is_owned(state) {
             design.button(mut v, "rename", desktop.text.collection_rename(), design.ButtonSpec { kind: .Secondary, disabled: editing }, pal, desktop.Msg.Collection(Msg.RenameOpen))
@@ -591,7 +644,7 @@ priv fn columns(state: State, row_w: f32) -> Columns {
 /// goes back to the collection's own order.
 priv fn draw_columns(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<desktop.Msg>) {
     let ready = state.status is .Ready && state.total > 0u64
-    v.row("columns", ui.Box { w: .Fill, h: .Fixed { pt: COLUMNS_H }, align: .Center, gap: design.SONG_ROW_GAP, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
+    v.row("columns", ui.Box { w: .Fill, h: .Fixed { pt: COLUMNS_H }, align: .Center, gap: design.SONG_ROW_GAP }, |mut v| {
         if !ready { return }
         let cols = columns(state, row_w)
         v.row("index", ui.Box { w: .Fixed { pt: design.SONG_INDEX_W }, h: .Hug, justify: .End }, |mut v| {
@@ -623,20 +676,20 @@ priv fn draw_column(state: State, pal: design.Palette, key: str, label: str, col
     let active = state.sort == column && is_sorted(state)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM)
+        font: design.font_aligned(design.TYPE_XS, design.WEIGHT_MEDIUM, if column == .Position { .Right } else { .Left })
         bg: .Some(ui.Color.clear())
         color: .Some(if active { pal.text } else { pal.text_muted })
         hover_color: .Some(pal.text)
         radius: design.RADIUS_SM
-        pad: ui.Insets.zero()
+        pad: design.label_pad(0.0, 0.0, COLUMNS_H)
         focus_for: pal.focus_target(id)
     })
     let shown = if !active { label.clone() } else if state.sort_desc { "${label} ↓" } else { "${label} ↑" }
-    v.button_box(key, shown, .Hug, .Hug, st, desktop.Msg.Collection(Msg.Sort(column)))
+    v.button_box(key, shown, if column == .Position { .Fill } else { .Hug }, .Fixed { pt: COLUMNS_H }, st, desktop.Msg.Collection(Msg.Sort(column)))
     v.describe_label(desktop.text.collection_sort_by(label))
 }
 
-priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_body(state: State, pal: design.Palette, row_w: f32, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     match state.status {
         .Loading => {
             design.skeleton_lines(mut v, "loading_lines", 6, design.SKELETON_LINE_H, design.SPACE_4, pal)
@@ -687,10 +740,12 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<
             let at = state.list.shown()
             let styles = row_styles(mut v, pal)
             let rows_open = v.open_list("songs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
-            for i in at.first..at.end {
+            if at.first == 0u64 { draw_lead(state, pal, screen, row_w, design.PAGE_EDGE - design.PANEL_MARGIN, mut v) }
+            let (first, end) = shown_rows(state)
+            for i in first..end {
                 let ix = track_at(state, i)
                 if ix < track_count {
-                    draw_track_row(state, i, ix, pal, cols, styles, mut v)
+                    draw_track_row(state, i, ix, pal, cols, styles, screen.now, mut v)
                 } else {
                     // The page holding this row has not arrived yet.
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H } }, |mut _v| {})
@@ -700,10 +755,12 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<
             v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down).with(.Key), { move ev => match ev.kind {
                 .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Collection(Msg.Scrolled(dy)))
                 .Down { button, clicks } => {
-                    let ix = track_at(state, row_at_y(state, ev.y))
+                    let .Some(row) = row_at_y(state, ev.y) else { return ui.Reply<desktop.Msg>.Pass }
+                    let ix = track_at(state, row)
                     if ix >= state.total { ui.Reply.Pass } else {
                         match button {
-                            .Left => ui.Reply.Send(desktop.Msg.Collection(Msg.RowClick { ix, ctrl: ev.mods.ctrl || ev.mods.cmd, shift: ev.mods.shift, double: clicks >= 2u32 }))
+                            // The number turns into play or pause under the pointer.
+                            .Left => if ev.x < PLAY_CELL_W { ui.Reply.Send(desktop.Msg.Collection(Msg.PlayOrPause(ix))) } else { ui.Reply.Send(desktop.Msg.Collection(Msg.RowClick { ix, ctrl: ev.mods.ctrl || ev.mods.cmd, shift: ev.mods.shift, double: clicks >= 2u32 })) }
                             .Right => ui.Reply.Send(desktop.Msg.Collection(Msg.MenuOpen(ix)))
                             _ => ui.Reply.Pass
                         }
@@ -724,7 +781,7 @@ priv fn is_selected(state: State, ix: u64) -> bool {
     false
 }
 
-priv fn draw_track_row(state: State, row: u64, ix: u64, pal: design.Palette, cols: Columns, styles: RowStyles, mut v: ui.View<desktop.Msg>) {
+priv fn draw_track_row(state: State, row: u64, ix: u64, pal: design.Palette, cols: Columns, styles: RowStyles, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     let track = state.tracks[ix]
     let playable = track.is_playable()
     // Every song of an album shares the cover in the header, so its rows leave it out.
@@ -732,12 +789,10 @@ priv fn draw_track_row(state: State, row: u64, ix: u64, pal: design.Palette, col
     let art_image = state.art.image_for_url(state.row_art_urls[ix])
     let saved = is_saved(state, track.uri)
     let selected = is_selected(state, ix)
-    let current = match state.playback.item {
-        .Some(item) => item.uri == track.uri
-        .None => false
-    }
-    let playing = current && state.playback.status == .Playing
+    let current = now.is_song(track.uri)
+    let playing = current && now.playing
     let row_id = v.scope_id().index(row)
+    let over = playable && v.is_hovered(row_id)
     let row_st = v.style(ui.Style {
         bg: .Some(if selected { pal.selected } else { ui.Color.clear() })
         hover_bg: .Some(pal.hover)
@@ -760,8 +815,10 @@ priv fn draw_track_row(state: State, row: u64, ix: u64, pal: design.Palette, col
         let flags: u8 = ui.SELECTABLE | sel_flag
         v.describe(flags, "")
         v.row("index", ui.Box { w: .Fixed { pt: design.SONG_INDEX_W }, h: .Hug, align: .Center, justify: .End }, |mut v| {
-            if current {
-                design.playing_indicator(mut v, "bars", playing, if current { pal.accent_text } else { pal.text_muted }, design.ICON_SM, "")
+            if over {
+                design.icon(mut v, "action", design.row_glyph(playing), design.IconSpec { size: design.ICON_SM, color: pal.text })
+            } else if current {
+                design.playing_indicator(mut v, "bars", playing, pal.accent_text, design.ICON_SM, "")
             } else {
                 v.text_box("no", "${ix + 1u64}", .Fill, .Hug, number_st)
             }
@@ -983,14 +1040,14 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
                 _ => desktop.shell.Outcome.none()
             }
             .Image(ready) => {
+                if state.hd_art.len() > 0u64 && state.art.is_waiting(ready.request, state.hd_art) { state.hd_tone = ready.tone }
                 let _ = state.art.receive_image(ready.request, ready.image)
                 desktop.shell.Outcome.none()
             }
         }
         .Scrolled(dy) => {
             let _ = state.list.scroll_by(dy)
-            let at = state.list.shown()
-            state.need_end = at.end
+            note_shown(mut state)
             let n1 = ensure_visible_art(mut state, ctx)
             let n2 = load_more(mut state, ctx)
             desktop.shell.Outcome.requested(n1 + n2)
@@ -1032,7 +1089,7 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
         }
         .MenuPick(index) => desktop.shell.Outcome.requested(menu_pick(mut state, index, ctx, mut cmds)),
         .Retry => desktop.shell.Outcome.requested(retry(mut state, ctx)),
-        .PlayContext => desktop.shell.Outcome.requested(play_context(mut state, ctx, mut cmds)),
+        .PlayContext => desktop.shell.Outcome.requested(play_context(mut state, mut cmds)),
         .Shuffle => desktop.shell.Outcome.requested(shuffle(mut state, ctx, mut cmds)),
         .ToggleAlbumSaved => desktop.shell.Outcome.requested(toggle_album_saved(mut state, ctx)),
         .Filter(text) => {
@@ -1050,6 +1107,24 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
                 state.sort_desc = false
             }
             desktop.shell.Outcome.requested(rearrange(mut state, ctx))
+        }
+        .PlayOrPause(ix) => {
+            if ix < state.tracks.len() && state.playback.item is .Some(item) && item.uri == state.tracks[ix].uri {
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayPause))
+            } else {
+                play_track(mut state, ix, mut cmds)
+            }
+            desktop.shell.Outcome.none()
+        }
+        .OpenCover => {
+            let artwork = match state.kind {
+                .Playlist => match state.playlist { .Some(info) => info.artwork.clone(), .None => music.Artwork {} }
+                .Album => match state.album { .Some(info) => info.artwork.clone(), .None => music.Artwork {} }
+                .Liked => music.Artwork {}
+            }
+            let preview = state.art.image_for_url(state.hd_art)
+            cmds.send(desktop.Msg.Viewer(desktop.viewer.Msg.Open { artwork, title: state.hd_title.clone(), preview }))
+            desktop.shell.Outcome.none()
         }
         .PlayTrack(ix) => {
             play_track(mut state, ix, mut cmds)
@@ -1138,7 +1213,6 @@ priv fn clear_pending(mut state: State) {
     state.picker_req = .None
     state.picker_pending = false
     state.queue_req = .None
-    state.play_req = .None
     state.album_check_req = .None
     state.album_save_req = .None
     state.save_pending.clear()
@@ -1162,6 +1236,7 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.album_check_req = .None
     state.album_save_req = .None
     state.header_dirty = true
+    state.hd_tone = 0u32
     state.total = 0u64
     state.list_total = 0u64
     state.contents_unavailable = false
@@ -1169,6 +1244,7 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.page_pending = false
     state.need_end = 0u64
     state.view_h = list_height(ctx.window_h)
+    state.lead_h = header_h(ctx.window_h)
     state.list = empty_list(state.view_h)
     state.selected.clear()
     state.sel_anchor = .None
@@ -1204,7 +1280,6 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.picker_next_offset = 0u64
     state.picker_total = 0u64
     state.queue_req = .None
-    state.play_req = .None
     state.undo_track = .None
     state.undo_pos = 0u64
     state.undo_playlist = .None
@@ -1495,8 +1570,7 @@ priv fn handle_page_answer(mut state: State, request: music.RequestId, move outc
             if state.restore_offset is .Some(saved) {
                 let _ = state.list.scroll_to(saved)
                 state.restore_offset = .None
-                let at = state.list.shown()
-                state.need_end = at.end
+                note_shown(mut state)
             }
             let n: u64 = 0u64
             n += ensure_visible_art(mut state, ctx)
@@ -1537,16 +1611,6 @@ priv fn receive_player(mut state: State, move ev: music.PlayerEvent, ctx: deskto
                                 state.toast_message = desktop.text.problem_line(problem)
                                 state.toast_undo = false
                             }
-                        }
-                    }
-                }
-                .Play => {
-                    if state.play_req == .Some(request) { state.play_req = .None }
-                    match outcome {
-                        .Ok(_) => {}
-                        .Err(problem) => {
-                            state.toast_message = desktop.text.problem_line(problem)
-                            state.toast_undo = false
                         }
                     }
                 }
@@ -1698,29 +1762,41 @@ priv fn arrange(mut state: State) {
 }
 
 /// Row whose vertical range holds `y` points from the top of the scrollable content.
-priv fn row_at_y(state: State, y: f32) -> u64 {
-    let content_y = y + ui.engine.points(state.list.offset())
-    if content_y < 0.0 { return 0u64 }
-    std.num.min<u64>((content_y / design.SONG_ROW_H).to_u64(), row_count(state))
+/// The rows on screen, first and one past the last. The list counts the header as its first row.
+priv fn shown_rows(state: State) -> (u64, u64) {
+    let at = state.list.shown()
+    (at.first.saturating_sub(LEAD_ROWS), at.end.saturating_sub(LEAD_ROWS))
 }
 
-priv fn row_top(ix: u64) -> i64 {
-    ui.engine.units(design.SONG_ROW_H) * ix.to_i64()
+priv fn note_shown(mut state: State) {
+    let (_, end) = shown_rows(state)
+    state.need_end = end
+}
+
+/// The row at `y` in the list, or `.None` over the header.
+priv fn row_at_y(state: State, y: f32) -> Option<u64> {
+    let content_y = y + ui.engine.points(state.list.offset()) - state.lead_h
+    if content_y < 0.0 { return .None }
+    .Some(std.num.min<u64>((content_y / design.SONG_ROW_H).to_u64(), row_count(state)))
+}
+
+priv fn row_top(state: State, row: u64) -> i64 {
+    ui.engine.units(state.lead_h) + ui.engine.units(design.SONG_ROW_H) * row.to_i64()
 }
 
 priv fn scroll_row_into_view(mut state: State, ix: u64) {
     if row_count(state) == 0u64 { return }
-    let at = state.list.shown()
-    if ix < at.first {
-        let top = row_top(ix)
-        let _ = state.list.scroll_to(top)
-    } else if ix >= at.end {
-        let top = row_top(ix)
+    let (first, end) = shown_rows(state)
+    let top = row_top(state, ix)
+    // The bar pinned over the list hides what is right under its top edge.
+    let bar = ui.engine.units(desktop.shell.PINNED_H)
+    if ix < first || top < state.list.offset() + bar {
+        let _ = state.list.scroll_to(if top > bar { top - bar } else { 0i64 })
+    } else if ix >= end {
         let target = top + ui.engine.units(design.SONG_ROW_H) - ui.engine.units(state.view_h)
         let _ = state.list.scroll_to(target)
     }
-    let at2 = state.list.shown()
-    state.need_end = at2.end
+    note_shown(mut state)
 }
 
 priv fn play_track(mut state: State, ix: u64, mut cmds: ui.Cmds<desktop.Msg>) {
@@ -1747,7 +1823,7 @@ priv fn play_track(mut state: State, ix: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayFrom { start, track }))
 }
 
-priv fn play_context(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> u64 needs { music.Player } {
+priv fn play_context(mut state: State, mut cmds: ui.Cmds<desktop.Msg>) -> u64 {
     if !(state.status is .Ready) || state.total == 0u64 { return 0u64 }
     if state.kind == .Liked || is_arranged(state) {
         for row in 0..row_count(state) {
@@ -1762,9 +1838,9 @@ priv fn play_context(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds
         state.toast_undo = false
         return 0u64
     }
-    let req = music.Player.play(ctx.owner, state.uri.clone())
-    state.play_req = .Some(req)
-    1u64
+    // The player bar knows whether this list is the one playing, so it decides between the two.
+    if state.uri is .Some(uri) { cmds.send(desktop.Msg.Player(desktop.player.Msg.ToggleList(uri.clone()))) }
+    0u64
 }
 
 /// Turns shuffle on and starts from a random loaded song, so the first one changes too.
@@ -2309,31 +2385,32 @@ priv fn load_more(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music
 priv fn rebuild_list(mut state: State, keep_offset: bool) {
     let old = state.list.offset()
     arrange(mut state)
-    state.list = build_list(row_count(state), state.view_h)
+    state.list = build_list(row_count(state), state.lead_h, state.view_h)
     state.list_total = state.total
     if keep_offset { let _ = state.list.scroll_to(old) }
-    let at = state.list.shown()
-    state.need_end = at.end
+    note_shown(mut state)
 }
 
 priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
     let h = list_height(ctx.window_h)
     state.view_h = h
+    state.lead_h = header_h(ctx.window_h)
     if state.list_total > 0u64 || state.total > 0u64 {
         let offset = state.list.offset()
-        state.list = build_list(row_count(state), h)
+        state.list = build_list(row_count(state), state.lead_h, h)
         let _ = state.list.scroll_to(offset)
-        let at = state.list.shown()
-        state.need_end = at.end
+        note_shown(mut state)
     } else {
         state.list = empty_list(h)
     }
 }
 
-priv fn build_list(total: u64, view_h: f32) -> ui.VList {
-    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SONG_ROW_H))
-    let heads: Vec<bool> = Vec.filled<bool>(total, false)
-    ui.VList.from(total, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+priv fn build_list(total: u64, lead_h: f32, view_h: f32) -> ui.VList {
+    let count = total + LEAD_ROWS
+    let heights: Vec<i64> = Vec.filled<i64>(count, ui.engine.units(design.SONG_ROW_H))
+    heights[0] = ui.engine.units(lead_h)
+    let heads: Vec<bool> = Vec.filled<bool>(count, false)
+    ui.VList.from(count, 0u64, heights, heads, view_h, LIST_OVERSCAN)
 }
 
 priv fn build_picker_list(total: u64) -> ui.VList {
@@ -2358,11 +2435,11 @@ priv fn artwork_url(a: music.Artwork, want: u64) -> str {
 priv fn header_art_url(state: State) -> str {
     match state.kind {
         .Playlist => match state.playlist {
-            .Some(info) => artwork_url(info.artwork, 320u64)
+            .Some(info) => artwork_url(info.artwork, HEADER_PX)
             .None => ""
         }
         .Album => match state.album {
-            .Some(info) => artwork_url(info.artwork, 320u64)
+            .Some(info) => artwork_url(info.artwork, HEADER_PX)
             .None => ""
         }
         .Liked => ""
@@ -2376,10 +2453,10 @@ priv fn request_art(mut state: State, ctx: desktop.shell.Ctx, url: str, want: u6
 }
 
 priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
-    let at = state.list.shown()
+    let (first, end) = shown_rows(state)
     let owner = state.owner
     let n: u64 = 0u64
-    for row in at.first..at.end {
+    for row in first..end {
         let ix = track_at(state, row)
         if ix < state.tracks.len() && state.art.request(owner, state.row_art_urls[ix], 64u64) { n += 1u64 }
     }
@@ -2423,6 +2500,12 @@ priv fn CoverCache.request(mut c: CoverCache, owner: music.OwnerId, url: str, wa
     c.pending_req.push(req)
     c.pending_url.push(url.clone())
     true
+}
+
+/// True while `request` is the one that brings `url`.
+priv fn CoverCache.is_waiting(c: CoverCache, request: music.RequestId, url: str) -> bool {
+    for i in 0..c.pending_req.len() { if c.pending_req[i] == request { return c.pending_url[i] == url } }
+    false
 }
 
 pub fn CoverCache.image_for_url(c: CoverCache, url: str) -> Option<ui.ImageId> {
