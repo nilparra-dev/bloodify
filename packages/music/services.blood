@@ -68,8 +68,12 @@ pub enum PlayerCommand {
 }
 
 /// A player event: a full playback snapshot, a queue snapshot, the setup state, the answer to a
-/// command, or a connection failure. Playback and queue events have no owner because Soloist
-/// reports them on its own; command answers keep the owner of the call.
+/// request, or a connection failure.
+///
+/// Every `Player` call is answered by exactly one `Command` carrying the request id. The three
+/// query calls use the command names `Setup`, `PlaybackQuery` and `QueueQuery`. Snapshots and
+/// `Failed` carry no request and no owner: Soloist reports them on its own, and they never
+/// complete a request.
 @derive(Eq, Show)
 pub enum PlayerEvent {
     Playback { playback: Playback }
@@ -298,8 +302,13 @@ pub service Catalog {
 }
 
 /// Playback commands, playback, queue and Soloist setup. Implemented by `soloist`.
+///
+/// Every call returns a `RequestId` and is answered by exactly one `PlayerEvent.Command` tagged
+/// with that request. Snapshots (`Playback`, `Queue`, `Setup`) are unsolicited events with no
+/// owner and never complete a request.
 pub service Player {
-    /// Asks for the current setup state.
+    /// Asks for the current setup state. Answers with `Command` named `.Setup`; the state
+    /// arrives in a `Setup` snapshot.
     fn setup(owner: OwnerId) -> RequestId;
     /// Downloads and installs Soloist if needed, reporting progress through `PlayerEvent.Setup`.
     fn install(owner: OwnerId) -> RequestId;
@@ -311,9 +320,11 @@ pub service Player {
     fn retry(owner: OwnerId) -> RequestId;
     /// Stops Soloist on app exit. Not tied to an owner.
     fn shutdown() -> ();
-    /// Asks for the current playback snapshot.
+    /// Asks for the current playback snapshot. Answers with `Command` named `.PlaybackQuery`;
+    /// the snapshot arrives as `Playback`.
     fn playback(owner: OwnerId) -> RequestId;
-    /// Asks for the current queue.
+    /// Asks for the current queue. Answers with `Command` named `.QueueQuery`; the snapshot
+    /// arrives as `Queue`.
     fn queue(owner: OwnerId) -> RequestId;
     /// Plays, optionally starting a specific track or context URI.
     fn play(owner: OwnerId, uri: Option<Uri>) -> RequestId;

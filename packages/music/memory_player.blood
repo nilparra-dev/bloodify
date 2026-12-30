@@ -1,6 +1,7 @@
 ﻿/// In-memory `Player`: a ready Soloist stand-in that starts paused on a demo song with the
-/// first songs of the 10,000-song playlist queued. Commands are applied at once and answered
-/// with `PlayerEvent.Command`, followed by the new snapshots.
+/// first songs of the 10,000-song playlist queued. Every call is answered by exactly one
+/// `PlayerEvent.Command`; commands are applied at once and also publish the new snapshots as
+/// unsolicited events, and the queries publish their snapshot.
 namespace music.memory
 
 priv struct PlayerMemory {
@@ -16,7 +17,9 @@ pub layer Player.Memory: music.Player {
     fn setup(owner: music.OwnerId) -> music.RequestId {
         let req = music.new_request(owner)
         let setup = state.with { m => m.setup.clone() }
+        let outcome: Result<(), music.Problem> = .Ok(())
         push_player(events, music.PlayerEvent.Setup { setup })
+        push_player(events, music.PlayerEvent.Command { request: req, command: .Setup, outcome })
         req
     }
 
@@ -58,14 +61,18 @@ pub layer Player.Memory: music.Player {
     fn playback(owner: music.OwnerId) -> music.RequestId {
         let req = music.new_request(owner)
         let playback = state.with { m => m.playback.clone() }
+        let outcome: Result<(), music.Problem> = .Ok(())
         push_player(events, music.PlayerEvent.Playback { playback })
+        push_player(events, music.PlayerEvent.Command { request: req, command: .PlaybackQuery, outcome })
         req
     }
 
     fn queue(owner: music.OwnerId) -> music.RequestId {
         let req = music.new_request(owner)
         let queue = state.with { m => m.queue.clone() }
+        let outcome: Result<(), music.Problem> = .Ok(())
         push_player(events, music.PlayerEvent.Queue { queue })
+        push_player(events, music.PlayerEvent.Command { request: req, command: .QueueQuery, outcome })
         req
     }
 

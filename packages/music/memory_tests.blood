@@ -207,10 +207,46 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         }
         assert saw_signing_in && saw_active
 
-        // Player: demo playback starts paused on the first song; play and skip_next move it on.
-        let _ = music.Player.playback(owner)
-        for ev in music.Player.poll(8u64) {
-            assert ev is .Playback { playback } && playback.status == .Paused && playback.item is .Some(_)
+        // Player: every query is answered by one tagged Command plus its snapshot; demo playback
+        // starts paused on the first song, and play and skip_next move it on.
+        let playback_req = music.Player.playback(owner)
+        let playback_query = music.Player.poll(8u64)
+        assert playback_query.len() == 2u64
+        let saw_playback = false
+        let saw_playback_answer = false
+        for ev in playback_query {
+            match ev {
+                .Playback { playback } => {
+                    assert playback.status == .Paused && playback.item is .Some(_)
+                    saw_playback = true
+                }
+                .Command { request, command, outcome } => {
+                    assert request == playback_req && command is .PlaybackQuery && outcome is .Ok(())
+                    saw_playback_answer = true
+                }
+                _ => assert false
+            }
+        }
+        assert saw_playback && saw_playback_answer
+        let setup_req = music.Player.setup(owner)
+        let setup_query = music.Player.poll(8u64)
+        assert setup_query.len() == 2u64
+        for ev in setup_query {
+            match ev {
+                .Setup { .. } => ()
+                .Command { request, command, .. } => assert request == setup_req && command is .Setup
+                _ => assert false
+            }
+        }
+        let queue_req = music.Player.queue(owner)
+        let queue_query = music.Player.poll(8u64)
+        assert queue_query.len() == 2u64
+        for ev in queue_query {
+            match ev {
+                .Queue { .. } => ()
+                .Command { request, command, .. } => assert request == queue_req && command is .QueueQuery
+                _ => assert false
+            }
         }
         let _ = music.Player.play(owner, .None)
         let play_events = music.Player.poll(8u64)

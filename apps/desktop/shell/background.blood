@@ -71,7 +71,7 @@ pub fn Background.forget(mut bg: Background, owner: music.OwnerId) {
 
 /// True while any request is waiting for its answer.
 pub fn Background.busy(bg: Background) -> bool {
-    !bg.inflight.is_empty()
+    bg.pending() > 0u64
 }
 
 /// How many requests are waiting; used by tests and the pump.
@@ -138,15 +138,12 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
     for ev in move player_events {
         match ev {
             .Playback { playback } => {
-                app.background.complete(me)
                 cmds.send(desktop.Msg.Player(desktop.player.Msg.Playback(playback)))
             }
             .Queue { queue } => {
-                app.background.complete(me)
                 cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Queue(queue)))
             }
             .Setup { setup } => {
-                app.background.complete(me)
                 cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Setup(setup)))
             }
             .Command { request, command, outcome } => {
@@ -156,7 +153,6 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
                 }
             }
             .Failed { problem } => {
-                app.background.complete(me)
                 cmds.send(desktop.Msg.Player(desktop.player.Msg.Failed(problem)))
             }
         }

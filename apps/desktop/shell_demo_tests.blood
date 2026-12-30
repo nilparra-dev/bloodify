@@ -65,3 +65,24 @@ test "demo opens the 10,000-song playlist from the sidebar, pages ahead and draw
         assert scene.node_count() < 600u64
     }
 }
+
+test "an ownerless player snapshot does not complete a pending request" {
+    provide { music.memory.Demo } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert !app.background.busy()
+
+        // Keep one tracked request pending and leave only an ownerless snapshot in the queue by
+        // cancelling the query's Command answer.
+        let owner = app.background.shell_owner
+        let req = music.Player.playback(owner)
+        music.Player.cancel_request(req)
+        app.background.expect(owner, 1u64)
+        assert app.background.busy()
+
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.background.busy()
+        assert app.background.pending() == 1u64
+        assert app.player.playback.item is .Some(_)
+    }
+}
