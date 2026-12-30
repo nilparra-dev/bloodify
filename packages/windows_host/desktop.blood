@@ -1,0 +1,235 @@
+/// Live `Desktop`: Windows shell integration. Actions are synchronous C calls meant for background
+/// work; tray commands, media keys and second-instance signals are polled from `poll_events`.
+namespace windows_host
+
+const DESKTOP_MAX_MEDIA_DIM: u32 = 2048u32
+const DESKTOP_MEDIA_TEXT_MAX: u64 = 4096u64
+const DESKTOP_TRAY_MAX_ITEMS: u64 = 16u64
+const DESKTOP_TRAY_ID_MAX: u64 = 128u64
+const DESKTOP_TRAY_LABEL_MAX: u64 = 512u64
+const DESKTOP_EVENT_ID_MAX: u64 = 128u64
+
+priv fn release_tray_sink(move slot: Mutex<Option<std.sync.Sink<music.DesktopEvent>>>) {
+    let value = Mutex.into_inner(move slot)
+    match move value {
+        .Some(sink) => std.sync.Sink.release(move sink)
+        .None => ()
+    }
+}
+
+priv fn empty_tray_sink(slot: Mutex<Option<std.sync.Sink<music.DesktopEvent>>>) {
+    slot.with { mut value =>
+        let old = std.mem.replace(mut value, .None)
+        match move old {
+            .Some(sink) => std.sync.Sink.release(move sink)
+            .None => ()
+        }
+    }
+}
+
+priv fn replace_tray_sink(slot: Mutex<Option<std.sync.Sink<music.DesktopEvent>>>, move sink: std.sync.Sink<music.DesktopEvent>) {
+    slot.with { mut value =>
+        let old = std.mem.replace(mut value, .Some(move sink))
+        match move old {
+            .Some(old_sink) => std.sync.Sink.release(move old_sink)
+            .None => ()
+        }
+    }
+}
+
+priv fn desktop_media_result(rc: u32) -> Result<(), music.Problem> {
+    match rc {
+        0u32 => .Ok(())
+        1u32 => .Err(music.Problem.Unexpected { detail: "media text is too long" })
+        2u32 => .Err(music.Problem.Unexpected { detail: "artwork is not valid RGBA8 pixels" })
+        3u32 => .Err(music.Problem.Unexpected { detail: "could not start Windows Runtime" })
+        4u32 => .Err(music.Problem.Unexpected { detail: "system media controls are unavailable" })
+        _ => .Err(music.Problem.Unexpected { detail: "could not update the system media controls ($rc)" })
+    }
+}
+
+/// Windows shell integration over Win32 and WinRT. Tray commands are offered to the sink passed to
+/// `show_tray` first; when that sink is closed or full they are returned by `poll_events`, which
+/// also returns media keys and second-instance signals.
+pub layer Desktop.Windows: music.Desktop needs { NativeSys } {
+    let tray_sink: Mutex<Option<std.sync.Sink<music.DesktopEvent>>> = Mutex.new(Option.None)
+    defer release_tray_sink(move tray_sink)
+
+    fn open_url(url: str) -> Result<(), music.Problem> {
+        let bytes = std.bytes.of_str(url)
+        let rc = NativeSys.wh_desktop_open_url(bytes)
+        match rc {
+            0u32 => .Ok(())
+            2u32 => .Err(music.Problem.Unexpected { detail: "only https URLs can be opened" })
+            _ => .Err(music.Problem.Unexpected { detail: "could not open the URL in the default browser" })
+        }
+    }
+
+    fn set_clipboard(text: str) -> Result<(), music.Problem> {
+        let bytes = std.bytes.of_str(text)
+        let rc = NativeSys.wh_desktop_set_clipboard(bytes)
+        match rc {
+            0u32 => .Ok(())
+            1u32 => .Err(music.Problem.Unexpected { detail: "clipboard text is too long" })
+            _ => .Err(music.Problem.Unexpected { detail: "could not open the clipboard" })
+        }
+    }
+
+    fn set_start_with_windows(enabled: bool) -> Result<(), music.Problem> {
+        let name = std.bytes.of_str(music.product.NAME)
+        let flag: u32 = if enabled { 1u32 } else { 0u32 }
+        let rc = NativeSys.wh_desktop_set_startup(name, flag)
+        if rc == 0u32 {
+            .Ok(())
+        } else {
+            .Err(music.Problem.Unexpected { detail: "could not update the startup entry ($rc)" })
+        }
+    }
+
+    fn system_prefers_dark() -> bool {
+        NativeSys.wh_desktop_system_prefers_dark() != 0u32
+    }
+
+    fn verify_authenticode(path: str) -> Result<music.AuthenticodeStatus, music.Problem> {
+        let bytes = std.bytes.of_str(path)
+        let rc = NativeSys.wh_desktop_verify_authenticode(bytes)
+        match rc {
+            0u32 => .Ok(music.AuthenticodeStatus.Valid)
+            1u32 => .Ok(music.AuthenticodeStatus.Unsigned)
+            2u32 => .Ok(music.AuthenticodeStatus.Invalid)
+            3u32 => .Err(music.Problem.NotFound { detail: "file not found" })
+            _ => .Err(music.Problem.Unexpected { detail: "signature check failed ($rc)" })
+        }
+    }
+
+    fn claim_single_instance(app_id: str) -> Result<bool, music.Problem> {
+        let bytes = std.bytes.of_str(app_id)
+        let rc = NativeSys.wh_desktop_claim_instance(bytes)
+        match rc {
+            1u32 => .Ok(true)
+            0u32 => .Ok(false)
+            _ => .Err(music.Problem.Unexpected { detail: "could not create the single-instance lock ($rc)" })
+        }
+    }
+
+    fn release_single_instance() {
+        NativeSys.wh_desktop_release_instance()
+    }
+
+    fn show_tray(tooltip: str, menu: Vec<music.TrayItem>, move sink: std.sync.Sink<music.DesktopEvent>) -> Result<(), music.Problem> {
+        if menu.len() > DESKTOP_TRAY_MAX_ITEMS {
+            std.sync.Sink.release(move sink)
+            return .Err(music.Problem.Unexpected { detail: "too many tray menu items" })
+        }
+        let blob = std.bytes.Bytes.new()
+        blob.push_u32_le(menu.len().to_u32())
+        for item in menu {
+            let id_bytes = std.bytes.of_str(item.id)
+            let label_bytes = std.bytes.of_str(item.label)
+            if id_bytes.len() == 0u64 || id_bytes.len() > DESKTOP_TRAY_ID_MAX || label_bytes.len() > DESKTOP_TRAY_LABEL_MAX {
+                std.sync.Sink.release(move sink)
+                return .Err(music.Problem.Unexpected { detail: "a tray item id or label is too long" })
+            }
+            blob.push_u32_le(id_bytes.len().to_u32())
+            blob.push_bytes(id_bytes)
+            blob.push_u32_le(label_bytes.len().to_u32())
+            blob.push_bytes(label_bytes)
+            if item.enabled { blob.push_byte(1u8) } else { blob.push_byte(0u8) }
+        }
+        let menu_bytes = std.bytes.Bytes.into_vec(move blob)
+        let tip_bytes = std.bytes.of_str(tooltip)
+        let rc = NativeSys.wh_desktop_show_tray(tip_bytes, menu_bytes)
+        if rc != 0u32 {
+            std.sync.Sink.release(move sink)
+            return .Err(music.Problem.Unexpected { detail: "could not show the tray icon ($rc)" })
+        }
+        replace_tray_sink(tray_sink, move sink)
+        .Ok(())
+    }
+
+    fn hide_tray() {
+        NativeSys.wh_desktop_hide_tray()
+        empty_tray_sink(tray_sink)
+    }
+
+    fn update_media(media: music.MediaState) -> Result<(), music.Problem> {
+        if media.title.len() == 0u64 {
+            NativeSys.wh_desktop_clear_media()
+            return .Ok(())
+        }
+        if media.title.len() > DESKTOP_MEDIA_TEXT_MAX || media.artist.len() > DESKTOP_MEDIA_TEXT_MAX ||
+           media.album.len() > DESKTOP_MEDIA_TEXT_MAX {
+            return .Err(music.Problem.Unexpected { detail: "media text is too long" })
+        }
+        let title_bytes = std.bytes.of_str(media.title)
+        let artist_bytes = std.bytes.of_str(media.artist)
+        let album_bytes = std.bytes.of_str(media.album)
+        let playing: u32 = if media.playing { 1u32 } else { 0u32 }
+        let can_next: u32 = if media.can_next { 1u32 } else { 0u32 }
+        let can_previous: u32 = if media.can_previous { 1u32 } else { 0u32 }
+        let has_art: u32 = match media.artwork {
+            .Some(art) => {
+                if art.width == 0u32 || art.height == 0u32 ||
+                   art.width > DESKTOP_MAX_MEDIA_DIM || art.height > DESKTOP_MAX_MEDIA_DIM {
+                    return .Err(music.Problem.Unexpected { detail: "artwork dimensions are not valid" })
+                }
+                let expected = art.width.to_u64() * art.height.to_u64() * 4u64
+                if art.pixels.len() != expected {
+                    return .Err(music.Problem.Unexpected { detail: "artwork is not RGBA8 pixels matching its size" })
+                }
+                1u32
+            }
+            .None => 0u32
+        }
+        let art_w: u32 = match media.artwork { .Some(art) => art.width, .None => 0u32 }
+        let art_h: u32 = match media.artwork { .Some(art) => art.height, .None => 0u32 }
+        let art_bytes: [u8] = match media.artwork {
+            .Some(art) => art.pixels.view_of()
+            .None => b""
+        }
+        let rc = NativeSys.wh_desktop_update_media(title_bytes, artist_bytes, album_bytes, playing, can_next, can_previous, has_art, art_w, art_h, art_bytes)
+        desktop_media_result(rc)
+    }
+
+    fn clear_media() {
+        NativeSys.wh_desktop_clear_media()
+    }
+
+    fn poll_events(max: u64) -> Vec<music.DesktopEvent> {
+        let out: Vec<music.DesktopEvent> = []
+        let buf: [u8; 129] = [0u8; 129]
+        while out.len() < max {
+            let kind: u32 = 0u32
+            let id_len: u64 = 0u64
+            let got = NativeSys.wh_desktop_next_event(mut kind, mut buf, mut id_len)
+            if got == 0u32 {
+                break
+            }
+            match kind {
+                0u32 => {
+                    let n = if id_len > DESKTOP_EVENT_ID_MAX { DESKTOP_EVENT_ID_MAX } else { id_len }
+                    let id: str = std.bytes.to_str(buf[0..n]) ?? ""
+                    if id.len() > 0u64 {
+                        let event = music.DesktopEvent.TrayCommand { id }
+                        let delivered = tray_sink.with { mut slot =>
+                            match slot {
+                                .Some(sink) => sink.try_send(event.clone()) is .Ok(())
+                                .None => false
+                            }
+                        }
+                        if !delivered {
+                            out.push(event)
+                        }
+                    }
+                }
+                1u32 => out.push(music.DesktopEvent.MediaPlayPause)
+                2u32 => out.push(music.DesktopEvent.MediaNext)
+                3u32 => out.push(music.DesktopEvent.MediaPrevious)
+                4u32 => out.push(music.DesktopEvent.MediaStop)
+                5u32 => out.push(music.DesktopEvent.SecondInstance)
+                _ => ()
+            }
+        }
+        out
+    }
+}

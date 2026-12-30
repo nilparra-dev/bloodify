@@ -1,0 +1,380 @@
+/// Live `Http`: WinHTTP transfers on a fixed pool of Blood worker threads. `send` validates the
+/// request, reserves one of 16 native slots and returns at once; cancellation closes the active
+/// WinHTTP handle from any thread. Each request is answered by one event on the caller's sink.
+namespace windows_host
+
+const HTTP_WORKERS: u64 = 4u64
+const HTTP_QUEUE_CAP: u64 = 32u64
+const HTTP_WORKER_STACK: u64 = 524_288u64
+pub const HTTP_MAX_URL_BYTES: u64 = 8192u64
+pub const HTTP_MAX_REQ_HEADERS: u64 = 64u64
+pub const HTTP_MAX_HEADER_NAME_BYTES: u64 = 256u64
+pub const HTTP_MAX_HEADER_VALUE_BYTES: u64 = 8192u64
+pub const HTTP_MAX_HEADER_BLOB_BYTES: u64 = 64u64 * 1024u64
+pub const HTTP_MAX_REQ_BODY_BYTES: u64 = 8u64 * 1024u64 * 1024u64
+pub const HTTP_MAX_TIMEOUT_MS: u64 = 300_000u64
+pub const HTTP_MAX_RESPONSE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+const HTTP_MAX_WORKER_TIMEOUT_MS: u32 = 250u32
+
+priv struct HttpPayload {
+    method: str = ""
+    url: str = ""
+    headers: str = ""
+    body: Vec<u8> = []
+    timeout_ms: u64 = 0u64
+    max_bytes: u64 = 0u64
+}
+
+priv struct HttpJob {
+    request: music.RequestId,
+    sink: std.sync.Sink<music.HttpEvent>,
+    payload: HttpPayload,
+    immediate: Option<music.Problem>,
+}
+
+priv struct HttpWorkerArg {
+    recv: std.sync.Receiver<HttpJob>,
+}
+
+priv struct HttpPool {
+    jobs: std.sync.Channel<HttpJob>,
+    workers: Vec<std.sys.Thread<()>>,
+    worker_count: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Request validation and response conversion
+// ---------------------------------------------------------------------------
+
+priv fn http_method_allowed(method: str) -> bool {
+    match method {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" => true
+        _ => false
+    }
+}
+
+priv fn http_header_name_ok(name: str) -> bool {
+    let len = name.len()
+    if len == 0u64 || len > HTTP_MAX_HEADER_NAME_BYTES { return false }
+    let bytes = std.bytes.of_str(name)
+    for b in bytes {
+        let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn http_header_value_ok(value: str) -> bool {
+    let len = value.len()
+    if len > HTTP_MAX_HEADER_VALUE_BYTES { return false }
+    let bytes = std.bytes.of_str(value)
+    for b in bytes {
+        if b == '\r' || b == '\n' || b == 0u8 { return false }
+    }
+    true
+}
+
+priv fn http_url_ok(url: str) -> bool {
+    let len = url.len()
+    if len <= 8u64 || len > HTTP_MAX_URL_BYTES { return false }
+    if !url.starts_with("http://") && !url.starts_with("https://") { return false }
+    let bytes = std.bytes.of_str(url)
+    for b in bytes {
+        if b <= ' ' || b == 0x7fu8 { return false }
+    }
+    true
+}
+
+priv fn validate_http(request: music.HttpRequest) -> Result<HttpPayload, music.Problem> {
+    if !http_method_allowed(request.method) {
+        return .Err(music.Problem.Unexpected { detail: "unsupported HTTP method" })
+    }
+    if !http_url_ok(request.url) {
+        return .Err(music.Problem.Unexpected { detail: "the URL is not a valid http or https address" })
+    }
+    if request.headers.len() > HTTP_MAX_REQ_HEADERS {
+        return .Err(music.Problem.Unexpected { detail: "too many request headers" })
+    }
+    let blob: str = ""
+    for header in request.headers {
+        if !http_header_name_ok(header.name) || !http_header_value_ok(header.value) {
+            return .Err(music.Problem.Unexpected { detail: "a request header is not valid" })
+        }
+        blob.push(header.name)
+        blob.push(": ")
+        blob.push(header.value)
+        blob.push("\n")
+        if blob.len() > HTTP_MAX_HEADER_BLOB_BYTES {
+            return .Err(music.Problem.Unexpected { detail: "request headers are too large" })
+        }
+    }
+    if request.body.len() > HTTP_MAX_REQ_BODY_BYTES {
+        return .Err(music.Problem.Unexpected { detail: "request body exceeds the 8 MiB limit" })
+    }
+    let timeout = if request.timeout_ms == 0u64 {
+        music.HTTP_DEFAULT_TIMEOUT_MS
+    } else if request.timeout_ms > HTTP_MAX_TIMEOUT_MS {
+        HTTP_MAX_TIMEOUT_MS
+    } else {
+        request.timeout_ms
+    }
+    let max_bytes = if request.max_bytes == 0u64 {
+        music.HTTP_DEFAULT_MAX_BYTES
+    } else if request.max_bytes > HTTP_MAX_RESPONSE_BYTES {
+        HTTP_MAX_RESPONSE_BYTES
+    } else {
+        request.max_bytes
+    }
+    .Ok(HttpPayload {
+        method: request.method.clone()
+        url: request.url.clone()
+        headers: blob
+        body: request.body.clone()
+        timeout_ms: timeout
+        max_bytes
+    })
+}
+
+priv fn http_rc_problem(rc: u32) -> music.Problem {
+    match rc {
+        2u32 => music.Problem.Offline { detail: "request timed out" }
+        3u32 => music.Problem.Offline { detail: "network error" }
+        4u32 => music.Problem.Unexpected { detail: "the URL is not valid" }
+        5u32 => music.Problem.Unexpected { detail: "the request is not valid" }
+        6u32 => music.Problem.Unexpected { detail: "too many redirects" }
+        7u32 => music.Problem.Unexpected { detail: "redirect would downgrade HTTPS to HTTP" }
+        8u32 => music.Problem.Unexpected { detail: "response headers are too large" }
+        9u32 => music.Problem.Unexpected { detail: "internal HTTP error" }
+        10u32 => music.Problem.Unexpected { detail: "too many requests in flight" }
+        _ => music.Problem.Unexpected { detail: "HTTP request failed ($rc)" }
+    }
+}
+
+priv fn copy_http_body(req: u64, total: u64) -> Vec<u8> needs { NativeSys } {
+    let out: Vec<u8> = Vec.new<u8>()
+    if total == 0u64 || total > HTTP_MAX_RESPONSE_BYTES {
+        return out
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(total, 0u8)
+    let dst: [u8] = buf.slice_mut(0u64, total)
+    let copied = NativeSys.wh_http_copy_body(req, mut dst)
+    if copied == 0u64 {
+        return out
+    }
+    if copied >= total {
+        return buf
+    }
+    let short: Vec<u8> = buf.slice(0u64, copied)
+    short
+}
+
+priv fn parse_http_headers(req: u64, total: u64) -> Vec<music.HttpHeader> needs { NativeSys } {
+    let out: Vec<music.HttpHeader> = []
+    if total == 0u64 || total > HTTP_MAX_HEADER_BLOB_BYTES {
+        return out
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(total, 0u8)
+    let dst: [u8] = buf.slice_mut(0u64, total)
+    let got: u64 = NativeSys.wh_http_copy_headers(req, mut dst)
+    if got == 0u64 {
+        return out
+    }
+    let raw: [u8] = buf.view_of()[0..got]
+    let start: u64 = 0u64
+    while start < got {
+        let end = start
+        while end < got && raw[end] != '\n' {
+            end += 1u64
+        }
+        if end > start {
+            let colon = start
+            while colon < end && raw[colon] != ':' {
+                colon += 1u64
+            }
+            if colon > start && colon + 2u64 <= end && raw[colon] == ':' && raw[colon + 1u64] == ' ' {
+                let name: str = std.bytes.to_str(raw[start..colon]) ?? ""
+                let value: str = std.bytes.to_str(raw[colon + 2u64..end]) ?? ""
+                if name.len() > 0u64 {
+                    out.push(music.HttpHeader { name, value })
+                }
+            }
+        }
+        start = end + 1u64
+    }
+    out
+}
+
+priv fn execute_http(request: music.RequestId, payload: HttpPayload) -> Option<Result<music.HttpResponse, music.Problem>> needs { NativeSys } {
+    let method_bytes = std.bytes.of_str(payload.method)
+    let url_bytes = std.bytes.of_str(payload.url)
+    let header_bytes = std.bytes.of_str(payload.headers)
+    let rc = NativeSys.wh_http_execute(request.raw, method_bytes, url_bytes, header_bytes, payload.body, payload.timeout_ms, payload.max_bytes)
+    if NativeSys.wh_http_is_cancelled(request.raw) != 0u32 {
+        NativeSys.wh_http_done(request.raw)
+        return .None
+    }
+    if rc != 0u32 {
+        NativeSys.wh_http_done(request.raw)
+        return .Some(.Err(http_rc_problem(rc)))
+    }
+    let status = NativeSys.wh_http_status(request.raw)
+    let truncated = NativeSys.wh_http_truncated(request.raw) != 0u32
+    let headers = parse_http_headers(request.raw, NativeSys.wh_http_headers_len(request.raw))
+    let body = copy_http_body(request.raw, NativeSys.wh_http_body_len(request.raw))
+    NativeSys.wh_http_done(request.raw)
+    .Some(.Ok(music.HttpResponse {
+        status: status.to_u16()
+        headers
+        body
+        truncated
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Worker pool
+// ---------------------------------------------------------------------------
+
+priv fn run_http_job(move job: HttpJob) needs { NativeSys } {
+    let HttpJob { request, sink, payload, immediate } = move job
+    match immediate {
+        .Some(problem) => {
+            let _ = sink.send(music.HttpEvent { request, outcome: .Err(problem) })
+        }
+        .None => {
+            let outcome = execute_http(request, payload)
+            match outcome {
+                .Some(result) => {
+                    let _ = sink.send(music.HttpEvent { request, outcome: result })
+                }
+                .None => ()
+            }
+        }
+    }
+    std.sync.Sink.release(move sink)
+}
+
+priv fn http_worker(move arg: HttpWorkerArg) -> () needs { NativeSys } {
+    let HttpWorkerArg { recv } = move arg
+    defer std.sync.Receiver.release(move recv)
+    loop {
+        let next: Option<HttpJob> = try { .Some(std.sync.Receiver.recv(recv)?) } catch {
+            std.sync.ChannelClosed { .. } => .None
+        }
+        let .Some(job) = next else { break }
+        run_http_job(move job)
+    }
+}
+
+priv fn new_http_pool() -> HttpPool needs { NativeSys, std.sys.Threads } {
+    let jobs = std.sync.Channel.new<HttpJob>(HTTP_QUEUE_CAP)
+    let workers: Vec<std.sys.Thread<()>> = []
+    let started: u64 = 0u64
+    std.sync.Channel.with_receiver(jobs, { recv =>
+        let i: u64 = 0u64
+        while i < HTTP_WORKERS {
+            let child = std.sync.Receiver.share(recv)
+            let arg = HttpWorkerArg { recv: child }
+            let options = std.sys.Thread.Options { name: .Some("windows-host-http"), stack_bytes: .Some(HTTP_WORKER_STACK) }
+            match std.sys.Thread.spawn(move arg, options, http_worker) {
+                .Ok(handle) => {
+                    workers.push(handle)
+                    started += 1u64
+                }
+                .Err(err) => {
+                    let HttpWorkerArg { recv: returned } = move err.arg
+                    std.sync.Receiver.release(move returned)
+                }
+            }
+            i += 1u64
+        }
+    })
+    HttpPool { jobs, workers, worker_count: started }
+}
+
+priv fn new_http_pool_mutex() -> Mutex<HttpPool> needs { NativeSys, std.sys.Threads } {
+    Mutex.new(new_http_pool())
+}
+
+priv fn drop_http_job(move job: HttpJob) needs { NativeSys } {
+    let HttpJob { request, sink, payload, immediate } = move job
+    let _ = payload
+    match immediate {
+        .None => NativeSys.wh_http_release(request.raw)
+        .Some(_) => ()
+    }
+    std.sync.Sink.release(move sink)
+}
+
+priv fn shutdown_http_pool(move pool: Mutex<HttpPool>) needs { NativeSys } {
+    let state = Mutex.into_inner(move pool)
+    let HttpPool { jobs, workers, worker_count: _ } = move state
+    std.sync.Channel.close(jobs)
+    NativeSys.wh_http_cancel_all()
+    for handle in move workers {
+        std.sys.Thread.join(move handle)
+    }
+    let leftover = std.sync.Channel.into_vec(move jobs)
+    for job in move leftover {
+        drop_http_job(move job)
+    }
+}
+
+priv fn deliver_http_immediate(move job: HttpJob) needs { NativeSys } {
+    let HttpJob { request, sink, payload, immediate } = move job
+    let _ = payload
+    let problem = match immediate {
+        .Some(problem) => problem
+        .None => {
+            NativeSys.wh_http_release(request.raw)
+            music.Problem.Unexpected { detail: "the HTTP worker queue is full" }
+        }
+    }
+    let _ = sink.try_send(music.HttpEvent { request, outcome: .Err(problem) })
+    std.sync.Sink.release(move sink)
+}
+
+priv fn submit_http_job(pool: view Mutex<HttpPool>, move job: HttpJob) needs { NativeSys } {
+    if pool.with({ p => p.worker_count == 0u64 }) {
+        deliver_http_immediate(move job)
+        return
+    }
+    let sent = pool.with { p =>
+        std.sync.Channel.try_send(p.jobs, move job)
+    }
+    match move sent {
+        .Ok(()) => ()
+        .Err(err) => match move err {
+            .Full { item } => deliver_http_immediate(move item)
+            .Closed { item } => deliver_http_immediate(move item)
+        }
+    }
+}
+
+/// WinHTTP over a fixed worker pool. The caller's sink receives one `HttpEvent` unless the request
+/// is cancelled first; `cancel` aborts the WinHTTP handle from the calling thread.
+pub layer Http.WinHttp: music.Http needs { NativeSys, std.sys.Threads } {
+    let pool: Mutex<HttpPool> = new_http_pool_mutex()
+    defer shutdown_http_pool(move pool)
+
+    fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
+        let req = music.new_request(owner)
+        match validate_http(request) {
+            .Err(problem) => {
+                submit_http_job(pool, HttpJob { request: req, sink: move sink, payload: HttpPayload {}, immediate: .Some(problem) })
+            }
+            .Ok(payload) => {
+                if NativeSys.wh_http_reserve(req.raw) == 0u32 {
+                    let problem = music.Problem.Unexpected { detail: "too many requests in flight" }
+                    submit_http_job(pool, HttpJob { request: req, sink: move sink, payload: HttpPayload {}, immediate: .Some(problem) })
+                } else {
+                    submit_http_job(pool, HttpJob { request: req, sink: move sink, payload, immediate: .None })
+                }
+            }
+        }
+        req
+    }
+
+    fn cancel(id: music.RequestId) {
+        let _ = NativeSys.wh_http_cancel(id.raw)
+    }
+}

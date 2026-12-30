@@ -1,0 +1,55 @@
+/// Raw Windows host C entry points. Bisected from the Blood layers by `NativeSys`: the root
+/// provides it alongside the layers, and no other package calls these functions directly.
+namespace windows_host
+
+pub shareable extern service NativeSys {
+    // Hashing (CNG)
+    fn wh_sha256(data: [u8], @ptr mut out: [u8]) -> u32 = "wh_sha256"
+    fn wh_random_bytes(mut out: [u8]) -> u32 = "wh_random_bytes"
+
+    // Credential Manager
+    fn wh_secret_save(target: [u8], secret: [u8]) -> u32 = "wh_secret_save"
+    fn wh_secret_read(target: [u8], mut out: [u8], mut out_len: u64) -> u32 = "wh_secret_read"
+    fn wh_secret_delete(target: [u8]) -> u32 = "wh_secret_delete"
+
+    // Http
+    fn wh_http_reserve(req: u64) -> u32 = "wh_http_reserve"
+    fn wh_http_cancel(req: u64) -> u32 = "wh_http_cancel"
+    fn wh_http_cancel_all() = "wh_http_cancel_all"
+    fn wh_http_is_cancelled(req: u64) -> u32 = "wh_http_is_cancelled"
+    fn wh_http_release(req: u64) = "wh_http_release"
+    fn wh_http_done(req: u64) = "wh_http_done"
+    fn wh_http_execute(req: u64, method: [u8], url: [u8], headers: [u8], body: [u8], timeout_ms: u64, max_bytes: u64) -> u32 = "wh_http_execute"
+    fn wh_http_status(req: u64) -> u32 = "wh_http_status"
+    fn wh_http_truncated(req: u64) -> u32 = "wh_http_truncated"
+    fn wh_http_headers_len(req: u64) -> u64 = "wh_http_headers_len"
+    fn wh_http_copy_headers(req: u64, mut out: [u8]) -> u64 = "wh_http_copy_headers"
+    fn wh_http_body_len(req: u64) -> u64 = "wh_http_body_len"
+    fn wh_http_copy_body(req: u64, mut out: [u8]) -> u64 = "wh_http_copy_body"
+
+    // Processes
+    fn wh_proc_startup() = "wh_proc_startup"
+    fn wh_proc_shutdown() = "wh_proc_shutdown"
+    fn wh_proc_create() -> u64 = "wh_proc_create"
+    fn wh_proc_start(id: u64, program: [u8], args: [u8], cwd: [u8], piped: u32) -> u32 = "wh_proc_start"
+    fn wh_proc_next_event(id: u64, timeout_ms: u32, mut kind: u32, mut code: i32, mut pid: u32, mut data_len: u32, mut data: [u8]) -> u32 = "wh_proc_next_event"
+    fn wh_proc_write(id: u64, data: [u8]) -> u32 = "wh_proc_write"
+    fn wh_proc_close_stdin(id: u64) = "wh_proc_close_stdin"
+    fn wh_proc_stop(id: u64) = "wh_proc_stop"
+    fn wh_proc_kill(id: u64) = "wh_proc_kill"
+    fn wh_proc_release(id: u64) = "wh_proc_release"
+
+    // Desktop, tray, media
+    fn wh_desktop_system_prefers_dark() -> u32 = "wh_desktop_system_prefers_dark"
+    fn wh_desktop_open_url(url: [u8]) -> u32 = "wh_desktop_open_url"
+    fn wh_desktop_set_clipboard(text: [u8]) -> u32 = "wh_desktop_set_clipboard"
+    fn wh_desktop_set_startup(name: [u8], enabled: u32) -> u32 = "wh_desktop_set_startup"
+    fn wh_desktop_verify_authenticode(path: [u8]) -> u32 = "wh_desktop_verify_authenticode"
+    fn wh_desktop_claim_instance(app_id: [u8]) -> u32 = "wh_desktop_claim_instance"
+    fn wh_desktop_release_instance() = "wh_desktop_release_instance"
+    fn wh_desktop_show_tray(tooltip: [u8], menu: [u8]) -> u32 = "wh_desktop_show_tray"
+    fn wh_desktop_hide_tray() = "wh_desktop_hide_tray"
+    fn wh_desktop_next_event(mut kind: u32, mut id: [u8], mut id_len: u64) -> u32 = "wh_desktop_next_event"
+    fn wh_desktop_update_media(title: [u8], artist: [u8], album: [u8], playing: u32, can_next: u32, can_previous: u32, has_art: u32, art_w: u32, art_h: u32, art: [u8]) -> u32 = "wh_desktop_update_media"
+    fn wh_desktop_clear_media() = "wh_desktop_clear_media"
+}

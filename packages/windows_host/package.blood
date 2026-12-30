@@ -1,10 +1,93 @@
-/// windows_host: native Windows services behind the host contracts in music. It is the only
-/// package that may declare C sources; there are none yet.
+/// windows_host: native Windows services behind the host contracts in music. The package has no
+/// ambient capabilities of its own: each layer declares the host services it needs, so the
+/// application root decides which capabilities and services to wire.
 Package {
     name: "windows_host"
+    src: "."
     caps: []
+    test_caps: [.Fs, .Env, .Net, .Scheduler]
     deps: [
         Dep { name: "music" }
+        Dep { name: "zip", source: .Blood }
     ]
-    ffi: .Some { value: Ffi { symbols: [] } }
+    ffi: .Some { value: Ffi {
+        symbols: [
+            "wh_sha256",
+            "wh_random_bytes",
+            "wh_secret_save",
+            "wh_secret_read",
+            "wh_secret_delete",
+            "wh_http_reserve",
+            "wh_http_cancel",
+            "wh_http_cancel_all",
+            "wh_http_is_cancelled",
+            "wh_http_release",
+            "wh_http_done",
+            "wh_http_execute",
+            "wh_http_status",
+            "wh_http_truncated",
+            "wh_http_headers_len",
+            "wh_http_copy_headers",
+            "wh_http_body_len",
+            "wh_http_copy_body",
+            "wh_proc_startup",
+            "wh_proc_shutdown",
+            "wh_proc_create",
+            "wh_proc_start",
+            "wh_proc_next_event",
+            "wh_proc_write",
+            "wh_proc_close_stdin",
+            "wh_proc_stop",
+            "wh_proc_kill",
+            "wh_proc_release",
+            "wh_desktop_system_prefers_dark",
+            "wh_desktop_open_url",
+            "wh_desktop_set_clipboard",
+            "wh_desktop_set_startup",
+            "wh_desktop_verify_authenticode",
+            "wh_desktop_claim_instance",
+            "wh_desktop_release_instance",
+            "wh_desktop_show_tray",
+            "wh_desktop_hide_tray",
+            "wh_desktop_next_event",
+            "wh_desktop_update_media",
+            "wh_desktop_clear_media"
+        ]
+        windows: Link {
+            c_sources: [
+                "c/wh_hash.c",
+                "c/wh_secrets.c",
+                "c/wh_http.c",
+                "c/wh_process.c",
+                "c/wh_desktop.c",
+                "c/wh_media.c"
+            ]
+            include_dirs: ["c"]
+            c_flags: [
+                "-std=c23",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-D_CRT_SECURE_NO_WARNINGS",
+                "-DWIN32_LEAN_AND_MEAN",
+                "-DNOMINMAX",
+                "-DUNICODE",
+                "-D_UNICODE",
+                "-D_WIN32_WINNT=0x0A00"
+            ]
+            libs: [
+                "winhttp",
+                "bcrypt",
+                "crypt32",
+                "wintrust",
+                "shell32",
+                "user32",
+                "ole32",
+                "advapi32",
+                "windowsapp",
+                "runtimeobject"
+            ]
+        }
+    } }
 }
