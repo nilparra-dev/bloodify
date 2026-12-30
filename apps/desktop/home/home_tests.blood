@@ -1,0 +1,129 @@
+namespace desktop.home.tests
+
+priv fn shell_deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    desktop.shell.draw(ui.app.MAIN, s, mut v)
+}
+
+test "home names playlist cards fully and marks its headings" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.home.playlists_status is .Ready
+        let long_index = 8u64
+        let long_name = app.home.playlists[long_index].playlist.name.clone()
+        let long_owner = app.home.playlists[long_index].playlist.owner_name.clone()
+        assert long_name.len() > 28u64
+
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let home = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel").child("home")
+        assert scene.a11y.speak(home.child("page_header").child("title")).contains("heading")
+        assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title())
+        let card = home.child("home_scroll").child("home_body").child("playlists_section")
+            .child("playlist_row_8").child("playlist_card_8")
+        let spoken = scene.a11y.speak(card)
+        assert spoken.contains(long_name)
+        assert spoken.contains(long_owner)
+        assert spoken.contains("button")
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum FitMsg { None }
+
+@derive(Copy)
+priv struct FitApp {}
+
+priv fn fit_draw(_s: FitApp, mut v: ui.View<FitMsg>) {
+    let pal = design.dark()
+    let ascii = "Songs for the Last Train Home When the City Is Finally Quiet"
+    let rtl = "שלום — Lumière d’été à Montréal — שיר ארוך מאוד שעובר את הרוחב"
+    let font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let title_st = v.style(ui.Style { font, color: .Some(pal.text) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 8.0 }, |mut v| {
+        v.row("ascii_row", ui.Box { w: ui.Sizing.Fixed { pt: 160.0 }, h: .Fixed { pt: design.SONG_ROW_NO_ART_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+            v.on_click(FitMsg.None)
+            v.describe_label(ascii)
+            let fitted = design.fit_text(mut v, ascii, font, 80.0)
+            v.text_box("title", fitted, .Fill, .Hug, title_st)
+        })
+        v.row("rtl_row", ui.Box { w: ui.Sizing.Fixed { pt: 160.0 }, h: .Fixed { pt: design.SONG_ROW_NO_ART_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+            v.on_click(FitMsg.None)
+            v.describe_label(rtl)
+            let fitted = design.fit_text(mut v, rtl, font, 80.0)
+            v.text_box("title", fitted, .Fill, .Hug, title_st)
+        })
+    })
+}
+
+priv fn fit_on(mut _s: FitApp, move _msg: FitMsg, move cmds: ui.Cmds<FitMsg>) -> ui.Cmds<FitMsg> { cmds }
+
+test "long mixed-direction titles cut on a character boundary and keep the full label" {
+    let ascii = "Songs for the Last Train Home When the City Is Finally Quiet"
+    let rtl = "שלום — Lumière d’été à Montréal — שיר ארוך מאוד שעובר את הרוחב"
+    let scene = ui.Scene.open<FitMsg>(64u64, 360.0, 180.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(FitApp {}, mut shell, ui.OutlineText {}, fit_draw)
+    let row = ui.key("root").child("ascii_row")
+    assert scene.a11y.speak(row).contains(ascii)
+    assert scene.a11y.speak(row).contains("button")
+    let shown = scene.a11y.speak(row.child("title"))
+    let .Some(ascii_title) = scene.a11y.node(row.child("title")) else { assert false; return }
+    assert ascii_title.label_len.to_u64() < ascii.len()
+    // `speak` adds the role suffix and turns each UTF-8 byte of the ellipsis into `?`.
+    assert shown.ends_with("???, text")
+    let label = shown[0..shown.len() - 6u64]
+    assert label.len() < ascii.len()
+    let prefix = label[0..label.len() - 3u64]
+    assert ascii.starts_with(prefix)
+    let checked = std.bytes.of_str(prefix).to_str()?
+    assert checked.len() == prefix.len()
+
+    // The mixed-direction title keeps its full UTF-8 label on the row while the visible
+    // text is cut to fit, and the cut never splits a character.
+    let rtl_row = ui.key("root").child("rtl_row")
+    let .Some(row_sem) = scene.a11y.node(rtl_row) else { assert false; return }
+    assert row_sem.role is .Button
+    assert row_sem.label_len.to_u64() == rtl.len()
+    let .Some(title_sem) = scene.a11y.node(rtl_row.child("title")) else { assert false; return }
+    assert title_sem.label_len.to_u64() > 0u64
+    assert title_sem.label_len.to_u64() < rtl.len()
+    assert scene.a11y.speak(rtl_row.child("title")).ends_with("???, text")
+}
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f64 {
+    let la = 0.2126 * a.r.to_f64() + 0.7152 * a.g.to_f64() + 0.0722 * a.b.to_f64()
+    let lb = 0.2126 * b.r.to_f64() + 0.7152 * b.g.to_f64() + 0.0722 * b.b.to_f64()
+    let hi = if la >= lb { la } else { lb }
+    let lo = if la >= lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "text pairs used by the screens pass contrast in both themes" {
+    let palettes: [design.Palette; 2] = [design.dark(), design.light()]
+    for p in palettes {
+        for surface in [p.backdrop, p.panel, p.raised, p.raised_strong] {
+            assert contrast(p.text, surface) >= 4.5
+            assert contrast(p.text_muted, surface) >= 4.5
+        }
+        assert contrast(p.accent_text, p.backdrop) >= 4.5
+        assert contrast(p.accent_text, p.panel) >= 4.5
+        assert contrast(p.accent_text, p.raised) >= 4.5
+        assert contrast(design.on_accent(), p.accent) >= 4.5
+    }
+}
