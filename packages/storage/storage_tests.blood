@@ -564,5 +564,7 @@ test "log file stays under its limit, keeps the newest lines and redacts secrets
         assert !after.contains("999")
         assert after.contains("<redacted>")
         assert storage.redact("client_id=abc 1234567890abcdef1234567890abcdef") == "<redacted> <redacted>"
+        // The value after an authorization scheme word is redacted too, even when it is short.
+        assert storage.redact("Authorization: Bearer abc123") == "<redacted> <redacted> <redacted>"
     }
 }
