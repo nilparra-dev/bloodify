@@ -28,7 +28,6 @@ pub const OAUTH_REDIRECT_URI: str = "http://127.0.0.1:8989/callback"
 pub const SPOTIFY_AUTHORIZE_URL: str = "https://accounts.spotify.com/authorize"
 pub const SPOTIFY_TOKEN_URL: str = "https://accounts.spotify.com/api/token"
 pub const SPOTIFY_API_BASE: str = "https://api.spotify.com/v1"
-pub const SPOTIFY_DOWNLOAD_URL: str = "https://www.spotify.com/download"
 pub const SPOTIFY_DASHBOARD_URL: str = "https://developer.spotify.com/dashboard"
 
 /// Soloist. It is downloaded from Spotify on the user's PC, never bundled.

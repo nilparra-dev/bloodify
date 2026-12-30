@@ -387,7 +387,7 @@ pub fn setup_player_failed_body(p: music.Problem) -> str {
 }
 
 pub fn setup_pairing_title() -> str { "Connect the player" }
-pub fn setup_pairing_why() -> str { "Spotify asks you to approve a new player once, from its own app. Three clicks and you never do it again." }
+pub fn setup_pairing_why() -> str { "Spotify asks you to approve a new player once, from its own app. After that you can close it, or even uninstall it." }
 pub fn setup_pairing_pc_open() -> str { "1. Open Spotify on this PC and sign in." }
 pub fn setup_pairing_open_spotify() -> str { "Open Spotify" }
 pub fn setup_pairing_pc_devices() -> str { "2. Click this icon, at the bottom right next to the volume." }
@@ -395,11 +395,10 @@ pub fn setup_pairing_phone_open() -> str { "1. Open Spotify on your phone, on th
 pub fn setup_pairing_phone_devices() -> str { "2. Tap this icon, at the bottom of the song." }
 pub fn setup_pairing_step_pick(name: str) -> str { "3. Choose ${name} in the list." }
 pub fn setup_pairing_waiting() -> str { "Waiting for you to choose it. This screen moves on by itself." }
-pub fn setup_pairing_phone_note() -> str { "Not in the list? Phones cannot always see this PC. Use Spotify on this PC instead." }
+pub fn setup_pairing_phone_note() -> str { "This screen moves on by itself. If Bloodify is not listed, check that the phone uses this PC's network and close and reopen Spotify." }
 pub fn setup_pairing_use_phone() -> str { "Use my phone instead" }
 pub fn setup_pairing_use_pc() -> str { "Use this PC instead" }
-pub fn setup_pairing_no_spotify() -> str { "Spotify is not installed on this PC. Install it, or use your phone." }
-pub fn setup_pairing_get_spotify() -> str { "Get Spotify" }
+pub fn setup_pairing_no_spotify() -> str { "Spotify is not installed on this PC. Your phone works too." }
 pub fn setup_pairing_open_failed() -> str { "Spotify could not be opened. Open it yourself from the Start menu." }
 pub fn setup_pairing_not_now() -> str { "Not now" }
 pub fn setup_pairing_not_now_hint() -> str { "You can finish this later from Set Up Playback in the sidebar." }

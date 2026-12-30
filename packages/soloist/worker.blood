@@ -1028,6 +1028,7 @@ priv fn online_loop(
     job_ch: std.sync.Channel<Job>,
     proc_ch: std.sync.Channel<music.ProcessEvent>,
     fd: std.os.Fd,
+    os_pid: u32,
     start_request: Option<music.RequestId>,
     leftover: Vec<u8>,
 ) -> OnlineEnd needs { std.sys.Net, std.sys.Clock } {
@@ -1038,6 +1039,7 @@ priv fn online_loop(
     let auth_deadline: u64 = online_since + AUTH_TIMEOUT_MS
     let next_check: u64 = online_since + 1000u64
     let end: Option<OnlineEnd> = .None
+    let announced: bool = false
     let rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192u64)
 
     // Bytes read together with the HTTP upgrade response are the first WebSocket frames.
@@ -1162,6 +1164,14 @@ priv fn online_loop(
         // Housekeeping once a second: expiry and the prepare-update window.
         if now >= next_check {
             next_check = now + 1000u64
+            // Phones only need to find the player until the user approves it.
+            if announced && w.fold.logged_in {
+                announced = false
+                let _ = host_rpc(runtime, host, .StopAnnouncing)
+            } else if !announced && w.auth_seen && !w.fold.logged_in {
+                // A failure is not retried: Soloist's own announcement still works on most PCs.
+                announced = !(host_rpc(runtime, host, .Announce { pid: os_pid }) is .Announced { outcome: .Ok(false) })
+            }
             if w.build_day is .Some(day) {
                 let phase = soloist.rules.expiry_phase(now_day(), day)
                 if phase is .Expired {
@@ -1183,6 +1193,7 @@ priv fn online_loop(
         sleep_ms(4u64)
     }
 
+    if announced { let _ = host_rpc(runtime, host, .StopAnnouncing) }
     // Fail every command still waiting on the connection.
     fail_pending(mut w, runtime, offline("the connection to Soloist closed"))
     let ended: OnlineEnd = match end {
@@ -1480,6 +1491,7 @@ priv fn run_session(
     let port: Option<u16> = .None
     let port_deadline: u64 = now_ms() + START_TIMEOUT_MS
     let early_exit: Option<i32> = .None
+    let os_pid: u32 = 0u32
     while port is .None && early_exit is .None {
         if stopping(runtime) {
             stop_process_brief(runtime, host, pid, proc_ch)
@@ -1494,7 +1506,8 @@ priv fn run_session(
                         early_exit = .Some(code)
                         more = false
                     },
-                    .Stdout { data: _ } | .Stderr { data: _ } | .Started { pid: _ } => {},
+                    .Started { pid: n } => os_pid = n,
+                    .Stdout { data: _ } | .Stderr { data: _ } => {},
                     .Failed { problem: _ } => {
                         early_exit = .Some(-1i32)
                         more = false
@@ -1720,7 +1733,7 @@ priv fn run_session(
     // Ask for the auth state explicitly; Soloist also sends it on connect.
     let _ = send_client_text(mut w, fd, soloist.protocol.command_get_auth_state())
 
-    match online_loop(mut w, runtime, host, job_ch, proc_ch, fd, start_req, leftover) {
+    match online_loop(mut w, runtime, host, job_ch, proc_ch, fd, os_pid, start_req, leftover) {
         .Stopped => {
             stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)

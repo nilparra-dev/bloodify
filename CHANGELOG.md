@@ -20,13 +20,15 @@
 - Bloodify has a new logo: a bone-coloured B with blood running down it. It is the app icon, and it shows on the welcome screen and in Settings.
 - The icon beside the clock is Bloodify's own instead of the Windows default.
 
+- You can approve the player from a phone, so Spotify does not have to be installed on it. Before, phones could not find PCs with many network adapters, such as those of VPNs and virtual machines.
+
 ### Fixed
 
 - Soloist installs. Every install stopped after the download, because the app asked for a larger file limit than its own unzip step accepts.
 - Pasting a client ID no longer opens the browser by itself. Sign-in starts when you select **Sign in with Spotify**.
 - If Soloist does not start, the guide lets you paste a different API key. Before, a mistyped key left you stuck.
 - The setup guide tells a failed install from a rejected key and shows the reason.
-- The last setup step uses Spotify on this PC, with a button that opens it and a picture of the icon to click. Before, it asked for a phone, which often cannot see the PC.
+- The last setup step uses Spotify on this PC, with a button that opens it and a picture of the icon to click. Before, it gave steps for a phone that did not match what Spotify shows.
 - The last setup step no longer shows "Something went wrong" on arrival or stays on "Starting Soloist".
 - Setup steps stay still in windows at least 700 points tall instead of moving under the touchpad.
 - Inter and OpenMono now load wherever the app is started from. Before, they loaded only from the repository folder, and an installed copy fell back to Segoe UI and Consolas.

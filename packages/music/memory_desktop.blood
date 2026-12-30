@@ -30,6 +30,15 @@ pub layer Desktop.Memory: music.Desktop {
 
     fn open_spotify() -> Result<(), music.Problem> { .Ok(()) }
 
+    fn spotify_installed() -> bool { true }
+
+    fn announce_player(pid: u32) -> Result<bool, music.Problem> {
+        let _ = pid
+        .Ok(true)
+    }
+
+    fn stop_announcing() {}
+
     fn set_clipboard(text: str) -> Result<(), music.Problem> {
         state.with { mut d => d.last_clipboard = text.clone() }
         .Ok(())

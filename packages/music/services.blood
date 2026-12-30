@@ -491,6 +491,13 @@ pub service Desktop {
     fn open_url(url: str) -> Result<(), Problem>;
     /// Opens the Spotify app installed on this PC. Answers `Problem.NotFound` when there is none.
     fn open_spotify() -> Result<(), Problem>;
+    /// True when the Spotify app is installed on this PC.
+    fn spotify_installed() -> bool;
+    /// Makes the player that process `pid` runs visible to phones on the network, for PCs with more
+    /// addresses than Soloist announces. Answers `false` while the player does not listen yet.
+    fn announce_player(pid: u32) -> Result<bool, Problem>;
+    /// Withdraws the announcement.
+    fn stop_announcing() -> ();
     /// Copies plain text to the Windows clipboard.
     fn set_clipboard(text: str) -> Result<(), Problem>;
     /// Adds or removes the app from the current user's Windows startup entries.

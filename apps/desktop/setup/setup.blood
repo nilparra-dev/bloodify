@@ -102,7 +102,6 @@ pub enum Msg {
     RetryPlayer
     InstallPlayer
     OpenSpotify
-    GetSpotify
     PairWithPhone(bool)
     NotNow
     OpenLibrary
@@ -339,14 +338,6 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 }
             }
         }
-        .GetSpotify => {
-            if state.active {
-                match music.Desktop.open_url(music.product.SPOTIFY_DOWNLOAD_URL) {
-                    .Ok(()) => state.spotify_problem = .None
-                    .Err(problem) => state.player_notice = .Some(problem)
-                }
-            }
-        }
         .PairWithPhone(phone) => {
             if state.step is .Pairing {
                 state.pairing_phone = phone
@@ -459,7 +450,7 @@ priv fn ensure_install(mut state: State, owner: music.OwnerId) -> u64 needs { mu
 // --- Receiving answers ---
 
 priv fn receive_answer(mut state: State, move answer: desktop.shell.ServiceAnswer, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Account, music.Player, music.Settings } {
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
     if !state.active { return 0u64 }
     match answer {
         .Settings(ev) => receive_settings(mut state, move ev, owner, mut cmds),
@@ -519,7 +510,7 @@ priv fn receive_settings(mut state: State, move ev: music.SettingsEvent, owner: 
 }
 
 priv fn receive_account(mut state: State, move ev: music.AccountEvent, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match ev.request {
         .Some(request) => if request.owner != owner || request.owner != state.owner { return 0u64 }
         .None => {}
@@ -551,7 +542,7 @@ priv fn receive_account(mut state: State, move ev: music.AccountEvent, owner: mu
 }
 
 priv fn apply_session(mut state: State, move session: music.Session, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match session {
         .SigningIn { .. } => {
             state.session = session
@@ -602,7 +593,7 @@ priv fn apply_session(mut state: State, move session: music.Session, owner: musi
 }
 
 priv fn receive_player(mut state: State, move ev: music.PlayerEvent, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match move ev {
         .Setup { setup } => {
             state.install_failed = setup is .Failed { .. } && (state.player is .Downloading { .. } || state.install_failed)
@@ -650,7 +641,7 @@ priv fn receive_player(mut state: State, move ev: music.PlayerEvent, owner: musi
 }
 
 priv fn finish_loading(mut state: State, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let _ = cmds
     if !(state.phase is .Loading) { return 0u64 }
     if !(state.loaded_prefs && state.loaded_session && state.loaded_player) { return 0u64 }
@@ -659,7 +650,7 @@ priv fn finish_loading(mut state: State, owner: music.OwnerId, mut cmds: ui.Cmds
 }
 
 priv fn choose_resume_step(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     if state.session is .Active { .. } {
         match state.player {
             .Ready => {
@@ -698,7 +689,7 @@ priv fn choose_resume_step(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn after_account_connected(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match state.player {
         .Ready => complete_setup(mut state, owner),
         .NeedsPairing { .. } => enter_pairing(mut state, owner),
@@ -707,7 +698,7 @@ priv fn after_account_connected(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn sync_player_step(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     if state.navigating { return 0u64 }
     match state.player {
         .Ready => {
@@ -742,7 +733,7 @@ priv fn sync_player_step(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn enter_player(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let requests: u64 = 0u64
     if !(state.step is .Player) {
         state.step = .Player
@@ -761,11 +752,12 @@ priv fn enter_player(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn enter_pairing(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let requests: u64 = 0u64
     if !(state.step is .Pairing) {
         state.step = .Pairing
-        state.pairing_phone = false
+        // Nobody has to install Spotify on the PC for this: the phone does the same job.
+        state.pairing_phone = !music.Desktop.spotify_installed()
         state.player_notice = .None
         if !(state.prefs.setup_step is .Pairing) {
             state.prefs.setup_step = .Pairing
@@ -1413,7 +1405,7 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
 priv fn draw_spotify_problem(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     match state.spotify_problem {
         .None => {}
-        .Some(.NotFound { .. }) => draw_step_action(mut v, "spotify_problem", desktop.text.setup_pairing_no_spotify(), "get_spotify", desktop.text.setup_pairing_get_spotify(), .Secondary, pal, desktop.Msg.Setup(Msg.GetSpotify))
+        .Some(.NotFound { .. }) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_no_spotify(), pal)
         .Some(_) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_open_failed(), pal)
     }
 }
