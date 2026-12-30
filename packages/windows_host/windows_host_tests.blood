@@ -1,0 +1,598 @@
+/// Tests for the live Windows host layers. All tests are offline, use loopback or temporary
+/// files, and leave no credentials, startup entries or processes behind.
+namespace windows_host.tests
+
+test "hashing matches SHA-256 vectors and random bytes are bounded" {
+    provide { windows_host.NativeSys, windows_host.Hashing.Cng } {
+        let empty = std.enc.hex_str(music.Hashing.sha256(b""))
+        assert empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let abc = std.enc.hex_str(music.Hashing.sha256(b"abc"))
+        assert abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let long = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+        let digest = std.enc.hex_str(music.Hashing.sha256(std.bytes.of_str(long)))
+        assert digest == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+
+        let zeros = music.Hashing.random_bytes(0u64)
+        assert zeros is .Ok(z) && z.len() == 0u64
+        let first = music.Hashing.random_bytes(32u64)
+        let second = music.Hashing.random_bytes(32u64)
+        assert first is .Ok(a) && a.len() == 32u64
+        assert second is .Ok(b) && b.len() == 32u64
+        let a_ok = false
+        let b_ok = false
+        match first {
+            .Ok(a) => {
+                let nonzero = false
+                for byte in a {
+                    if byte != 0u8 { nonzero = true }
+                }
+                a_ok = nonzero
+            }
+            .Err(_) => ()
+        }
+        match second {
+            .Ok(b) => {
+                let nonzero = false
+                for byte in b {
+                    if byte != 0u8 { nonzero = true }
+                }
+                b_ok = nonzero
+            }
+            .Err(_) => ()
+        }
+        assert a_ok && b_ok
+        assert music.Hashing.random_bytes(1_048_577u64) is .Err(p) && (p is .Unexpected { .. })
+    }
+}
+
+priv fn cleanup_test_secret(target: str) needs { music.Secrets } {
+    let _ = music.Secrets.delete(target)
+}
+
+test "credentials round trip, replace and delete through Credential Manager" {
+    provide { windows_host.NativeSys, windows_host.Secrets.CredMan } {
+        let target = "Bloodify.Test.Secrets.Throwaway"
+        defer cleanup_test_secret(target)
+        let _ = music.Secrets.delete(target)
+        assert music.Secrets.read(target) is .Ok(slot) && slot is .None
+        assert music.Secrets.delete(target) is .Ok(())
+
+        assert music.Secrets.save(target, "first value") is .Ok(())
+        assert music.Secrets.read(target) is .Ok(slot) && slot is .Some(v) && v == "first value"
+        assert music.Secrets.save(target, "sécond value ✓") is .Ok(())
+        assert music.Secrets.read(target) is .Ok(slot) && slot is .Some(v) && v == "sécond value ✓"
+        assert music.Secrets.delete(target) is .Ok(())
+        assert music.Secrets.read(target) is .Ok(slot) && slot is .None
+        assert music.Secrets.delete(target) is .Ok(())
+
+        // Bounds are refused before touching the credential store.
+        assert music.Secrets.save("", "x") is .Err(p) && (p is .Unexpected { .. })
+        assert music.Secrets.save(target, "x").is_ok()
+        let huge: str = ""
+        for _ in 0..257 {
+            huge.push("0123456789")
+        }
+        assert music.Secrets.save(target, huge) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Secrets.read(target) is .Ok(slot) && slot is .Some(v) && v == "x"
+        assert music.Secrets.delete(target) is .Ok(())
+    }
+}
+
+priv fn test_zip_bytes(archive: zip.Archive) -> Vec<u8> {
+    zip.Archive.to_bytes(archive)
+}
+
+test "archives extract one regular entry and refuse bad sizes, links and traversal" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, windows_host.Archives.Zip } {
+        let dir = std.test.TempDir.with_prefix("bloodify-wh-zip")?
+        defer std.test.TempDir.close_quiet(move dir)
+
+        let archive: zip.Archive = zip.Archive.new()
+        let stored: Vec<u8> = std.bytes.of_str("stored payload")
+        archive.put("folder/hello.txt", stored, .Stored)?
+        let deflated: Vec<u8> = std.bytes.of_str("deflated payload with some repetition repetition repetition")
+        archive.put("data.bin", deflated, .Deflated)?
+        let link_target: Vec<u8> = std.bytes.of_str("hello.txt")
+        let crc = std.hash.crc32(link_target)
+        archive.put_entry(zip.Entry {
+            path: "link.txt"
+            method: .Stored
+            crc32: crc
+            uncompressed_size: link_target.len()
+            raw_compressed: link_target.clone()
+            external_attrs: 0xA1FF0000u32
+        })?
+        let dir_entry: Vec<u8> = []
+        archive.put_entry(zip.Entry {
+            path: "adir/"
+            method: .Stored
+            crc32: 0u32
+            uncompressed_size: 0u64
+            raw_compressed: dir_entry
+            external_attrs: 0x10u32
+        })?
+        let good_path = std.test.TempDir.join(dir, "good.zip")?
+        std.sys.Fs.write(good_path, test_zip_bytes(archive))?
+
+        assert music.Archives.extract(good_path, "folder/hello.txt", 1024u64) is .Ok(data) && std.bytes.eq(data, stored)
+        assert music.Archives.extract(good_path, "data.bin", 1024u64) is .Ok(data) && std.bytes.eq(data, deflated)
+        assert music.Archives.extract(good_path, "missing.txt", 1024u64) is .Err(p) && (p is .NotFound { .. })
+        assert music.Archives.extract(good_path, "data.bin", 4u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "link.txt", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "adir/", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "../evil.txt", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "/abs.txt", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "folder\\hello.txt", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(good_path, "folder/./hello.txt", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+        assert music.Archives.extract(std.test.TempDir.join(dir, "missing.zip")?, "a", 1024u64) is .Err(p) && (p is .NotFound { .. })
+
+        let bad_path = std.test.TempDir.join(dir, "bad.zip")?
+        let junk: Vec<u8> = std.bytes.of_str("this is not a zip archive")
+        std.sys.Fs.write(bad_path, junk)?
+        assert music.Archives.extract(bad_path, "a", 1024u64) is .Err(p) && (p is .Unexpected { .. })
+    }
+}
+
+priv fn proc_next_event(ch: std.sync.Channel<music.ProcessEvent>) -> Option<music.ProcessEvent> {
+    let got = try { .Some(std.sync.Channel.recv(ch)?) } catch {
+        std.sync.ChannelClosed { .. } => .None
+    }
+    got
+}
+
+test "processes stream output, stdin and exit codes, and fail cleanly" {
+    provide { windows_host.NativeSys, std.sys.Threads.Live, windows_host.Processes.Win32 } {
+        // Stdout and exit code 0.
+        let ch = std.sync.Channel.new<music.ProcessEvent>(64u64)
+        defer std.sync.Channel.release(move ch)
+        let started = music.Processes.start(music.ProcessSpec {
+            program: "cmd.exe"
+            args: ["/d", "/s", "/c", "echo hello-process"]
+            piped: true
+        }, ch.sink())
+        assert started is .Ok(id) && id.raw > 0u64
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let errb: std.bytes.Bytes = std.bytes.Bytes.new()
+        let saw_started = false
+        let exit_code: i32 = -999i32
+        let done = false
+        while !done {
+            let next = proc_next_event(ch)
+            let .Some(ev) = next else { break }
+            match ev {
+                .Started { pid } => { assert pid > 0u32; saw_started = true }
+                .Stdout { data } => out.push_bytes(data)
+                .Stderr { data } => errb.push_bytes(data)
+                .Exited { code } => { exit_code = code; done = true }
+                .Failed { .. } => assert false
+            }
+        }
+        assert saw_started
+        assert done
+        assert exit_code == 0i32
+        let out_text: str = std.bytes.Bytes.to_str(out)?
+        assert out_text.contains("hello-process")
+
+        // Non-zero exit code.
+        let ch2 = std.sync.Channel.new<music.ProcessEvent>(64u64)
+        defer std.sync.Channel.release(move ch2)
+        let started2 = music.Processes.start(music.ProcessSpec {
+            program: "cmd.exe"
+            args: ["/d", "/s", "/c", "exit 7"]
+            piped: true
+        }, ch2.sink())
+        assert started2 is .Ok(_)
+        let code2: i32 = -999i32
+        let done2 = false
+        while !done2 {
+            let .Some(ev) = proc_next_event(ch2) else { break }
+            match ev {
+                .Exited { code } => { code2 = code; done2 = true }
+                .Failed { .. } => assert false
+                _ => ()
+            }
+        }
+        assert done2 && code2 == 7i32
+
+        // Stdin reaches the child and EOF is delivered.
+        let ch3 = std.sync.Channel.new<music.ProcessEvent>(64u64)
+        defer std.sync.Channel.release(move ch3)
+        let started3 = music.Processes.start(music.ProcessSpec {
+            program: "cmd.exe"
+            args: ["/d", "/s", "/c", "more"]
+            piped: true
+        }, ch3.sink())
+        let .Ok(id3) = started3 else { assert false; return }
+        let saw_started3 = false
+        while !saw_started3 {
+            let .Some(ev) = proc_next_event(ch3) else { break }
+            if ev is .Started { saw_started3 = true }
+        }
+        assert saw_started3
+        let payload: Vec<u8> = std.bytes.of_str("hello-stdin\r\n")
+        assert music.Processes.write_stdin(id3, payload) is .Ok(())
+        music.Processes.close_stdin(id3)
+        let out3: std.bytes.Bytes = std.bytes.Bytes.new()
+        let done3 = false
+        while !done3 {
+            let .Some(ev) = proc_next_event(ch3) else { break }
+            match ev {
+                .Stdout { data } => out3.push_bytes(data)
+                .Exited { .. } => done3 = true
+                .Failed { .. } => assert false
+                _ => ()
+            }
+        }
+        assert done3
+        let out3_text: str = std.bytes.Bytes.to_str(out3)?
+        assert out3_text.contains("hello-stdin")
+        assert music.Processes.write_stdin(id3, payload) is .Err(p) && (p is .NotFound { .. })
+
+        // A missing program reports Failed with NotFound.
+        let ch4 = std.sync.Channel.new<music.ProcessEvent>(16u64)
+        defer std.sync.Channel.release(move ch4)
+        let started4 = music.Processes.start(music.ProcessSpec {
+            program: "bloodify-no-such-program-zzz.exe"
+            piped: true
+        }, ch4.sink())
+        assert started4 is .Ok(_)
+        let failed = false
+        let done4 = false
+        while !done4 {
+            let .Some(ev) = proc_next_event(ch4) else { break }
+            match ev {
+                .Failed { problem } => {
+                    assert problem is .NotFound { .. }
+                    failed = true
+                    done4 = true
+                }
+                .Started { .. } => assert false
+                _ => ()
+            }
+        }
+        assert failed
+
+        // Empty program is refused immediately and reports Failed.
+        let ch5 = std.sync.Channel.new<music.ProcessEvent>(16u64)
+        defer std.sync.Channel.release(move ch5)
+        let bad = music.Processes.start(music.ProcessSpec { program: "   " }, ch5.sink())
+        assert bad is .Err(p) && (p is .NotFound { .. })
+        let first5 = std.sync.Channel.try_recv(ch5)
+        assert first5 is .Ok(ev) && (ev is .Failed { .. })
+    }
+}
+
+test "processes stop and kill terminate promptly" {
+    provide { windows_host.NativeSys, std.sys.Threads.Live, windows_host.Processes.Win32 } {
+        // Kill a long-running process.
+        let ch = std.sync.Channel.new<music.ProcessEvent>(64u64)
+        defer std.sync.Channel.release(move ch)
+        let started = music.Processes.start(music.ProcessSpec {
+            program: "cmd.exe"
+            args: ["/d", "/s", "/c", "ping -n 30 127.0.0.1"]
+            piped: true
+        }, ch.sink())
+        let .Ok(id) = started else { assert false; return }
+        let saw_started = false
+        while !saw_started {
+            let .Some(ev) = proc_next_event(ch) else { break }
+            if ev is .Started { saw_started = true }
+        }
+        assert saw_started
+        music.Processes.kill(id)
+        let exited = false
+        let done = false
+        while !done {
+            let .Some(ev) = proc_next_event(ch) else { break }
+            match ev {
+                .Exited { .. } => { exited = true; done = true }
+                .Failed { .. } => { exited = true; done = true }
+                _ => ()
+            }
+        }
+        assert exited
+
+        // Stop asks for exit, then kills after the grace period.
+        let ch2 = std.sync.Channel.new<music.ProcessEvent>(64u64)
+        defer std.sync.Channel.release(move ch2)
+        let started2 = music.Processes.start(music.ProcessSpec {
+            program: "cmd.exe"
+            args: ["/d", "/s", "/c", "ping -n 30 127.0.0.1"]
+            piped: true
+        }, ch2.sink())
+        let .Ok(id2) = started2 else { assert false; return }
+        let saw_started2 = false
+        while !saw_started2 {
+            let .Some(ev) = proc_next_event(ch2) else { break }
+            if ev is .Started { saw_started2 = true }
+        }
+        assert saw_started2
+        music.Processes.stop(id2)
+        let done2 = false
+        while !done2 {
+            let .Some(ev) = proc_next_event(ch2) else { break }
+            match ev {
+                .Exited { .. } => done2 = true
+                .Failed { .. } => done2 = true
+                _ => ()
+            }
+        }
+        assert done2
+    }
+}
+
+
+
+
+
+
+priv struct HttpServerArg {
+    listener: std.os.Fd,
+    expected: u32,
+    accepted: std.sync.Sink<u32>,
+}
+
+priv fn http_server_reply(conn: std.os.Fd, text: str) -> () needs { std.sys.Net } {
+    let bytes = std.bytes.of_str(text)
+    let _ = std.sys.Net.send(conn, bytes) ?? ()
+}
+
+priv fn serve_http_loop(move arg: HttpServerArg) -> () needs { std.sys.Net } {
+    let HttpServerArg { listener, expected, accepted } = move arg
+    let i: u32 = 0u32
+    while i < expected {
+        let conn: std.os.Fd = try { std.sys.Net.accept(listener)? } catch {
+            std.sys.IoError { .. } => break
+        }
+        let req = std.bytes.Bytes.new()
+        let headers_done = false
+        while !headers_done && req.len() < 65536u64 {
+            let n = std.sys.Net.recv_upto(conn, mut req, 4096u64) ?? 0u64
+            if n == 0u64 { break }
+            if std.bytes.find(req.view_of(), 0u64, req.len(), b"\r\n\r\n") < req.len() {
+                headers_done = true
+            }
+        }
+        let text: str = std.bytes.Bytes.to_str(req) ?? ""
+        let _ = accepted.try_send(i)
+        if text.starts_with("GET /slow") {
+            let scratch = std.bytes.Bytes.new()
+            while true {
+                let n = std.sys.Net.recv_upto(conn, mut scratch, 1024u64) ?? 0u64
+                if n == 0u64 { break }
+                if scratch.len() > 65536u64 { break }
+            }
+        } else if text.starts_with("GET /big") {
+            http_server_reply(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nX-Test: yes\r\nConnection: close\r\n\r\n0123456789")
+        } else if text.starts_with("GET /redirect") {
+            http_server_reply(conn, "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        } else if text.starts_with("GET /loop") {
+            http_server_reply(conn, "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        } else {
+            http_server_reply(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nX-Test: yes\r\nConnection: close\r\n\r\nhello")
+        }
+        std.sys.Net.close_quiet(move conn)
+        i += 1u32
+    }
+    std.sys.Net.close_quiet(move listener)
+    std.sync.Sink.release(move accepted)
+}
+
+priv fn spawn_http_server(move listener: std.os.Fd, expected: u32, move sink: std.sync.Sink<u32>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Net } {
+    let arg = HttpServerArg { listener, expected, accepted: sink }
+    let options = std.sys.Thread.Options { name: .Some("http-test-server"), stack_bytes: .Some(524_288u64) }
+    match std.sys.Thread.spawn(move arg, options, serve_http_loop) {
+        .Ok(handle) => .Some(handle)
+        .Err(err) => {
+            let HttpServerArg { listener: l, accepted: s, .. } = move err.arg
+            std.sys.Net.close_quiet(move l)
+            std.sync.Sink.release(move s)
+            .None
+        }
+    }
+}
+
+test "http gets responses, headers, truncation and rejects bad requests" {
+    provide { windows_host.NativeSys, std.sys.Threads.Live, std.sys.Net.Live, windows_host.Http.WinHttp } {
+        let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 4i32 })?
+        let port: u16 = std.sys.Net.local_port(listener) ?? 0u16
+        let accepted_ch = std.sync.Channel.new<u32>(8u64)
+        defer std.sync.Channel.release(move accepted_ch)
+        let .Some(server) = spawn_http_server(move listener, 2u32, accepted_ch.sink()) else { assert false; return }
+        defer std.sys.Thread.join(move server)
+
+        let ch = std.sync.Channel.new<music.HttpEvent>(4u64)
+        defer std.sync.Channel.release(move ch)
+        let keeper = ch.sink()
+        defer std.sync.Sink.release(move keeper)
+        let owner = music.new_owner()
+        let ok_url = "http://127.0.0.1:${port.to_u64()}/ok"
+        let headers: Vec<music.HttpHeader> = [music.HttpHeader { name: "X-Client", value: "bloodify" }]
+        let req = music.Http.send(owner, music.HttpRequest {
+            method: "GET"
+            url: ok_url
+            headers
+            timeout_ms: 5000u64
+            max_bytes: 1024u64
+        }, ch.sink())
+        let ev = std.sync.Channel.recv(ch)?
+        assert ev.request == req
+        match ev.outcome {
+            .Ok(resp) => {
+                assert resp.status == 200u16
+                assert !resp.truncated
+                let body_text: str = std.bytes.to_str(resp.body)?
+                assert body_text == "hello"
+                let saw_test = false
+                let saw_type = false
+                for h in resp.headers {
+                    if h.name == "X-Test" && h.value == "yes" { saw_test = true }
+                    if h.name == "Content-Type" && h.value == "text/plain" { saw_type = true }
+                }
+                assert saw_test && saw_type
+            }
+            .Err(_) => assert false
+        }
+
+        let big_url = "http://127.0.0.1:${port.to_u64()}/big"
+        let req2 = music.Http.send(owner, music.HttpRequest {
+            url: big_url
+            timeout_ms: 5000u64
+            max_bytes: 4u64
+        }, ch.sink())
+        let ev2 = std.sync.Channel.recv(ch)?
+        assert ev2.request == req2
+        match ev2.outcome {
+            .Ok(resp) => {
+                assert resp.status == 200u16
+                assert resp.truncated
+                let body_text: str = std.bytes.to_str(resp.body)?
+                assert body_text == "0123"
+            }
+            .Err(_) => assert false
+        }
+
+        let bad_scheme = music.Http.send(owner, music.HttpRequest { url: "ftp://example.invalid/file" }, ch.sink())
+        let ev3 = std.sync.Channel.recv(ch)?
+        assert ev3.request == bad_scheme && (ev3.outcome is .Err(p) && (p is .Unexpected { .. }))
+
+        let bad_method = music.Http.send(owner, music.HttpRequest { method: "TRACE", url: "http://127.0.0.1:1/" }, ch.sink())
+        let ev4 = std.sync.Channel.recv(ch)?
+        assert ev4.request == bad_method && (ev4.outcome is .Err(p) && (p is .Unexpected { .. }))
+
+        let bad_headers: Vec<music.HttpHeader> = [music.HttpHeader { name: "X-Bad", value: "a\r\nInjected: yes" }]
+        let bad_header = music.Http.send(owner, music.HttpRequest { url: "http://127.0.0.1:1/", headers: bad_headers }, ch.sink())
+        let ev5 = std.sync.Channel.recv(ch)?
+        assert ev5.request == bad_header && (ev5.outcome is .Err(p) && (p is .Unexpected { .. }))
+    }
+}
+
+test "http timeout is Offline and cancel delivers no event" {
+    provide { windows_host.NativeSys, std.sys.Threads.Live, std.sys.Net.Live } {
+        // Timeout.
+        let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 4i32 })?
+        let port: u16 = std.sys.Net.local_port(listener) ?? 0u16
+        let accepted_ch = std.sync.Channel.new<u32>(4u64)
+        defer std.sync.Channel.release(move accepted_ch)
+        let .Some(server) = spawn_http_server(move listener, 1u32, accepted_ch.sink()) else { assert false; return }
+        defer std.sys.Thread.join(move server)
+        let events = std.sync.Channel.new<music.HttpEvent>(4u64)
+        defer std.sync.Channel.release(move events)
+        let slow_url = "http://127.0.0.1:${port.to_u64()}/slow"
+        let sink = events.sink()
+        provide { windows_host.Http.WinHttp } {
+            let req = music.Http.send(music.new_owner(), music.HttpRequest {
+                url: slow_url
+                timeout_ms: 250u64
+                max_bytes: 1024u64
+            }, move sink)
+            let ev = std.sync.Channel.recv(events)?
+            assert ev.request == req
+            assert ev.outcome is .Err(p) && (p is .Offline { .. })
+        }
+
+        // Cancel while the server is holding the request open.
+        let listener2: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 4i32 })?
+        let port2: u16 = std.sys.Net.local_port(listener2) ?? 0u16
+        let accepted2 = std.sync.Channel.new<u32>(4u64)
+        defer std.sync.Channel.release(move accepted2)
+        let .Some(server2) = spawn_http_server(move listener2, 1u32, accepted2.sink()) else { assert false; return }
+        defer std.sys.Thread.join(move server2)
+        let events2 = std.sync.Channel.new<music.HttpEvent>(4u64)
+        defer std.sync.Channel.release(move events2)
+        let slow_url2 = "http://127.0.0.1:${port2.to_u64()}/slow"
+        let sink2 = events2.sink()
+        provide { windows_host.Http.WinHttp } {
+            let req2 = music.Http.send(music.new_owner(), music.HttpRequest {
+                url: slow_url2
+                timeout_ms: 5000u64
+                max_bytes: 1024u64
+            }, move sink2)
+            let _ = std.sync.Channel.recv(accepted2)?
+            music.Http.cancel(req2)
+        }
+        match std.sync.Channel.try_recv(events2) {
+            .Ok(_) => assert false
+            .Err(_) => ()
+        }
+    }
+}
+
+
+
+
+test "desktop refuses bad schemes, checks signatures and validates media and tray input" {
+    provide { windows_host.NativeSys, windows_host.Desktop.Windows, std.sys.SystemFs, std.sys.SystemEnv } {
+        assert music.Desktop.open_url("http://example.invalid/") is .Err(p) && (p is .Unexpected { .. })
+        assert music.Desktop.open_url("file:///C:/Windows/win.ini") is .Err(p) && (p is .Unexpected { .. })
+        assert music.Desktop.open_url("javascript:alert(1)") is .Err(p) && (p is .Unexpected { .. })
+        assert music.Desktop.open_url("") is .Err(p) && (p is .Unexpected { .. })
+
+        let _ = music.Desktop.system_prefers_dark()
+        assert music.Desktop.poll_events(8u64).is_empty()
+
+        let dir = std.test.TempDir.with_prefix("bloodify-wh-desktop")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let missing = std.test.TempDir.join(dir, "missing.exe")?
+        assert music.Desktop.verify_authenticode(missing) is .Err(p) && (p is .NotFound { .. })
+        let plain = std.test.TempDir.join(dir, "plain.txt")?
+        let text: Vec<u8> = std.bytes.of_str("not a signed binary")
+        std.sys.Fs.write(plain, text)?
+        assert music.Desktop.verify_authenticode(plain) is .Ok(status) && (status is .Unsigned)
+
+        let bad_pixels: Vec<u8> = Vec.filled<u8>(3u64, 0u8)
+        let bad_media = music.MediaState {
+            title: "Song"
+            artist: "Artist"
+            album: "Album"
+            playing: true
+            can_next: true
+            can_previous: false
+            artwork: .Some(music.MediaArtwork { width: 2u32, height: 2u32, pixels: bad_pixels })
+        }
+        assert music.Desktop.update_media(bad_media) is .Err(p) && (p is .Unexpected { .. })
+
+        let ch = std.sync.Channel.new<music.DesktopEvent>(4u64)
+        defer std.sync.Channel.release(move ch)
+        let menu: Vec<music.TrayItem> = []
+        for i in 0..17u64 {
+            menu.push(music.TrayItem { id: "id-${i}", label: "Item ${i}" })
+        }
+        assert music.Desktop.show_tray("tooltip", menu, ch.sink()) is .Err(p) && (p is .Unexpected { .. })
+    }
+}
+
+
+test "http follows redirects and stops redirect loops" {
+    provide { windows_host.NativeSys, std.sys.Threads.Live, std.sys.Net.Live, windows_host.Http.WinHttp } {
+        let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 8i32 })?
+        let port: u16 = std.sys.Net.local_port(listener) ?? 0u16
+        let accepted_ch = std.sync.Channel.new<u32>(16u64)
+        defer std.sync.Channel.release(move accepted_ch)
+        let .Some(server) = spawn_http_server(move listener, 8u32, accepted_ch.sink()) else { assert false; return }
+        defer std.sys.Thread.join(move server)
+        let ch = std.sync.Channel.new<music.HttpEvent>(4u64)
+        defer std.sync.Channel.release(move ch)
+        let keeper = ch.sink()
+        defer std.sync.Sink.release(move keeper)
+
+        let redirect_url = "http://127.0.0.1:${port.to_u64()}/redirect"
+        let req = music.Http.send(music.new_owner(), music.HttpRequest { url: redirect_url, timeout_ms: 5000u64, max_bytes: 1024u64 }, ch.sink())
+        let ev = std.sync.Channel.recv(ch)?
+        assert ev.request == req
+        match ev.outcome {
+            .Ok(resp) => {
+                assert resp.status == 200u16
+                let body: str = std.bytes.to_str(resp.body)?
+                assert body == "hello"
+            }
+            .Err(_) => assert false
+        }
+
+        let loop_url = "http://127.0.0.1:${port.to_u64()}/loop"
+        let req2 = music.Http.send(music.new_owner(), music.HttpRequest { url: loop_url, timeout_ms: 5000u64, max_bytes: 1024u64 }, ch.sink())
+        let ev2 = std.sync.Channel.recv(ch)?
+        assert ev2.request == req2
+        assert ev2.outcome is .Err(p) && (p is .Unexpected { detail } && detail.contains("too many redirects"))
+    }
+}
