@@ -548,6 +548,8 @@ test "apply plan cleans up on health and restores the previous version on failur
     assert !pending_valid(bad_path, paths)
     let args = helper_args(paths.script_file.clone(), paths, marker, "C:\\Program Files\\Bloodify\\Bloodify.exe", "C:\\Program Files\\Bloodify\\Bloodify.exe", 1234u32, 45u64)
     assert args.contains("-File") && args.contains(paths.script_file) && args.contains("-WaitPid") && args.contains("1234")
+    assert args.contains("-InstallerSha256") && args.contains(marker.sha256)
+    assert script.contains("Get-FileHash")
     assert args.contains("-ProbeFlag") && args.contains("--update-probe")
     assert args.contains(paths.pending_file) && args.contains(paths.healthy_file) && args.contains(paths.result_file)
 }

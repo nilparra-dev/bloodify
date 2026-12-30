@@ -107,6 +107,8 @@ priv fn helper_args(script_path: str, paths: UpdatePaths, marker: PendingMarker,
     out.push(script_path.clone())
     out.push("-StagedInstaller")
     out.push(marker.installer_path.clone())
+    out.push("-InstallerSha256")
+    out.push(marker.sha256.clone())
     out.push("-InstalledExe")
     out.push(installed_exe.clone())
     out.push("-CurrentExe")
@@ -258,6 +260,7 @@ priv fn record_apply_failure(paths: UpdatePaths, marker: PendingMarker, detail: 
 priv fn helper_script() -> str {
     r#"param(
     [Parameter(Mandatory=$true)][string]$StagedInstaller,
+    [Parameter(Mandatory=$true)][string]$InstallerSha256,
     [Parameter(Mandatory=$true)][string]$InstalledExe,
     [Parameter(Mandatory=$true)][string]$CurrentExe,
     [Parameter(Mandatory=$true)][string]$BackupInstaller,
@@ -317,6 +320,21 @@ try {
       if (-not $old) { break }
       Start-Sleep -Milliseconds 250
     }
+  }
+
+  $stagedHash = ''
+  try {
+    if ($StagedInstaller) {
+      $stagedHash = (Get-FileHash -LiteralPath $StagedInstaller -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
+  } catch { }
+  if (-not $StagedInstaller -or $stagedHash -ne $InstallerSha256.ToLowerInvariant()) {
+    Write-Result 'failed' 'staged installer does not match its manifest checksum'
+    Remove-File $PendingMarker
+    Remove-File $HealthyMarker
+    Remove-File $StagedInstaller
+    Remove-File $ScriptPath
+    exit 1
   }
 
   $hasInstallerBackup = ($BackupInstaller -and (Test-Path -LiteralPath $BackupInstaller))
