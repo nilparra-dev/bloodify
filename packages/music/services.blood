@@ -186,7 +186,17 @@ pub struct TrayItem {
     pub enabled: bool = true
 }
 
-/// State for the Windows system media controls.
+/// Decoded cover art for the system media controls: RGBA8 pixels, row-major, `width * height *
+/// 4` bytes. The live layer scales it into a Windows thumbnail.
+@derive(Eq, Show)
+pub struct MediaArtwork {
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+/// State for the Windows system media controls. `artwork` is the cover ready for a thumbnail,
+/// or `.None` when there is none.
 @derive(Eq, Show)
 pub struct MediaState {
     pub title: str = ""
@@ -195,6 +205,7 @@ pub struct MediaState {
     pub playing: bool = false
     pub can_next: bool = false
     pub can_previous: bool = false
+    pub artwork: Option<MediaArtwork> = .None
 }
 
 /// Things the desktop sends to the app: tray commands, media keys and second launches.

@@ -58,7 +58,7 @@ Services fail with `Problem`, never with raw statuses or strings: `Offline`, `Ra
 
 ### System services
 
-`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to.
+`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to. `Desktop.update_media` takes a `MediaState` with title, artist, album, playback and button flags, and optional decoded RGBA8 artwork for the system media controls.
 
 ## Background work to messages
 
