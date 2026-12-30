@@ -2,6 +2,55 @@
 /// item, seek bar, volume slider and playing indicator.
 namespace design
 
+// --- Text fitting ---
+
+/// Returned by [[fit_bytes]] when the text cannot fit at all and should draw nothing.
+pub const FIT_NONE: u64 = std.u64.MAX
+
+/// Byte length of the longest prefix of `text` that fits `max_w` points in `font` together with
+/// an ellipsis, or `text.len()` when the whole text fits unchanged. Texts of 28 bytes or fewer
+/// are never cut, matching [[fit_text]]. Returns [[FIT_NONE]] when `max_w` or the space left for
+/// the prefix is not positive.
+pub fn fit_bytes<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, max_w: f32) -> u64 {
+    if text.len() <= 28u64 { return text.len() }
+    if max_w <= 0.0 { return FIT_NONE }
+    if v.measure_text(text, font) <= max_w { return text.len() }
+    let budget = max_w - v.measure_text("…", font)
+    if budget <= 0.0 { return FIT_NONE }
+    let lo: u64 = 0
+    let hi: u64 = text.len()
+    while lo < hi {
+        let mid = lo + (hi - lo + 1u64) / 2u64
+        let b = text.floor_char_boundary(mid)
+        if b <= lo || v.measure_text(text[0..b], font) > budget {
+            if b <= lo { hi = lo } else { hi = mid - 1u64 }
+        } else {
+            lo = b
+        }
+    }
+    lo
+}
+
+/// Draws one line of `text` in `font` clipped to `max_w` points with a trailing ellipsis,
+/// without building a fitted string. A cut draws the fitting prefix as a borrowed slice followed
+/// by the ellipsis; nothing is allocated for the text itself.
+pub fn fitted_text_box<Msg>(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, max_w: f32, w: ui.Sizing, style: ui.StyleId) {
+    let n = fit_bytes(mut v, text, font, max_w)
+    if n == FIT_NONE {
+        v.text_box(key, "", w, .Hug, style)
+    } else if n >= text.len() {
+        v.text_box(key, text, w, .Hug, style)
+    } else if n == 0u64 {
+        v.text_box(key, "…", w, .Hug, style)
+    } else {
+        let prefix: view str = text[0..n]
+        v.row(key, ui.Box { w, h: .Hug, gap: 0.0 }, |mut v| {
+            v.text_box("text", prefix, .Hug, .Hug, style)
+            v.text_box("more", "…", .Hug, .Hug, style)
+        })
+    }
+}
+
 // --- Artwork ---
 
 /// What [[artwork]] draws. `label` names the image for screen readers; empty makes it
@@ -80,6 +129,9 @@ pub fn playing_indicator<Msg>(mut v: ui.View<Msg>, key: str, playing: bool, colo
 pub struct SongRowSpec {
     pub title: str
     pub artist: str = ""
+    /// Accessible label prepared by the caller. When empty, the row builds "title, artist" (or
+    /// just the title) each draw.
+    pub label: str = ""
     pub duration: str = ""
     pub index: u64 = 0
     pub show_index: bool = false
@@ -137,8 +189,15 @@ priv fn song_row_style<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
 
 priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette, clickable: bool) {
     let named = spec.artist.len() > 0u64
-    let label = if named { "${spec.title}, ${spec.artist}" } else { spec.title.clone() }
-    if clickable { v.describe_label(label) }
+    if clickable {
+        if spec.label.len() > 0u64 {
+            v.describe_label(spec.label)
+        } else if named {
+            v.describe_label("${spec.title}, ${spec.artist}")
+        } else {
+            v.describe_label(spec.title)
+        }
+    }
     if spec.disabled { v.describe(ui.DISABLED, "") }
     if spec.selected { v.describe(ui.SELECTED, "") }
 
@@ -179,18 +238,21 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     if named {
         let col_w: ui.Sizing = if spec.title_w > 0.0 { .Fixed { pt: spec.title_w } } else { .Fill }
         v.col("meta", ui.Box { w: col_w, h: .Hug, gap: 0.0 }, |mut v| {
-            let title = if spec.title_w > 0.0 { fit_text(mut v, spec.title, title_font, spec.title_w) } else { spec.title.clone() }
-            v.text_box("title", title, .Fill, .Hug, title_st)
-            let artist = if spec.artist_w > 0.0 { fit_text(mut v, spec.artist, artist_font, spec.artist_w) } else { spec.artist.clone() }
-            v.text_box("artist", artist, .Fill, .Hug, artist_st)
+            if spec.title_w > 0.0 {
+                fitted_text_box(mut v, "title", spec.title, title_font, spec.title_w, .Fill, title_st)
+            } else {
+                v.text_box("title", spec.title, .Fill, .Hug, title_st)
+            }
+            if spec.artist_w > 0.0 {
+                fitted_text_box(mut v, "artist", spec.artist, artist_font, spec.artist_w, .Fill, artist_st)
+            } else {
+                v.text_box("artist", spec.artist, .Fill, .Hug, artist_st)
+            }
         })
+    } else if spec.title_w > 0.0 {
+        fitted_text_box(mut v, "title", spec.title, title_font, spec.title_w, .Fixed { pt: spec.title_w }, title_st)
     } else {
-        let title = if spec.title_w > 0.0 { fit_text(mut v, spec.title, title_font, spec.title_w) } else { spec.title.clone() }
-        if spec.title_w > 0.0 {
-            v.text_box("title", title, .Fixed { pt: spec.title_w }, .Hug, title_st)
-        } else {
-            v.text_box("title", title, .Fill, .Hug, title_st)
-        }
+        v.text_box("title", spec.title, .Fill, .Hug, title_st)
     }
     if spec.duration.len() > 0u64 {
         if spec.title_w > 0.0 { v.space() }
@@ -207,10 +269,10 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
 
 /// Header of a playlist, album or liked-songs page.
 pub struct CollectionHeaderSpec {
-    pub title: str
-    pub kind: str = ""
-    pub meta: str = ""
-    pub description: str = ""
+    pub title: view str
+    pub kind: view str = ""
+    pub meta: view str = ""
+    pub description: view str = ""
     pub image: Option<ui.ImageId> = .None
     pub artwork_size: f32 = ARTWORK_HEADER_SIZE
 }
