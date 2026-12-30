@@ -6,6 +6,9 @@ namespace soloist
 /// Largest HTTP upgrade response the WebSocket handshake accepts, including headers.
 priv const HANDSHAKE_MAX_BYTES: u64 = 65_536u64
 
+/// Setup queries held while a blocking step runs before refusing more as busy.
+priv const MAX_SETUP_WAITERS: u64 = 64u64
+
 @derive(Eq, Show)
 pub struct Pending {
     pub request: music.RequestId
@@ -160,6 +163,21 @@ priv fn restore_setup_for_files(paths: Paths) -> music.PlayerSetup needs { std.s
     .Starting
 }
 
+/// Holds a setup query for the next resting state, or refuses it when the wait queue is full.
+priv fn hold_setup_query(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    request: music.RequestId,
+) -> bool {
+    if w.setup_waiters.len() >= MAX_SETUP_WAITERS {
+        complete_command(runtime, request, .Setup, .Err(busy_problem("too many setup queries")))
+        false
+    } else {
+        w.setup_waiters.push(request)
+        true
+    }
+}
+
 /// Answers the held `setup` queries once the worker has reached a resting state.
 priv fn flush_setup_waiters(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>) {
     if w.setup_waiters.is_empty() { return }
@@ -227,7 +245,7 @@ pub fn absorb_job(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerSt
             if is_cancelled(runtime, request.raw) {
                 complete_command(runtime, request, .Setup, .Err(busy_problem(detail)))
             } else {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
             }
         },
         .Install { request } => fail_command(runtime, request, .Install, busy_problem(detail)),
@@ -767,19 +785,17 @@ priv fn fail_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<Laye
 }
 
 priv fn expire_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, now: u64) {
-    let idx: u64 = std.u64.MAX
-    for i in 0..w.pending.len() {
+    let i: u64 = 0u64
+    while i < w.pending.len() {
         let sent = w.pending[i].sent_at_ms
         if now >= sent && now - sent >= COMMAND_TIMEOUT_MS {
-            idx = i
-            break
+            let req = w.pending[i].request
+            let cmd = w.pending[i].command
+            remove_pending_request(mut w.pending, req.raw)
+            complete_command(runtime, req, cmd, .Err(.Unexpected { detail: "Soloist did not answer the command" }))
+        } else {
+            i += 1u64
         }
-    }
-    if idx != std.u64.MAX {
-        let req = w.pending[idx].request
-        let cmd = w.pending[idx].command
-        remove_pending_request(mut w.pending, req.raw)
-        complete_command(runtime, req, cmd, .Err(.Unexpected { detail: "Soloist did not answer the command" }))
     }
 }
 
@@ -1952,7 +1968,7 @@ priv fn wake_job(
                 return
             }
             if w.restart_at_ms is .Some(_) {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
                 return
             }
             let resting = w.setup is .Ready || w.setup is .NeedsPairing { .. } || w.setup is .BuildExpired || w.setup is .Failed { .. } || w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
@@ -1967,15 +1983,15 @@ priv fn wake_job(
                 }
                 let wants_start = w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
                 if wants_start && w.paths.root.len() > 0u64 && fs_exists(w.paths.exe) && key_marker_exists(w.paths) {
-                    w.setup_waiters.push(request)
+                    if !hold_setup_query(mut w, runtime, request) { return }
                     let ended = run_session(mut w, runtime, host, job_ch, .None)
                     handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
                     return
                 }
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
                 flush_setup_waiters(mut w, runtime)
             } else {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
             }
         },
         .Install { request } => {
