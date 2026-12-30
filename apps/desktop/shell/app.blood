@@ -794,6 +794,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                 }
             })
         }
+        desktop.player.draw_devices(s.player, pal, mut v)
         desktop.palette.draw(s.palette, pal, screen, mut v)
     }
 }
@@ -861,6 +862,20 @@ priv fn install_app_fonts(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>)
 }
 
 /// Uploads the logo at `scale`. The pages go without it when its file is missing.
+/// Every uploaded cover some feature can still draw.
+pub fn images_in_use(s: App) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []
+    desktop.home.images_in_use(s.home, mut out)
+    desktop.library.images_in_use(s.library, mut out)
+    desktop.collection.images_in_use(s.collection, mut out)
+    desktop.artist.images_in_use(s.artist, mut out)
+    desktop.search.images_in_use(s.search, mut out)
+    desktop.palette.images_in_use(s.palette, mut out)
+    desktop.player.images_in_use(s.player, mut out)
+    desktop.queue.images_in_use(s.queue, mut out)
+    out
+}
+
 priv fn upload_logo(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, scale: f32) -> Option<ui.ImageId>
     needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
     let .Some(base) = font_base(desktop.updates.current_exe_path()) else { return .None }
@@ -1195,10 +1210,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                             uploaded = sh.upload_image(upload.pixels.view_of(), upload.width.to_u64(), upload.height.to_u64())
                         })
                         if !opened || uploaded.is_none() { continue }
-                        let evicted = registry.insert(ImageKey { url: upload.url, width: upload.width, height: upload.height }, uploaded)
-                        if evicted is .Some(old) {
-                            let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
-                        }
+                        registry.insert(ImageKey { url: upload.url, width: upload.width, height: upload.height }, uploaded)
                         uploaded
                     }
                 }
@@ -1208,6 +1220,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                     desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
                     { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
                 )
+            }
+            if registry.is_over_limit() {
+                let in_use = images_in_use(state)
+                for old in registry.trim(in_use.view_of()) {
+                    let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
+                }
             }
         }
 

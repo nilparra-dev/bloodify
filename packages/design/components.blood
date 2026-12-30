@@ -538,11 +538,11 @@ pub struct MenuItem {
     pub disabled: bool = false
 }
 
-/// Which edge of the window the menu hugs.
+/// Which corner the menu hugs. `AbovePlayer` is the bottom right, over the player bar.
 @derive(Copy, Eq, Show)
-pub enum MenuPlacement { Start, End }
+pub enum MenuPlacement { Start, End, AbovePlayer }
 
-/// Overlay menu. Opens at the top `placement` corner with a transparent backdrop that closes
+/// Overlay menu. Opens at the `placement` corner with a transparent backdrop that closes
 /// it on click; Escape closes it; enabled rows are buttons with their label as accessible name
 /// and the shortcut as visible hint. `on_pick` receives the row index.
 pub fn menu<Msg: std.Clone>(
@@ -563,7 +563,9 @@ pub fn menu<Msg: std.Clone>(
         v.on_click(on_close.clone())
         v.decorative()
         let layer_align: ui.Align = if placement is .Start { .Start } else { .End }
-        v.col("layer", ui.Box { w: .Fill, h: .Fill, align: layer_align, pad: ui.Insets.all(SPACE_2) }, |mut v| {
+        let above = placement is .AbovePlayer
+        let layer_pad = ui.Insets { left: SPACE_2, top: SPACE_2, right: SPACE_2, bottom: if above { PLAYER_BAR_H + SPACE_1 } else { SPACE_2 } }
+        v.col("layer", ui.Box { w: .Fill, h: .Fill, align: layer_align, justify: if above { .End } else { .Start }, pad: layer_pad }, |mut v| {
             let panel_st = v.style(ui.Style {
                 bg: .Some(pal.raised)
                 border_w: pal.hair

@@ -1031,6 +1031,11 @@ pub fn ArtCache.image_for_url(c: ArtCache, url: str) -> Option<ui.ImageId> {
     .None
 }
 
+/// Adds every image this page can still draw to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    for image in state.art.images { out.push(image) }
+}
+
 pub fn ArtCache.reject(mut c: ArtCache, request: music.RequestId, url: str) -> bool {
     let found = for i in 0..c.pending_req.len() {
         if c.pending_req[i] == request {

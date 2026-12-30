@@ -214,6 +214,8 @@ pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
 
 pub fn home_recent_title() -> str { "Recently played" }
 pub fn home_playlists_title() -> str { "Your playlists" }
+pub fn home_top_title() -> str { "On repeat this month" }
+pub fn home_artists_title() -> str { "Your top artists" }
 pub fn home_recent_failed_title() -> str { "Recently played could not be loaded" }
 pub fn home_playlists_failed_title() -> str { "Playlists could not be loaded" }
 pub fn home_playlists_empty_title() -> str { "No playlists yet" }
@@ -238,6 +240,9 @@ pub fn player_setup_needs_key() -> str { "Add your Soloist API key to turn on pl
 pub fn player_setup_needs_pairing() -> str { "Choose this device in the Spotify app to finish pairing." }
 pub fn player_setup_starting() -> str { "Starting playback…" }
 pub fn player_setup_build_expired() -> str { "The playback build expired. Download a new one in Set Up Playback." }
+pub fn player_devices() -> str { "Choose where to play" }
+pub fn player_devices_loading() -> str { "Looking for devices…" }
+pub fn player_devices_none() -> str { "No devices are online" }
 pub fn player_device_named(device: str) -> str { "Playing on ${device}" }
 
 // --- queue text ---
@@ -463,7 +468,8 @@ pub fn library_meta_album(artist: str, year: u32) -> str {
 
 /// "1 follower" or "12,000 followers".
 pub fn library_meta_followers(n: u64) -> str {
-    if n == 1u64 { "1 follower" } else { "${music.format_count(n)} followers" }
+    // Personal apps get no follower counts.
+    if n == 0u64 { "Artist" } else if n == 1u64 { "1 follower" } else { "${music.format_count(n)} followers" }
 }
 
 /// Row subtitle of a liked song: its album, or its artist when no album is known.
@@ -474,6 +480,18 @@ pub fn library_meta_track(album: str, artist: str) -> str {
 // --- collection text ---
 
 pub fn collection_play() -> str { "Play" }
+pub fn collection_shuffle() -> str { "Shuffle" }
+pub fn collection_save_album() -> str { "Save to Your Library" }
+pub fn collection_unsave_album() -> str { "Remove from Your Library" }
+pub fn collection_filter() -> str { "Find in this list" }
+pub fn collection_column_title() -> str { "Title" }
+pub fn collection_column_artist() -> str { "Artist" }
+pub fn collection_column_album() -> str { "Album" }
+pub fn collection_column_added() -> str { "Added" }
+pub fn collection_column_time() -> str { "Time" }
+pub fn collection_sort_by(column: str) -> str { "Sort by ${column}" }
+/// Shown while a filter or sort has not seen every song.
+pub fn collection_partial(loaded: u64, total: u64) -> str { "${music.format_count(loaded)} of ${music.format_count(total)} songs" }
 pub fn collection_rename() -> str { "Rename" }
 pub fn collection_rename_title() -> str { "Rename playlist" }
 pub fn collection_rename_label() -> str { "Playlist name" }
@@ -528,6 +546,11 @@ pub fn collection_queue_failed(problem: str) -> str { problem.clone() }
 // --- artist text ---
 
 pub fn artist_follow() -> str { "Follow" }
+pub fn artist_songs_title() -> str { "Songs" }
+pub fn artist_releases_title() -> str { "Discography" }
+pub fn artist_filter_all() -> str { "All" }
+pub fn artist_filter_albums() -> str { "Albums" }
+pub fn artist_filter_singles() -> str { "Singles" }
 pub fn artist_unfollow() -> str { "Unfollow" }
 pub fn artist_retry() -> str { "Try again" }
 pub fn artist_failed_title() -> str { "This artist could not be loaded" }

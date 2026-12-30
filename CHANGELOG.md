@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Home opens with shortcuts to the lists you played last, including playlists you have not saved. Recent songs sit beside the ones on repeat this month, followed by your top artists and your playlists.
+- Playlists, albums and Liked Songs have column titles that sort the list, a filter, a shuffle button and the total length. Wide windows add the album and the day each song was added. Albums can be saved with a heart.
+- Artist pages have a play button, some of the artist's songs and their releases as covers with a filter for albums and singles.
+- A devices button in the player bar moves the music to another of your Spotify devices and back.
+- Names of playlists, albums and artists are larger on their pages.
 - The app draws its own title bar with the Bloodify name, Back and Forward. The Windows accent colour no longer paints over the top of the window.
 - The Spotify logo is gone from the sidebar. The sidebar has icons, and its sections line up with the page and the player bar.
 - In the player bar, shuffle and repeat sit beside play, the elapsed and total times sit at each end of the seek bar, and volume is at the right edge. The device name shows only when music plays somewhere other than Bloodify.
@@ -25,6 +30,12 @@
 
 ### Fixed
 
+- Playing a song in a playlist, an album or Liked Songs goes on with the songs after it. Before, only that song was sent to the player. This needs a new Spotify permission, so the app asks you to sign in once more.
+- Covers no longer change to another song's after many of them have been shown.
+- Home lists each recently played song once, even when you played it several times or from both a single and its album.
+- The interface fills the window when the app opens at the size you left it. Before, it could stay small inside a larger invisible window and then save the wrong size.
+- The queue shows up to 80 songs to come instead of 10.
+- Artists no longer say "0 followers". Spotify does not share that number with personal apps.
 - Soloist installs. Every install stopped after the download, because the app asked for a larger file limit than its own unzip step accepts.
 - Pasting a client ID no longer opens the browser by itself. Sign-in starts when you select **Sign in with Spotify**.
 - If Soloist does not start, the guide lets you paste a different API key. Before, a mistyped key left you stuck.
@@ -79,7 +90,7 @@ The first release of Bloodify, a native Windows desktop player for Spotify Premi
 - Windows 10 and 11 on x86-64 only. Spotify Premium is required. Every user needs their own Personal app client ID and Soloist API key. One Personal app covers its owner and up to five added accounts.
 - Soloist is downloaded from Spotify, not bundled. Its builds expire 90 days after their build date, and the app refreshes them during the last 14 days or asks you to download a new one. Install progress is indeterminate.
 - Not included: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
-- Spotify shares only the next 10 queue items, so the queue cannot show more or change the order. Liked songs are kept in memory only.
+- Spotify shares up to 80 queue items, and the queue cannot change their order. Liked songs are kept in memory only.
 - The installer and app are unsigned, so Windows SmartScreen may warn you. GitHub Actions CI and release workflows are blocked on this account until billing is fixed. There is no licence file yet.
 
 Bloodify is not made or endorsed by Spotify.

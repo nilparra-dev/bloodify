@@ -154,6 +154,8 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
             .SavedAlbums { outcome, .. } => observe_outcome(mut app, outcome)
             .FollowedArtists { outcome, .. } => observe_outcome(mut app, outcome)
             .RecentlyPlayed { outcome, .. } => observe_outcome(mut app, outcome)
+            .TopTracks { outcome, .. } => observe_outcome(mut app, outcome)
+            .TopArtists { outcome, .. } => observe_outcome(mut app, outcome)
             .Playlist { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistTracks { outcome, .. } => observe_outcome(mut app, outcome)
             .Album { outcome, .. } => observe_outcome(mut app, outcome)
@@ -167,6 +169,10 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
             .LibraryContains { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistCreated { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistChanged { outcome, .. } => observe_outcome(mut app, outcome)
+            // The player bar plays the song another way when this fails.
+            .PlaybackStarted { .. } => {}
+            .Devices { outcome, .. } => observe_outcome(mut app, outcome)
+            .PlaybackMoved { outcome, .. } => observe_outcome(mut app, outcome)
         }
         .Account(ev) => match ev.outcome {
             .Ok(session) => {

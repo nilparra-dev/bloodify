@@ -100,7 +100,7 @@ priv fn test_stored_secret() -> Option<StoredTokens> needs { music.Secrets } {
     }
 }
 
-test "PKCE helpers build an authorize URL with the minimal scopes" {
+test "PKCE helpers build an authorize URL that asks for every scope the app uses" {
     let entropy = Vec.filled<u8>(64u64, 7u8)
     let verifier = verifier_from_entropy(entropy.view_of())
     assert verifier.len() == 86u64
@@ -124,7 +124,9 @@ test "PKCE helpers build an authorize URL with the minimal scopes" {
     assert url.contains("code_challenge=${challenge}")
     assert url.contains("state=${state_value}")
     assert url.contains("scope=")
-    assert OAUTH_SCOPES == "playlist-read-private playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify user-read-recently-played"
+    // Starting playback from a list needs these two; a sign-in without them cannot be repaired by a refresh.
+    assert OAUTH_SCOPES.contains("user-read-playback-state") && OAUTH_SCOPES.contains("user-modify-playback-state")
+    assert url.contains("user-modify-playback-state")
     let exchange = token_exchange_body("the-code", redirect, client, verifier)
     assert exchange.contains("grant_type=authorization_code")
     assert exchange.contains("code=the-code")
@@ -170,6 +172,7 @@ test "token responses rotate refresh tokens, default expiry and reject damaged r
         expires_at_ms: 123456789u64
         account_id: "acct"
         display_name: "Ana \"A\" Sínger"
+        scopes: OAUTH_SCOPES.clone()
     }
     let encoded = encode_stored_tokens(record)
     let encoded_bytes = bytes_of_str(encoded)
@@ -178,6 +181,7 @@ test "token responses rotate refresh tokens, default expiry and reject damaged r
             assert t.access_token == "access-q\"uote"
             assert t.refresh_token == "refresh-ü"
             assert t.expires_at_ms == 123456789u64
+            assert t.scopes == OAUTH_SCOPES
             assert t.account_id == "acct"
             assert t.display_name == "Ana \"A\" Sínger"
         }
@@ -193,12 +197,12 @@ test "token responses rotate refresh tokens, default expiry and reject damaged r
         .Ok(info) => assert info.account_id == "acct" && info.display_name == "Listener"
         .Err(_) => assert false
     }
-    let fresh = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 200_000u64, account_id: "", display_name: "" }
+    let fresh = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 200_000u64, account_id: "", display_name: "", scopes: OAUTH_SCOPES.clone() }
     assert token_fresh(fresh, 100_000u64)
     assert !token_fresh(fresh, 150_000u64)
-    let expired = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 90_000u64, account_id: "", display_name: "" }
+    let expired = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 90_000u64, account_id: "", display_name: "", scopes: OAUTH_SCOPES.clone() }
     assert !token_fresh(expired, 100_000u64)
-    let no_access = StoredTokens { access_token: "", refresh_token: "r", expires_at_ms: 900_000u64, account_id: "", display_name: "" }
+    let no_access = StoredTokens { access_token: "", refresh_token: "r", expires_at_ms: 900_000u64, account_id: "", display_name: "", scopes: OAUTH_SCOPES.clone() }
     assert !token_fresh(no_access, 100_000u64)
 }
 
@@ -457,7 +461,7 @@ test "live layer joins duplicate pages and loads and clears the stored session" 
         })
         let handle = state.share()
         provide { spotify.Live, TestHttp(handle) } {
-            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener" }
+            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             let secret = encode_stored_tokens(saved)
             match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
                 .Ok(()) => ()
@@ -527,7 +531,7 @@ test "live layer refreshes before expiry, retries once on 401 and maps 403" {
         })
         let handle = state.share()
         provide { spotify.Live, TestHttp(handle) } {
-            let expired = StoredTokens { access_token: "old-access", refresh_token: "old-refresh", expires_at_ms: 0u64, account_id: "acct", display_name: "Listener" }
+            let expired = StoredTokens { access_token: "old-access", refresh_token: "old-refresh", expires_at_ms: 0u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             let secret = encode_stored_tokens(expired)
             match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
                 .Ok(()) => ()
@@ -589,6 +593,91 @@ test "live layer refreshes before expiry, retries once on 401 and maps 403" {
             }
             assert rotated.access_token == "access-2"
             assert rotated.refresh_token == "refresh-2"
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "playback starts inside a list on this app's device, and an older sign-in is asked again" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState {
+            replies: std.VecDeque.new<TestReply>()
+            requests: []
+        })
+        let handle = state.share()
+        provide { spotify.Live, TestHttp(handle) } {
+            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
+            match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(saved)) {
+                .Ok(()) => ()
+                .Err(_) => assert false
+            }
+            let owner = music.new_owner()
+            // Another PC runs a player with the same name; the active one is this app's.
+            script(state, test_reply(200u16, "{\"devices\":[{\"id\":\"phone\",\"is_active\":false,\"name\":\"Phone\"},{\"id\":\"other-pc\",\"is_active\":false,\"name\":\"Bloodify\"},{\"id\":\"this-pc\",\"is_active\":true,\"name\":\"Bloodify\"}]}"))
+            script(state, test_reply(204u16, ""))
+            let _ = music.Catalog.start_playback(owner, .Context { context: music.Uri.trusted(.Playlist, "pl1"), track: music.Uri.trusted(.Track, "t9") })
+            let started = test_spin_catalog(1u64)
+            assert started.len() == 1u64 && started[0] is .PlaybackStarted { outcome: .Ok(()), .. }
+            let play = test_request_at(state, 1u64)
+            assert play.method == "PUT"
+            assert play.url == "${music.product.SPOTIFY_API_BASE}/me/player/play?device_id=this-pc"
+            assert (std.bytes.to_str(play.body.view_of()) ?? "") == "{\"context_uri\":\"spotify:playlist:pl1\",\"offset\":{\"uri\":\"spotify:track:t9\"}}"
+
+            // Liked songs go as a run of songs from the chosen one, without local files.
+            script(state, test_reply(200u16, "{\"items\":[{\"track\":{\"id\":\"a1\",\"uri\":\"spotify:track:a1\",\"name\":\"A\"}},{\"track\":{\"uri\":\"spotify:local:x\",\"is_local\":true,\"name\":\"L\"}},{\"track\":{\"id\":\"b2\",\"uri\":\"spotify:track:b2\",\"name\":\"B\"}}],\"total\":10,\"limit\":50,\"offset\":7}"))
+            script(state, test_reply(200u16, "{\"devices\":[{\"id\":\"this-pc\",\"is_active\":false,\"name\":\"Bloodify\"}]}"))
+            script(state, test_reply(204u16, ""))
+            let _ = music.Catalog.start_playback(owner, .LikedSongs { offset: 7u64 })
+            let liked = test_spin_catalog(1u64)
+            assert liked.len() == 1u64 && liked[0] is .PlaybackStarted { outcome: .Ok(()), .. }
+            assert test_request_at(state, 2u64).url.contains("offset=7")
+            let songs = test_request_at(state, 4u64)
+            assert (std.bytes.to_str(songs.body.view_of()) ?? "") == "{\"uris\":[\"spotify:track:a1\",\"spotify:track:b2\"]}"
+
+            // Without a listed device nothing is played on someone's phone.
+            script(state, test_reply(200u16, "{\"devices\":[{\"id\":\"phone\",\"is_active\":true,\"name\":\"Phone\"}]}"))
+            let _ = music.Catalog.start_playback(owner, .Context { context: music.Uri.trusted(.Album, "al1"), track: music.Uri.trusted(.Track, "t1") })
+            let refused = test_spin_catalog(1u64)
+            assert refused.len() == 1u64 && refused[0] is .PlaybackStarted { outcome: .Err(.NotFound { .. }), .. }
+            assert request_count(state) == 6u64
+
+            // Moving playback names the chosen device.
+            script(state, test_reply(204u16, ""))
+            let _ = music.Catalog.move_playback(owner, "phone")
+            let moved = test_spin_catalog(1u64)
+            assert moved.len() == 1u64 && moved[0] is .PlaybackMoved { outcome: .Ok(()), .. }
+            let transfer = test_request_at(state, 6u64)
+            assert transfer.url == "${music.product.SPOTIFY_API_BASE}/me/player"
+            assert (std.bytes.to_str(transfer.body.view_of()) ?? "") == "{\"device_ids\":[\"phone\"]}"
+
+            // The history says which list each song was played from.
+            script(state, test_reply(200u16, "{\"items\":[{\"track\":{\"uri\":\"spotify:track:a1\",\"name\":\"A\"},\"played_at\":\"2026-12-30T10:00:00Z\",\"context\":{\"uri\":\"spotify:playlist:pl1\"}},{\"track\":{\"uri\":\"spotify:track:a2\",\"name\":\"B\"},\"played_at\":\"2026-12-30T09:00:00Z\",\"context\":{\"uri\":\"spotify:user:acct:collection\"}},{\"track\":{\"uri\":\"spotify:track:a3\",\"name\":\"C\"},\"played_at\":\"2026-12-30T08:00:00Z\",\"context\":null}]}"))
+            let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
+            let history = test_spin_catalog(1u64)
+            assert history.len() == 1u64
+            match history[0] {
+                .RecentlyPlayed { outcome, .. } => match outcome {
+                    .Ok(page) => {
+                        assert page.items.len() == 3u64
+                        assert page.items[0].from == .Context(music.Uri.trusted(.Playlist, "pl1"))
+                        assert page.items[1].from is .LikedSongs && page.items[2].from is .Unknown
+                    }
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+
+            // A record from before the scopes were kept cannot start playback, so it has expired.
+            let older = "{\"access_token\":\"access-1\",\"refresh_token\":\"refresh-1\",\"expires_at_ms\":900000,\"account_id\":\"acct\",\"display_name\":\"Listener\"}"
+            match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), older) {
+                .Ok(()) => ()
+                .Err(_) => assert false
+            }
+            let _ = music.Account.session(owner, "0123456789abcdef0123456789abcdef")
+            let session = test_spin_account(1u64)
+            assert session.len() == 1u64
+            assert session[0].outcome is .Ok(.Expired)
         }
         std.sync.Shared.release_mutex(move handle)
         std.sync.Shared.release_mutex(move state)

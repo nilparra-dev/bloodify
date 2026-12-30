@@ -134,6 +134,8 @@ priv fn answer_result(answer: ServiceAnswer) -> (str, Option<music.Problem>) {
             .SavedAlbums { outcome, .. } => ("saved albums", failure(outcome))
             .FollowedArtists { outcome, .. } => ("followed artists", failure(outcome))
             .RecentlyPlayed { outcome, .. } => ("recently played", failure(outcome))
+            .TopTracks { outcome, .. } => ("top songs", failure(outcome))
+            .TopArtists { outcome, .. } => ("top artists", failure(outcome))
             .Playlist { outcome, .. } => ("playlist", failure(outcome))
             .PlaylistTracks { outcome, .. } => ("playlist songs", failure(outcome))
             .Album { outcome, .. } => ("album", failure(outcome))
@@ -147,6 +149,9 @@ priv fn answer_result(answer: ServiceAnswer) -> (str, Option<music.Problem>) {
             .LibraryContains { outcome, .. } => ("library check", failure(outcome))
             .PlaylistCreated { outcome, .. } => ("create playlist", failure(outcome))
             .PlaylistChanged { outcome, .. } => ("change playlist", failure(outcome))
+            .PlaybackStarted { outcome, .. } => ("play from list", failure(outcome))
+            .Devices { outcome, .. } => ("devices", failure(outcome))
+            .PlaybackMoved { outcome, .. } => ("change device", failure(outcome))
         }
         .Account(ev) => ("account", failure(ev.outcome))
         .Player(ev) => match ev {

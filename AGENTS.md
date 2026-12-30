@@ -102,6 +102,12 @@ Types and services in `packages/music` are shared by every package and the tests
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
 - Every page fills the window. Check a page at 880 and at 1920 points wide.
 - `design.TEXT_SCALE` multiplies type sizes and the fixed heights that hold text through `font`, `font_aligned`, `numbers_font` and `text_scaled`; light `text_faint` is `#6e6e6e` for placeholders and disabled text.
+- To play a song inside a list, send `Player.Msg.PlayFrom { start, track }`. Soloist's `play` takes one address, so a song's own address plays that song alone. `Catalog.start_playback` starts the list through the Web API on the device named `product.NAME`, and the player bar falls back to `Player.play` when that fails.
+- Personal apps get no follower counts, top tracks, related artists or recommendations. The artist page finds songs with a search for `artist:"name"` and keeps the ones by that artist.
+- `Player.ToggleDevices` draws its menu from the shell's root through `player.draw_devices`, because an overlay only covers the box it is drawn in.
+- `OAUTH_SCOPES` is kept with the stored tokens. Changing it makes every saved sign-in answer `Session.Expired`, because a refresh never adds a permission.
+- A feature that keeps a `ui.ImageId` lists it in its `images_in_use`, and `shell.images_in_use` collects them. The window reuses released ids, so an id released while a screen still holds it draws another cover.
+- Soloist announces queue changes with 10 songs in the same event that answers `get_queue`. The worker asks for the full queue after each announcement and publishes only that answer.
 - Every `Player` request is answered by exactly one `PlayerEvent.Command` tagged with its request id; snapshots are unsolicited, ownerless and never complete a request.
 
 ## Code and commits

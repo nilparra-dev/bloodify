@@ -168,6 +168,8 @@ pub const TYPE_BODY: f32 = 14.0
 pub const TYPE_TITLE: f32 = 16.0
 pub const TYPE_HEADING: f32 = 20.0
 pub const TYPE_DISPLAY: f32 = 28.0
+/// Name of the playlist, album or artist a page is about.
+pub const TYPE_HERO: f32 = 40.0
 
 /// Font weights: regular, medium and bold.
 pub const WEIGHT_REGULAR: u16 = 440

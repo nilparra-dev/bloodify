@@ -289,6 +289,8 @@ pub service Core {
     fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
     fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
     fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn top_tracks(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
+    fn top_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId;
     fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId;
     fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId;
     fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId;
@@ -305,6 +307,9 @@ pub service Core {
     fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId;
     fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId;
     fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId;
+    fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId;
+    fn devices(owner: music.OwnerId) -> music.RequestId;
+    fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId;
     fn catalog_cancel(owner: music.OwnerId);
     fn catalog_cancel_request(id: music.RequestId);
     fn catalog_poll(max: u64) -> Vec<music.CatalogEvent>;
@@ -412,6 +417,14 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         submit_catalog(runtime, owner, CatalogJob.RecentlyPlayed { cursor })
     }
 
+    fn top_tracks(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.TopTracks { cursor })
+    }
+
+    fn top_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.TopArtists { cursor })
+    }
+
     fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId {
         submit_catalog(runtime, owner, CatalogJob.Playlist { uri: playlist.clone() })
     }
@@ -476,6 +489,18 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         submit_catalog(runtime, owner, CatalogJob.MovePlaylistItem { uri: playlist.clone(), from, to })
     }
 
+    fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.StartPlayback { start: start.clone() })
+    }
+
+    fn devices(owner: music.OwnerId) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.Devices)
+    }
+
+    fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId {
+        submit_catalog(runtime, owner, CatalogJob.MovePlayback { device: device.clone() })
+    }
+
     fn catalog_cancel(owner: music.OwnerId) {
         let ids = cancel_pending(runtime.state, .Some(owner), .None, CancelScope.CatalogOnly)
         for id in ids { music.Http.cancel(id) }
@@ -509,6 +534,8 @@ pub layer Catalog.Live: music.Catalog needs { Core } {
     fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.saved_albums(owner, cursor) }
     fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.followed_artists(owner, cursor) }
     fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.recently_played(owner, cursor) }
+    fn top_tracks(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.top_tracks(owner, cursor) }
+    fn top_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId { Core.top_artists(owner, cursor) }
     fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId { Core.playlist(owner, playlist) }
     fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId { Core.playlist_tracks(owner, playlist, cursor) }
     fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId { Core.album(owner, album) }
@@ -525,6 +552,9 @@ pub layer Catalog.Live: music.Catalog needs { Core } {
     fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId { Core.add_to_playlist(owner, playlist, track, position) }
     fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId { Core.remove_from_playlist(owner, playlist, track) }
     fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId { Core.move_playlist_item(owner, playlist, from, to) }
+    fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId { Core.start_playback(owner, start) }
+    fn devices(owner: music.OwnerId) -> music.RequestId { Core.devices(owner) }
+    fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId { Core.move_playback(owner, device) }
     fn cancel(owner: music.OwnerId) { Core.catalog_cancel(owner) }
     fn cancel_request(id: music.RequestId) { Core.catalog_cancel_request(id) }
     fn poll(max: u64) -> Vec<music.CatalogEvent> { Core.catalog_poll(max) }

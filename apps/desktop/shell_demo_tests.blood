@@ -115,19 +115,20 @@ test "image uploads are bounded and reuse or evict by URL and pixel size" {
     let .Some(slot1) = ui.ExternalSlot.new(2u32) else { assert false; return }
     let id1 = ui.ImageId.external(slot1)
     let i: u64 = 0u64
-    while i < desktop.shell.MAX_UPLOADED_IMAGES {
-        let .Some(slot) = ui.ExternalSlot.new((i % ui.MAX_EXTERNAL.to_u64()).to_u32() + 1u32) else { assert false; return }
-        let evicted = registry.insert(desktop.shell.ImageKey { url: "${i}", width: 64u32, height: 64u32 }, ui.ImageId.external(slot))
-        assert evicted is .None
+    // One image past the limit. External slots stand in for uploads, so ids repeat past the first few.
+    while i <= desktop.shell.MAX_UPLOADED_IMAGES {
+        let .Some(slot) = ui.ExternalSlot.new(if i < 2u64 { i.to_u32() + 1u32 } else { 3u32 }) else { assert false; return }
+        registry.insert(desktop.shell.ImageKey { url: "${i}", width: 64u32, height: 64u32 }, ui.ImageId.external(slot))
         i += 1u64
     }
-    assert registry.find("0", 64u32, 64u32) == .Some(id0)
-    assert registry.find("0", 128u32, 64u32) is .None
-    let .Some(slot2) = ui.ExternalSlot.new(3u32) else { assert false; return }
-    let evicted = registry.insert(desktop.shell.ImageKey { url: "128", width: 64u32, height: 64u32 }, ui.ImageId.external(slot2))
-    assert evicted == .Some(id1)
+    assert registry.find("5", 128u32, 64u32) is .None
+    // "0" is the oldest, but a screen still draws it: releasing it would show another cover there.
+    let in_use: [ui.ImageId; 1] = [id0]
+    let dropped = registry.trim(in_use)
+    assert dropped.len() == 1u64 && dropped[0] == id1
     assert registry.find("0", 64u32, 64u32) == .Some(id0)
     assert registry.find("1", 64u32, 64u32) is .None
+    assert !registry.is_over_limit()
     assert registry.take_all().len() == desktop.shell.MAX_UPLOADED_IMAGES
     assert registry.find("0", 64u32, 64u32) is .None
 }
@@ -524,9 +525,9 @@ test "window placement validates and clamps against monitor work areas" {
     let secondary = music.Preferences { window_x: 2100i32, window_y: 150i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
     let .Some(placed) = desktop.shell.place_window(secondary, monitors) else { assert false; return }
     assert !placed.centered && placed.x == 2040.0 && std.f32.abs(placed.y - 53.333) < 0.1 && placed.w == 1120u32 && placed.h == 720u32
-
     // Windows gets physical pixels: 150% of the size, moved up so that the bottom ends at 1160.
     assert placed.pixels.x == 2100i32 && placed.pixels.y == 80i32 && placed.pixels.width == 1680i32 && placed.pixels.height == 1080i32
+
     let gone = music.Preferences { window_x: 9000i32, window_y: 100i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
     let .Some(centered) = desktop.shell.place_window(gone, monitors) else { assert false; return }
     assert centered.centered && centered.x == 400.0 && centered.y == 160.0 && centered.w == 1120u32 && centered.h == 720u32
@@ -558,7 +559,7 @@ test "home loads recently played and playlists and plays a recent song" {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.home.recent_status is .Ready
-        assert app.home.recent.len() == music.demo.RECENT_COUNT
+        assert app.home.recent.len() == desktop.home.SONGS_SHOWN
         assert app.home.playlists_status is .Ready
         assert app.home.playlists.len() == 40u64
         assert app.home.recent[0].image is .None

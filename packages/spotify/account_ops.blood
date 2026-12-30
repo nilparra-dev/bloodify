@@ -47,7 +47,12 @@ priv fn run_session_job(mut ctx: WorkerCtx, ticket: u64, client_id: str) -> () n
         .None => .None
     }
     let session = match parsed {
-        .Some(t) => {
+        .Some(t) => if t.scopes != OAUTH_SCOPES {
+            // This sign-in predates a permission the app now uses. Refreshing keeps the old
+            // permissions, so only a new sign-in can add it.
+            store_tokens(ctx.state, empty_tokens())
+            music.Session.Expired
+        } else {
             let account_id = t.account_id.clone()
             let display_name = t.display_name.clone()
             store_tokens(ctx.state, move t)
@@ -427,6 +432,7 @@ priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> Sto
         expires_at_ms: now_wall_ms().saturating_add(life_ms)
         account_id: info.account_id
         display_name: info.display_name
+        scopes: OAUTH_SCOPES.clone()
     }
     tokens
 }

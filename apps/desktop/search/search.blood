@@ -646,6 +646,13 @@ priv fn apply_image(mut state: State, ready: desktop.shell.ImageReady) {
     }
 }
 
+/// Adds every image this feature can still draw to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    for entry in state.art {
+        if entry.image is .Some(image) { out.push(image) }
+    }
+}
+
 priv fn image_key(state: State, url: str) -> Option<ui.ImageId> {
     if url.len() == 0u64 { return .None }
     for entry in state.art {

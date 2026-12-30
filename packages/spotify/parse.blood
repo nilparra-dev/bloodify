@@ -10,6 +10,7 @@ pub const PAGE_MAX_ALBUM_TRACKS: u64 = 50
 pub const PAGE_MAX_ARTIST_ALBUMS: u64 = 10
 pub const PAGE_MAX_FOLLOWING: u64 = 50
 pub const PAGE_MAX_RECENT: u64 = 50
+pub const PAGE_MAX_TOP: u64 = 50
 pub const SEARCH_OFFSET_LIMIT: u64 = 1000
 
 priv struct AccountInfo {
@@ -23,7 +24,7 @@ priv struct FollowedPage {
 }
 
 priv struct RecentPage {
-    page: music.Page<music.Track>
+    page: music.Page<music.RecentPlay>
     next_before: str
 }
 
@@ -291,6 +292,42 @@ priv fn parse_playlist_obj(el: std.json.Cursor, current_user_id: str, assume_ava
     })
 }
 
+/// The day of an entry's `added_at` timestamp, or `""`.
+priv fn added_on(entry: std.json.Cursor) -> str {
+    let at = j_str(entry, "added_at")
+    if at.len() >= 10u64 { at[0..10].clone() } else { "" }
+}
+
+/// Where a history entry was played from. Liked Songs come as `spotify:user:<id>:collection`.
+priv fn parse_played_from(entry: std.json.Cursor) -> music.PlayedFrom {
+    let raw = match j_key(entry, "context") {
+        .Some(context) => j_str(context, "uri")
+        .None => ""
+    }
+    if raw.ends_with(":collection") { return .LikedSongs }
+    match music.Uri.parse(raw) {
+        .Some(uri) => .Context(uri)
+        .None => .Unknown
+    }
+}
+
+priv fn parse_top_artists_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Artist>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Artist> = []
+    if j_key(c, "items") is .Some(bound) {
+        let arr = bound
+        while j_next(mut arr) is .Some(el) {
+            if parse_artist(el, false) is .Some(artist) { items.push(artist) }
+        }
+    }
+    let total = j_u64(c, "total", items.len())
+    let next = page_next(cursor, total, PAGE_MAX_TOP, PAGE_MAX_TOP)
+    .Ok(music.Page<music.Artist> { items, total, next })
+}
+
 priv fn parse_playlist_track_entry(el: std.json.Cursor, index: u64) -> Option<music.Track> {
     let mut_is_local = j_bool(el, "is_local", false)
     let inner: Option<std.json.Cursor> = match j_key(el, "item") {
@@ -301,7 +338,9 @@ priv fn parse_playlist_track_entry(el: std.json.Cursor, index: u64) -> Option<mu
         .Some(t) => {
             let parsed = parse_track(t, index)
             match parsed {
-                .Some(track) => {
+                .Some(found) => {
+                    let track = found
+                    track.added_on = added_on(el)
                     if mut_is_local {
                         // A local playlist entry is shown muted and never played.
                         let mut_track = track
@@ -336,7 +375,31 @@ priv fn parse_stored_tokens(bytes: [u8]) -> Option<StoredTokens> {
         expires_at_ms: j_u64(c, "expires_at_ms", 0u64)
         account_id: j_str(c, "account_id")
         display_name: j_str(c, "display_name")
+        scopes: j_str(c, "scopes")
     })
+}
+
+/// The Spotify Connect devices of the answer. One without an id cannot be addressed and is left out.
+priv fn parse_devices(bytes: [u8]) -> Vec<music.Device> {
+    let out: Vec<music.Device> = []
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return out
+    }
+    if j_key(c, "devices") is .Some(bound) {
+        let arr = bound
+        while j_next(mut arr) is .Some(device) {
+            let id = j_str(device, "id")
+            if id.len() == 0u64 { continue }
+            out.push(music.Device {
+                id
+                name: j_str(device, "name")
+                active: j_bool(device, "is_active", false)
+                controllable: !j_bool(device, "is_restricted", false)
+            })
+        }
+    }
+    out
 }
 
 priv fn parse_token_grant(bytes: [u8]) -> Result<TokenGrant, music.Problem> {
@@ -430,7 +493,11 @@ priv fn parse_saved_tracks_page(bytes: [u8], cursor: music.PageCursor) -> Result
                         }
                         match inner {
                             .Some(t) => match parse_track(t, raw_count) {
-                                .Some(tr) => items.push(tr)
+                                .Some(tr) => {
+                                    let song = tr
+                                    song.added_on = added_on(entry)
+                                    items.push(song)
+                                }
                                 .None => ()
                             }
                             .None => ()
@@ -638,7 +705,7 @@ priv fn parse_recent_page(bytes: [u8], cursor: music.PageCursor) -> Result<Recen
         .Some(c) => c
         .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
     }
-    let items: Vec<music.Track> = []
+    let items: Vec<music.RecentPlay> = []
     let raw_count: u64 = 0
     let last_played = ""
     match j_key(c, "items") {
@@ -657,7 +724,7 @@ priv fn parse_recent_page(bytes: [u8], cursor: music.PageCursor) -> Result<Recen
                         }
                         match j_key(entry, "track") {
                             .Some(t) => match parse_track(t, raw_count) {
-                                .Some(tr) => items.push(tr)
+                                .Some(tr) => items.push(music.RecentPlay { track: tr, from: parse_played_from(entry) })
                                 .None => ()
                             }
                             .None => ()
@@ -679,7 +746,7 @@ priv fn parse_recent_page(bytes: [u8], cursor: music.PageCursor) -> Result<Recen
         }
     }
     .Ok(RecentPage {
-        page: music.Page<music.Track> { items, total, next: next_cursor }
+        page: music.Page<music.RecentPlay> { items, total, next: next_cursor }
         next_before
     })
 }

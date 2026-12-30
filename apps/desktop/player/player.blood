@@ -57,6 +57,7 @@ priv enum CommandKind {
         after: music.RepeatMode
     }
     Skip
+    PlayTrack
 }
 
 /// One command request still waiting for its `PlayerEvent.Command` answer.
@@ -83,6 +84,13 @@ priv struct PendingSave {
     previous: bool
 }
 
+/// Playback being started inside a list, with the song to play alone if Spotify refuses.
+@derive(Eq, Show)
+priv struct PendingStart {
+    request: music.RequestId
+    track: music.Uri
+}
+
 /// Player bar's state: the latest playback and setup snapshots, optimistic control state,
 /// artwork and pending request ids.
 @derive(Eq, Show)
@@ -101,6 +109,12 @@ pub struct State {
     save_request: Option<music.RequestId>
     pending_saves: Vec<PendingSave>
     pending: Vec<PendingCommand>
+    starting: Option<PendingStart>
+    pub devices_open: bool
+    /// Devices from the last answer; empty while the first one is on its way.
+    pub devices: Vec<music.Device>
+    devices_request: Option<music.RequestId>
+    move_request: Option<music.RequestId>
     volume_pending: Option<PendingVolume>
     volume_queued: Option<u8>
     art_url: str
@@ -115,6 +129,8 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     PlayPause
+    /// Play `track` and then the songs after it in its list.
+    PlayFrom { start: music.PlayStart, track: music.Uri }
     Prev
     Next
     Seek(design.SeekEvent)
@@ -124,6 +140,8 @@ pub enum Msg {
     ToggleSave
     VolumeUp
     VolumeDown
+    ToggleDevices
+    PickDevice(u64)
     ModalChanged(bool)
     Tick
     Service(desktop.shell.ServiceAnswer)
@@ -142,6 +160,11 @@ pub fn State.new() -> State {
         save_request: .None
         pending_saves: []
         pending: []
+        starting: .None
+        devices_open: false
+        devices: []
+        devices_request: .None
+        move_request: .None
         volume_pending: .None
         volume_queued: .None
         art_url: ""
@@ -157,7 +180,7 @@ pub fn State.new() -> State {
 /// Draws the player bar across the bottom of the window. Its shortcuts are registered here
 /// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    if !state.modal_open {
+    if !state.modal_open && !state.devices_open {
         v.key(ui.KeyIn.Space, ui.Mods {}, desktop.Msg.Player(Msg.PlayPause))
         v.key(ui.KeyIn.Left, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Prev))
         v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
@@ -177,6 +200,20 @@ pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen,
         v.space()
         draw_right(state, pal, RIGHT_W, mut v)
     }
+}
+
+/// Draws the device list over the whole window, so it is called from the window's root.
+pub fn draw_devices(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    if !state.devices_open { return }
+    let items: Vec<design.MenuItem> = []
+    for device in state.devices {
+        items.push(design.MenuItem { label: device.name.clone(), icon: .Some(if device.active { .Check } else { .Devices }), disabled: !device.controllable })
+    }
+    if items.is_empty() {
+        let label = if state.devices_request is .Some(_) { desktop.text.player_devices_loading() } else { desktop.text.player_devices_none() }
+        items.push(design.MenuItem { label, disabled: true })
+    }
+    design.menu(mut v, "devices_menu", true, items, .AbovePlayer, pal, |i| desktop.Msg.Player(Msg.PickDevice(i)), desktop.Msg.Player(Msg.ToggleDevices))
 }
 
 priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: ui.View<desktop.Msg>) {
@@ -288,7 +325,7 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
     let volume_pct = state.playback.volume
     let volume_icon: design.Icon = if volume_pct == 0u8 { .Muted } else { .Volume }
     let volume_block_w = if ready { design.ICON_SM + VOLUME_W + design.SPACE_2 * 2.0 } else { 0.0 }
-    let line_w = right_w - design.BUTTON_H_MD - design.SPACE_2 - volume_block_w
+    let line_w = right_w - (design.BUTTON_H_MD + design.SPACE_2) * 2.0 - volume_block_w
     v.row("right", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .End, gap: design.SPACE_2 }) { mut v =>
         if state.notice is .Some(_) {
             draw_notice(state, pal, line_w, mut v)
@@ -299,6 +336,7 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
             design.fitted_text_box(mut v, "device", device, device_font, line_w, .Hug, device_st)
             v.describe_label(device)
         }
+        design.icon_button(mut v, "devices", desktop.text.player_devices(), .Devices, design.IconButtonSpec { accent: plays_elsewhere(state) }, pal, desktop.Msg.Player(Msg.ToggleDevices))
         design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec {}, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
         if ready {
             design.icon(mut v, "volume_icon", volume_icon, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
@@ -360,6 +398,7 @@ priv fn setup_message(setup: music.PlayerSetup) -> str {
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {
     let outcome = match msg {
         .PlayPause => handle_play_pause(mut state, ctx)
+        .PlayFrom { start, track } => handle_play_from(mut state, start, track, ctx)
         .Prev => handle_skip(mut state, ctx, false)
         .Next => handle_skip(mut state, ctx, true)
         .Seek(ev) => match ev {
@@ -390,6 +429,25 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let down = if state.playback.volume > VOLUME_KEY_STEP { state.playback.volume - VOLUME_KEY_STEP } else { 0u8 }
             handle_volume(mut state, down, ctx)
         }
+        .ToggleDevices => {
+            state.devices_open = !state.devices_open
+            if state.devices_open && state.devices_request is .None {
+                state.devices_request = .Some(music.Catalog.devices(ctx.owner))
+                desktop.shell.Outcome.requested(1u64)
+            } else {
+                desktop.shell.Outcome.none()
+            }
+        }
+        .PickDevice(index) => {
+            state.devices_open = false
+            if index < state.devices.len() && !state.devices[index].active {
+                state.notice = .None
+                state.move_request = .Some(music.Catalog.move_playback(ctx.owner, state.devices[index].id))
+                desktop.shell.Outcome.requested(1u64)
+            } else {
+                desktop.shell.Outcome.none()
+            }
+        }
         .ModalChanged(open) => {
             state.modal_open = open
             desktop.shell.Outcome.none()
@@ -403,7 +461,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         }
         .Service(answer) => match answer {
             .Player(ev) => handle_player_event(mut state, move ev, ctx),
-            .Catalog(ev) => handle_catalog_event(mut state, move ev),
+            .Catalog(ev) => handle_catalog_event(mut state, move ev, ctx),
             .ArtworkStore(ev) => handle_artwork_event(mut state, move ev),
             _ => desktop.shell.Outcome.none()
         }
@@ -453,6 +511,30 @@ priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.s
         let req = music.Player.play(ctx.owner, .None)
         state.pending.push(PendingCommand { request: req, kind: .PlayPause { before_status, before_speed, before_position_ms, before_synced_at_ms, after_status: .Playing } })
     }
+    desktop.shell.Outcome.requested(1u64)
+}
+
+/// Starts playback inside a list. It runs under the shell's owner, so leaving the page does not
+/// cancel it, and a newer choice replaces one still on its way.
+priv fn handle_play_from(mut state: State, start: music.PlayStart, track: music.Uri, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
+    if state.starting is .Some(old) { music.Catalog.cancel_request(old.request) }
+    state.notice = .None
+    let request = music.Catalog.start_playback(ctx.owner, start)
+    state.starting = .Some(PendingStart { request, track: track.clone() })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+/// Settles a [[PendingStart]]. Soloist can still play the chosen song alone when the Web API
+/// cannot start its list.
+priv fn finish_start(mut state: State, request: music.RequestId, move outcome: Result<(), music.Problem>, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    let track = match state.starting {
+        .Some(entry) => if entry.request == request { entry.track.clone() } else { return desktop.shell.Outcome.none() }
+        .None => return desktop.shell.Outcome.none()
+    }
+    state.starting = .None
+    if outcome is .Ok(()) { return desktop.shell.Outcome.none() }
+    let req = music.Player.play(ctx.owner, .Some(track))
+    state.pending.push(PendingCommand { request: req, kind: .PlayTrack })
     desktop.shell.Outcome.requested(1u64)
 }
 
@@ -685,7 +767,7 @@ priv fn rollback(mut state: State, kind: CommandKind) {
                 state.playback.repeat = before
             }
         }
-        .Skip => {}
+        .Skip | .PlayTrack => {}
     }
 }
 
@@ -703,11 +785,27 @@ priv fn command_kind_tag(kind: CommandKind) -> u8 {
         .Shuffle { .. } => 2u8
         .Repeat { .. } => 3u8
         .Skip => 4u8
+        .PlayTrack => 5u8
     }
 }
 
-priv fn handle_catalog_event(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome {
+priv fn handle_catalog_event(mut state: State, move ev: music.CatalogEvent, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
     match ev {
+        .Devices { request, outcome } => if state.devices_request == .Some(request) {
+            state.devices_request = .None
+            match outcome {
+                .Ok(found) => state.devices = found
+                .Err(problem) => {
+                    state.devices_open = false
+                    state.notice = .Some(problem)
+                }
+            }
+        }
+        .PlaybackMoved { request, outcome } => if state.move_request == .Some(request) {
+            state.move_request = .None
+            if outcome is .Err(problem) { state.notice = .Some(problem) }
+        }
+        .PlaybackStarted { request, outcome } => return finish_start(mut state, request, move outcome, ctx)
         .LibraryContains { request, outcome } => {
             if state.save_request == .Some(request) {
                 state.save_request = .None
@@ -780,6 +878,11 @@ priv fn has_pending_save_for(state: State, uri: music.Uri) -> bool {
         if entry.uri == uri { return true }
     }
     false
+}
+
+/// Adds the cover the bar is showing to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    if state.art_image is .Some(image) { out.push(image) }
 }
 
 priv fn handle_artwork_event(mut state: State, move ev: music.ArtworkStoreEvent) -> desktop.shell.Outcome {

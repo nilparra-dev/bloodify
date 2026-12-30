@@ -52,10 +52,36 @@ pub layer Catalog.Memory: music.Catalog {
 
     fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
         let req = music.new_request(owner)
-        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib =>
-            .Ok(track_page(lib.tracks, lib.recently_played, cursor))
+        let outcome: Result<music.Page<music.RecentPlay>, music.Problem> = state.with { lib =>
+            let page = track_page(lib.tracks, lib.recently_played, cursor)
+            let items: Vec<music.RecentPlay> = []
+            for track in move page.items {
+                // The demo plays each song from its album, and every third one from a playlist.
+                let n = items.len()
+                let from: music.PlayedFrom = if n % 3u64 == 0u64 {
+                    .Context(lib.playlists[n % lib.playlists.len()].info.uri.clone())
+                } else {
+                    match track.album_uri { .Some(album) => .Context(album.clone()), .None => .Unknown }
+                }
+                items.push(music.RecentPlay { track, from })
+            }
+            .Ok(music.Page<music.RecentPlay> { items, total: page.total, next: page.next })
         }
         push_catalog(events, music.CatalogEvent.RecentlyPlayed { request: req, outcome })
+        req
+    }
+
+    fn top_tracks(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib => .Ok(track_page(lib.tracks, lib.liked, cursor)) }
+        push_catalog(events, music.CatalogEvent.TopTracks { request: req, outcome })
+        req
+    }
+
+    fn top_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Artist>, music.Problem> = state.with { lib => .Ok(artist_list_page(lib.artists, cursor)) }
+        push_catalog(events, music.CatalogEvent.TopArtists { request: req, outcome })
         req
     }
 
@@ -79,7 +105,7 @@ pub layer Catalog.Memory: music.Catalog {
                     if !lib.playlists[ix].info.contents_available {
                         .Ok(music.Page<music.Track> {})
                     } else {
-                        .Ok(track_page(lib.tracks, lib.playlists[ix].track_ix, cursor))
+                        .Ok(with_days(track_page(lib.tracks, lib.playlists[ix].track_ix, cursor)))
                     }
                 }
                 .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
@@ -142,7 +168,9 @@ pub layer Catalog.Memory: music.Catalog {
     fn search(owner: music.OwnerId, query: str, cursor: music.PageCursor) -> music.RequestId {
         let req = music.new_request(owner)
         let outcome: Result<music.SearchResults, music.Problem> = state.with { lib =>
-            let needle = music.demo.fold(query.trim())
+            // The one search filter the app uses: `artist:"name"`.
+            let plain = std.text.replace(std.text.replace(query, "artist:", ""), "\"", "")
+            let needle = music.demo.fold(plain.trim())
             if needle.len() == 0u64 {
                 .Ok(music.SearchResults { query: query.clone() })
             } else {
@@ -349,6 +377,32 @@ pub layer Catalog.Memory: music.Catalog {
         req
     }
 
+    fn devices(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let found: Vec<music.Device> = [
+            music.Device { id: "this-pc", name: music.product.NAME.clone(), active: true },
+            music.Device { id: "phone", name: "Phone" },
+            music.Device { id: "speaker", name: "Kitchen speaker" },
+        ]
+        push_catalog(events, music.CatalogEvent.Devices { request: req, outcome: .Ok(found) })
+        req
+    }
+
+    fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId {
+        let _ = device
+        let req = music.new_request(owner)
+        push_catalog(events, music.CatalogEvent.PlaybackMoved { request: req, outcome: .Ok(()) })
+        req
+    }
+
+    /// The demo has no Spotify Connect device, so callers fall back to `Player.play`.
+    fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId {
+        let _ = start
+        let req = music.new_request(owner)
+        push_catalog(events, music.CatalogEvent.PlaybackStarted { request: req, outcome: .Err(music.Problem.NotFound { detail: "the demo has no player to start" }) })
+        req
+    }
+
     fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId {
         let req = music.new_request(owner)
         let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
@@ -416,12 +470,13 @@ priv fn push_catalog(events: Mutex<std.VecDeque<music.CatalogEvent>>, move ev: m
 pub fn catalog_event_request(ev: music.CatalogEvent) -> music.RequestId {
     match ev {
         .Playlists { request, .. } | .LikedSongs { request, .. } | .SavedAlbums { request, .. }
-        | .FollowedArtists { request, .. } | .RecentlyPlayed { request, .. } | .Playlist { request, .. }
+        | .FollowedArtists { request, .. } | .RecentlyPlayed { request, .. } | .TopTracks { request, .. } | .TopArtists { request, .. } | .Playlist { request, .. }
         | .PlaylistTracks { request, .. } | .Album { request, .. } | .AlbumTracks { request, .. }
         | .Artist { request, .. } | .ArtistAlbums { request, .. } | .Search { request, .. }
         | .TrackSaved { request, .. } | .AlbumSaved { request, .. } | .ArtistFollowed { request, .. }
         | .LibraryContains { request, .. } | .PlaylistCreated { request, .. }
-        | .PlaylistChanged { request, .. } => request
+        | .PlaylistChanged { request, .. } | .PlaybackStarted { request, .. } | .Devices { request, .. }
+        | .PlaybackMoved { request, .. } => request
     }
 }
 
@@ -436,6 +491,16 @@ priv fn track_page(tracks: [music.Track], ids: [u64], cursor: music.PageCursor) 
     let items: Vec<music.Track> = []
     for i in w.start..w.end { items.push(tracks[ids[i]].clone()) }
     music.Page<music.Track> { items, total, next: w.next(total) }
+}
+
+/// Gives each demo song a day it was added, so lists have dates to show and sort by.
+priv fn with_days(move page: music.Page<music.Track>) -> music.Page<music.Track> {
+    for i in 0..page.items.len() {
+        let month = 1u64 + i % 9u64
+        let day = 10u64 + (i * 7u64) % 19u64
+        page.items[i].added_on = "2026-0${month}-${day}"
+    }
+    page
 }
 
 priv fn track_list_page(all: Vec<music.Track>, cursor: music.PageCursor) -> music.Page<music.Track> {

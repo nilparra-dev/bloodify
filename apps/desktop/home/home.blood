@@ -1,9 +1,28 @@
-/// Home: recently played songs and the user's playlists. No greeting; the cached shell library
-/// is already visible in the sidebar while this page loads.
+/// Home: the lists played last, recent songs beside the ones on repeat, top artists and the user's
+/// playlists. No greeting; the cached shell library is already visible in the sidebar while this
+/// page loads.
 namespace desktop.home
 
-/// Recently played items requested per load.
-pub const RECENT_LIMIT: u64 = 20u64
+/// Plays requested per load. Spotify answers one entry per play, so many can be the same song.
+pub const RECENT_LIMIT: u64 = 50u64
+
+/// Songs shown at most in each of the two song columns.
+pub const SONGS_SHOWN: u64 = 8u64
+
+/// Shortcuts shown at most, in rows of equal length.
+pub const TILES_SHOWN: u64 = 8u64
+
+/// Top artists requested per load: one row in the widest window.
+pub const ARTISTS_LIMIT: u64 = 10u64
+
+/// Looked-up playlists remembered between visits.
+const KNOWN_LISTS_MAX: u64 = 32u64
+
+const TILE_H: f32 = design.CARD_ROW_H
+const TILE_ART_PX: u64 = 96u64
+
+/// Narrowest page that shows the two song columns side by side.
+const SPLIT_MIN_W: f32 = 720.0
 
 /// Playlists requested per load.
 pub const PLAYLISTS_LIMIT: u64 = 50u64
@@ -47,6 +66,27 @@ pub struct PlaylistItem {
     pub label: str = ""
 }
 
+/// One shortcut to a list the user played from. `uri` is `.None` for Liked Songs.
+pub struct Tile {
+    pub uri: Option<music.Uri>
+    pub title: str
+    pub request: Option<music.RequestId> = .None
+    pub image: Option<ui.ImageId> = .None
+}
+
+/// One top artist with the artwork request it waits on.
+pub struct ArtistItem {
+    pub artist: music.Artist
+    pub request: Option<music.RequestId> = .None
+    pub image: Option<ui.ImageId> = .None
+}
+
+/// One request for a playlist the user played but does not have in the library.
+priv struct Lookup {
+    request: music.RequestId
+    uri: music.Uri
+}
+
 /// Home's state.
 pub struct State {
     pub owner: music.OwnerId
@@ -57,6 +97,20 @@ pub struct State {
     pub playlists: Vec<PlaylistItem>
     pub recent_pending: bool
     pub playlists_pending: bool
+    /// Songs on repeat. A failure hides the section instead of showing an error beside the others.
+    pub top: Vec<RecentItem>
+    pub top_pending: bool
+    pub artists: Vec<ArtistItem>
+    pub artists_pending: bool
+    /// Built once both the recent plays and the playlists have settled.
+    pub tiles: Vec<Tile>
+    plays: Vec<music.RecentPlay>
+    /// Requests for played playlists that are not in the library.
+    lookups: Vec<Lookup>
+    /// Those playlists, kept between visits so that each one is asked for once.
+    known: Vec<music.Playlist>
+    /// Playlists Spotify refuses to name, such as the ones it makes itself.
+    unnamed: Vec<music.Uri>
 }
 
 /// Home's messages.
@@ -65,6 +119,9 @@ pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
     PlayRecent(u64)
+    PlayTop(u64)
+    OpenTile(u64)
+    OpenArtist(u64)
     OpenPlaylist(u64)
 }
 
@@ -78,6 +135,15 @@ pub fn State.new() -> State {
         playlists: []
         recent_pending: false
         playlists_pending: false
+        top: []
+        top_pending: false
+        artists: []
+        artists_pending: false
+        tiles: []
+        plays: []
+        lookups: []
+        known: []
+        unnamed: []
     }
 }
 
@@ -91,7 +157,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             v.describe_heading()
         }
         design.divider(mut v, "header_line", pal)
-        if state.recent_status is .Loading && state.playlists_status is .Loading {
+        if is_loading(state) {
             draw_skeleton(mut v, pal, inner_w)
         } else {
             design.scroll_area(mut v, "home_scroll", design.SPACE_6, |mut v| {
@@ -103,7 +169,20 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     // has room and their content still starts on `PAGE_EDGE`.
                     pad: ui.Insets { left: design.PANEL_MARGIN, top: design.PAGE_TOP, right: design.PANEL_MARGIN, bottom: design.PAGE_EDGE }
                 }) { mut v =>
-                    draw_recent_section(state, pal, inner_w, mut v)
+                    draw_tiles(state, pal, inner_w, mut v)
+                    let split = inner_w >= SPLIT_MIN_W && !state.top.is_empty()
+                    if split {
+                        // The rows' own side padding makes the gap between the columns.
+                        let column_w = (inner_w - design.SPACE_6) * 0.5
+                        v.row("songs", ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
+                            draw_recent_section(state, pal, column_w, mut v)
+                            draw_top_section(state, pal, column_w, mut v)
+                        }
+                    } else {
+                        draw_recent_section(state, pal, inner_w, mut v)
+                        draw_top_section(state, pal, inner_w, mut v)
+                    }
+                    draw_artists_section(state, pal, inner_w, mut v)
                     draw_playlists_section(state, pal, inner_w, mut v)
                 }
             })
@@ -111,34 +190,166 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     }
 }
 
-priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w: f32) {
-    let _ = inner_w
-    let card_w = 128.0
-    v.col("home_skeleton", ui.Box {
-        w: .Fill
-        h: .Fill
-        gap: design.SPACE_6
-        pad: ui.Insets { left: design.PAGE_EDGE, top: design.PAGE_TOP, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
-    }) { mut v =>
-        v.decorative()
-        design.skeleton(mut v, "playlists_heading", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
-        v.row("playlists_cards", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Start }) { mut v =>
-            v.decorative()
-            for i in 0..GRID_COLUMNS {
-                v.col_ix(i, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-                    v.decorative()
-                    design.skeleton(mut v, "cover", .Fixed { pt: card_w - design.SPACE_4 }, .Fixed { pt: card_w - design.SPACE_4 }, design.RADIUS_LG, pal)
-                    design.skeleton_lines(mut v, "lines", 2u64, design.SKELETON_LINE_H, design.SPACE_1, pal)
+priv fn is_loading(state: State) -> bool {
+    state.recent_status is .Loading || state.playlists_status is .Loading || state.top_pending || state.artists_pending || !state.lookups.is_empty()
+}
+
+/// Shortcut columns: four in a wide page, fewer when the names would be cut.
+priv fn tile_columns(inner_w: f32) -> u64 {
+    if inner_w >= 820.0 { 4u64 } else if inner_w >= 560.0 { 3u64 } else { 2u64 }
+}
+
+priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+    if state.tiles.is_empty() { return }
+    let columns = tile_columns(inner_w)
+    let gap = design.SPACE_2
+    let tile_w = (inner_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
+    // Only full rows, unless there is a single one.
+    let full = state.tiles.len() / columns * columns
+    let count = if full == 0u64 { state.tiles.len() } else { full }
+    let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+    let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
+    let name_w = tile_w - TILE_H - design.SPACE_3 * 2.0
+    v.col("tiles", ui.Box { w: .Fill, h: .Hug, gap, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
+        let i = 0u64
+        while i < count {
+            v.row("tile_row_${i}", ui.Box { w: .Fill, h: .Hug, gap }) { mut v =>
+                let j = i
+                while j < count && j < i + columns {
+                    let tile = state.tiles[j]
+                    let id = v.scope_id().child("tile_${j}")
+                    let st = v.style(ui.Style {
+                        bg: .Some(pal.raised)
+                        hover_bg: .Some(pal.raised_strong)
+                        pressed_bg: .Some(pal.hover)
+                        radius: design.RADIUS_LG
+                        clip_children: true
+                        focus_for: pal.focus_target(id)
+                    })
+                    v.row("tile_${j}", ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: TILE_H }, align: .Center, gap: design.SPACE_3, style: st }) { mut v =>
+                        v.on_click(desktop.Msg.Home(Msg.OpenTile(j)))
+                        v.describe_label(tile.title)
+                        if tile.uri is .None {
+                            let liked_st = v.style(ui.Style { bg: .Some(pal.accent) })
+                            v.row("liked", ui.Box { w: .Fixed { pt: TILE_H }, h: .Fixed { pt: TILE_H }, align: .Center, justify: .Center, style: liked_st }) { mut v =>
+                                v.decorative()
+                                design.icon(mut v, "heart", .HeartFilled, design.IconSpec { size: design.ICON_LG, color: design.on_accent() })
+                            }
+                        } else {
+                            design.artwork(mut v, "cover", design.ArtworkSpec { size: TILE_H, image: tile.image, label: "" }, pal)
+                        }
+                        design.fitted_text_box(mut v, "name", tile.title, name_font, name_w, .Fill, name_st)
+                    }
+                    j += 1u64
+                }
+            }
+            i += columns
+        }
+    }
+}
+
+priv fn draw_top_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+    if state.top.is_empty() { return }
+    v.col("top_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        design.section_label(mut v, "heading", desktop.text.home_top_title(), design.SONG_ROW_PAD_X, pal)
+        draw_songs(state.top, "top", pal, inner_w, |i| desktop.Msg.Home(Msg.PlayTop(i)), mut v)
+    }
+}
+
+priv fn draw_songs(items: Vec<RecentItem>, key: str, pal: design.Palette, inner_w: f32, on_play: |u64| -> desktop.Msg, mut v: ui.View<desktop.Msg>) {
+    let text_w = inner_w - design.ARTWORK_ROW_SIZE - design.SONG_DURATION_W - design.SONG_ROW_GAP * 3.0
+    let title_w = if text_w > 120.0 { text_w } else { 120.0 }
+    v.col("${key}_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        for i in 0..items.len() {
+            let item = items[i]
+            design.song_row(
+                mut v,
+                "${key}_${i}",
+                design.SongRowSpec {
+                    title: item.track.name
+                    artist: item.track.artist_names
+                    label: item.label
+                    duration: item.duration
+                    show_artwork: true
+                    disabled: !item.track.is_playable()
+                    artwork_image: item.image
+                    title_w
+                    artist_w: title_w
+                },
+                pal,
+                .Some(on_play(i)),
+            )
+        }
+    }
+}
+
+priv fn draw_artists_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+    if state.artists.is_empty() { return }
+    let gap = design.SPACE_2
+    let row_w = inner_w + design.SPACE_2 * 2.0
+    let columns = grid_columns(row_w, gap)
+    let card_w = (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
+    let count = if state.artists.len() < columns { state.artists.len() } else { columns }
+    let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+    let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
+    let label_w = card_w - design.SPACE_4
+    v.col("artists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
+        design.section_label(mut v, "heading", desktop.text.home_artists_title(), design.SONG_ROW_PAD_X, pal)
+        v.row("artists_row", ui.Box { w: .Fill, h: .Hug, gap, align: .Start, pad: ui.Insets.xy(design.PAGE_EDGE - design.PANEL_MARGIN - design.SPACE_2, 0.0) }) { mut v =>
+            for i in 0..count {
+                let item = state.artists[i]
+                let id = v.scope_id().child("artist_${i}")
+                let st = v.style(ui.Style {
+                    hover_bg: .Some(pal.hover)
+                    pressed_bg: .Some(pal.raised)
+                    radius: design.RADIUS_LG
+                    pad: ui.Insets.all(design.SPACE_2)
+                    focus_for: pal.focus_target(id)
+                })
+                v.col("artist_${i}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: st }) { mut v =>
+                    v.on_click(desktop.Msg.Home(Msg.OpenArtist(i)))
+                    v.describe_label(item.artist.name)
+                    design.artwork(mut v, "photo", design.ArtworkSpec { size: label_w, large: true, image: item.image, label: "" }, pal)
+                    design.fitted_text_box(mut v, "name", item.artist.name, name_font, label_w, .Fill, name_st)
                 }
             }
         }
-        design.skeleton(mut v, "recent_heading", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
-        v.col("recent_rows", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+    }
+}
+
+/// Bars in the shape of the page: two rows of shortcuts and two columns of songs.
+priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w: f32) {
+    let columns = tile_columns(inner_w)
+    v.col("home_skeleton", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: design.SPACE_2
+        pad: ui.Insets { left: design.PAGE_EDGE, top: design.PAGE_TOP, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+    }) { mut v =>
+        v.decorative()
+        for i in 0..2u64 {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+                v.decorative()
+                for j in 0..columns {
+                    v.col_ix(j, ui.Box { w: .Fill, h: .Fixed { pt: TILE_H } }) { mut v =>
+                        v.decorative()
+                        design.skeleton(mut v, "tile", .Fill, .Fill, design.RADIUS_LG, pal)
+                    }
+                }
+            }
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: design.SPACE_6 })
+        v.row("songs", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_6 }) { mut v =>
             v.decorative()
-            for i in 0..4u64 {
-                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H } }) { mut v =>
+            for j in 0..(if inner_w >= SPLIT_MIN_W { 2u64 } else { 1u64 }) {
+                v.col_ix(j, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
                     v.decorative()
-                    design.skeleton(mut v, "row", .Fill, .Fill, design.RADIUS_SM, pal)
+                    for i in 0..SONGS_SHOWN {
+                        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H - design.SPACE_2 } }) { mut v =>
+                            v.decorative()
+                            design.skeleton(mut v, "row", .Fill, .Fill, design.RADIUS_SM, pal)
+                        }
+                    }
                 }
             }
         }
@@ -162,9 +373,8 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
     v.col("recent_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
         design.section_label(mut v, "heading", desktop.text.home_recent_title(), design.SONG_ROW_PAD_X, pal)
         match state.recent_status {
-            .Loading => {
-                design.skeleton_lines(mut v, "recent_loading", 3u64, design.SONG_ROW_NO_ART_H, design.SPACE_2, pal)
-            }
+            // The page skeleton covers this state.
+            .Loading => {}
             .Empty => {
                 let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
                 let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
@@ -176,33 +386,7 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
             .Failed { problem } => {
                 draw_section_error(mut v, pal, desktop.text.home_recent_failed_title(), problem, "recent_retry", desktop.Msg.Home(Msg.Reload))
             }
-            .Ready => {
-                let text_w = inner_w - design.ARTWORK_ROW_SIZE - design.SONG_DURATION_W - design.SONG_ROW_GAP * 3.0
-                let title_w = if text_w > 120.0 { text_w } else { 120.0 }
-                v.col("recent_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                    for i in 0..state.recent.len() {
-                        let item = state.recent[i]
-                        let playable = item.track.is_playable()
-                        design.song_row(
-                            mut v,
-                            "recent_${i}",
-                            design.SongRowSpec {
-                                title: item.track.name
-                                artist: item.track.artist_names
-                                label: item.label
-                                duration: item.duration
-                                show_artwork: true
-                                disabled: !playable
-                                artwork_image: item.image
-                                title_w
-                                artist_w: title_w
-                            },
-                            pal,
-                            .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
-                        )
-                    }
-                }
-            }
+            .Ready => draw_songs(state.recent, "recent", pal, inner_w, |i| desktop.Msg.Home(Msg.PlayRecent(i)), mut v)
         }
     }
 }
@@ -217,18 +401,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
     v.col("playlists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
         design.section_label(mut v, "heading", desktop.text.home_playlists_title(), design.SONG_ROW_PAD_X, pal)
         match state.playlists_status {
-            .Loading => {
-                v.row("playlists_loading_cards", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Start }) { mut v =>
-                    v.decorative()
-                    for i in 0..GRID_COLUMNS {
-                        v.col_ix(i, ui.Box { w: .Fixed { pt: 128.0 }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-                            v.decorative()
-                            design.skeleton(mut v, "cover", .Fixed { pt: 124.0 }, .Fixed { pt: 124.0 }, design.RADIUS_LG, pal)
-                            design.skeleton_lines(mut v, "lines", 2u64, design.SKELETON_LINE_H, design.SPACE_1, pal)
-                        }
-                    }
-                }
-            }
+            .Loading => {}
             .Empty => {
                 let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
                 let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
@@ -293,8 +466,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
-    needs { music.Catalog, music.Player, music.ArtworkStore } {
-    let _ = cmds
+    needs { music.Catalog, music.ArtworkStore } {
     match msg {
         .Page(page) => match page {
             .Entered { owner, route } => match route {
@@ -312,6 +484,9 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 state.active = false
                 state.recent_pending = false
                 state.playlists_pending = false
+                state.top_pending = false
+                state.artists_pending = false
+                state.lookups.clear()
                 desktop.shell.Outcome.none()
             }
             .Resized => desktop.shell.Outcome.none(),
@@ -337,11 +512,28 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             start_load(mut state, ctx.owner)
         }
         .PlayRecent(index) => {
-            if index >= state.recent.len() { return desktop.shell.Outcome.none() }
-            if !state.recent[index].track.is_playable() { return desktop.shell.Outcome.none() }
-            let uri = state.recent[index].track.uri.clone()
-            let _ = music.Player.play(ctx.owner, .Some(uri))
-            desktop.shell.Outcome.requested(1u64)
+            play_songs(state.recent, index, mut cmds)
+            desktop.shell.Outcome.none()
+        }
+        .PlayTop(index) => {
+            play_songs(state.top, index, mut cmds)
+            desktop.shell.Outcome.none()
+        }
+        .OpenTile(index) => {
+            if index < state.tiles.len() {
+                let route: desktop.shell.Route = match state.tiles[index].uri {
+                    .None => .LikedSongs
+                    .Some(uri) => if uri.kind() == .Album { .Album { uri: uri.clone() } } else { .Playlist { uri: uri.clone() } }
+                }
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(route)))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .OpenArtist(index) => {
+            if index < state.artists.len() {
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: state.artists[index].artist.uri.clone() })))
+            }
+            desktop.shell.Outcome.none()
         }
         .OpenPlaylist(index) => {
             if index < state.playlists.len() {
@@ -353,6 +545,17 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     }
 }
 
+/// Plays the song at `index` and then the rest of its column.
+priv fn play_songs(items: Vec<RecentItem>, index: u64, mut cmds: ui.Cmds<desktop.Msg>) {
+    if index >= items.len() || !items[index].track.is_playable() { return }
+    let uris: Vec<music.Uri> = []
+    for i in index..items.len() {
+        if items[i].track.is_playable() { uris.push(items[i].track.uri.clone()) }
+    }
+    let track = items[index].track.uri.clone()
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayFrom { start: music.PlayStart.Songs { uris }, track }))
+}
+
 priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Catalog } {
     state.owner = owner
     state.recent_status = .Loading
@@ -361,12 +564,21 @@ priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outc
     state.playlists.clear()
     state.recent_pending = true
     state.playlists_pending = true
+    state.top.clear()
+    state.top_pending = true
+    state.artists.clear()
+    state.artists_pending = true
+    state.tiles.clear()
+    state.plays.clear()
+    state.lookups.clear()
     let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: RECENT_LIMIT })
     let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: PLAYLISTS_LIMIT })
-    desktop.shell.Outcome.requested(2u64)
+    let _ = music.Catalog.top_tracks(owner, music.PageCursor { offset: 0u64, limit: SONGS_SHOWN })
+    let _ = music.Catalog.top_artists(owner, music.PageCursor { offset: 0u64, limit: ARTISTS_LIMIT })
+    desktop.shell.Outcome.requested(4u64)
 }
 
-priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome needs { music.ArtworkStore } {
+priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome needs { music.Catalog, music.ArtworkStore } {
     match ev {
         .RecentlyPlayed { outcome, .. } => {
             if !state.recent_pending { return desktop.shell.Outcome.none() }
@@ -375,26 +587,19 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                 .Ok(page) => {
                     let items: Vec<RecentItem> = []
                     let requests: u64 = 0u64
-                    for track in move page.items {
-                        let request: Option<music.RequestId> = .None
-                        match track.artwork.image_for(RECENT_ART_PX) {
-                            .Some(img) => {
-                                request = .Some(music.ArtworkStore.get(state.owner, img.url, RECENT_ART_PX))
-                                requests += 1u64
-                            }
-                            .None => {}
-                        }
-                        let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-                        let duration = music.format_duration(track.duration_ms)
-                        items.push(RecentItem { track, request, image: .None, label, duration })
+                    for play in page.items {
+                        if items.len() >= SONGS_SHOWN { break }
+                        if is_listed(items.view_of(), play.track) { continue }
+                        push_song(mut items, state.owner, play.track, mut requests)
                     }
+                    state.plays = page.items
                     state.recent = items
                     state.recent_status = if state.recent.is_empty() { .Empty } else { .Ready }
-                    desktop.shell.Outcome.requested(requests)
+                    desktop.shell.Outcome.requested(requests + settle_lists(mut state))
                 }
                 .Err(problem) => {
                     state.recent_status = .Failed { problem }
-                    desktop.shell.Outcome.none()
+                    desktop.shell.Outcome.requested(settle_lists(mut state))
                 }
             }
         }
@@ -419,29 +624,178 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                     }
                     state.playlists = items
                     state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
-                    desktop.shell.Outcome.requested(requests)
+                    desktop.shell.Outcome.requested(requests + settle_lists(mut state))
                 }
                 .Err(problem) => {
                     state.playlists_status = .Failed { problem }
-                    desktop.shell.Outcome.none()
+                    desktop.shell.Outcome.requested(settle_lists(mut state))
                 }
             }
+        }
+        .Playlist { request, outcome } => {
+            let found: Option<Lookup> = for i in 0..state.lookups.len() {
+                if state.lookups[i].request == request { break state.lookups.try_remove(i) }
+            } else { .None }
+            let .Some(lookup) = found else { return desktop.shell.Outcome.none() }
+            match outcome {
+                .Ok(playlist) => {
+                    if state.known.len() >= KNOWN_LISTS_MAX { let _ = state.known.try_remove(0u64) }
+                    state.known.push(playlist.clone())
+                }
+                // Other failures may pass, so only this one is remembered.
+                .Err(.NotFound { .. }) => state.unnamed.push(lookup.uri.clone())
+                .Err(_) => {}
+            }
+            desktop.shell.Outcome.requested(if state.lookups.is_empty() { build_tiles(mut state) } else { 0u64 })
+        }
+        .TopTracks { outcome, .. } => {
+            if !state.top_pending { return desktop.shell.Outcome.none() }
+            state.top_pending = false
+            let requests: u64 = 0u64
+            if outcome is .Ok(page) {
+                let items: Vec<RecentItem> = []
+                for track in page.items {
+                    if items.len() < SONGS_SHOWN { push_song(mut items, state.owner, track, mut requests) }
+                }
+                state.top = items
+            }
+            desktop.shell.Outcome.requested(requests)
+        }
+        .TopArtists { outcome, .. } => {
+            if !state.artists_pending { return desktop.shell.Outcome.none() }
+            state.artists_pending = false
+            let requests: u64 = 0u64
+            if outcome is .Ok(page) {
+                let items: Vec<ArtistItem> = []
+                for artist in page.items {
+                    let request = request_cover(state.owner, artist.artwork, PLAYLIST_ART_PX, mut requests)
+                    items.push(ArtistItem { artist: artist.clone(), request })
+                }
+                state.artists = items
+            }
+            desktop.shell.Outcome.requested(requests)
         }
         _ => desktop.shell.Outcome.none()
     }
 }
 
+priv fn request_cover(owner: music.OwnerId, artwork: music.Artwork, want_px: u64, mut requests: u64) -> Option<music.RequestId> needs { music.ArtworkStore } {
+    match artwork.image_for(want_px) {
+        .Some(img) => {
+            requests += 1u64
+            .Some(music.ArtworkStore.get(owner, img.url, want_px))
+        }
+        .None => .None
+    }
+}
+
+priv fn push_song(mut items: Vec<RecentItem>, owner: music.OwnerId, track: music.Track, mut requests: u64) needs { music.ArtworkStore } {
+    let request = request_cover(owner, track.artwork, RECENT_ART_PX, mut requests)
+    let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+    items.push(RecentItem { track: track.clone(), request, image: .None, label, duration: music.format_duration(track.duration_ms) })
+}
+
+priv fn in_uris(uris: [music.Uri], uri: music.Uri) -> bool {
+    for each in uris { if each == uri { return true } }
+    false
+}
+
+/// The name and cover of a playlist from the library or an earlier lookup.
+priv fn find_playlist(state: State, uri: music.Uri) -> Option<music.Playlist> {
+    for item in state.playlists { if item.playlist.uri == uri { return .Some(item.playlist.clone()) } }
+    for playlist in state.known { if playlist.uri == uri { return .Some(playlist.clone()) } }
+    .None
+}
+
+/// Runs once the recent plays and the library have settled. Spotify sends only the address of a
+/// played list, so the ones missing from the library are looked up before the shortcuts are built.
+priv fn settle_lists(mut state: State) -> u64 needs { music.Catalog, music.ArtworkStore } {
+    if state.recent_pending || state.playlists_pending { return 0u64 }
+    let seen: Vec<music.Uri> = []
+    for play in state.plays {
+        if seen.len() >= TILES_SHOWN { break }
+        if play.from is .Context(uri) {
+            if in_uris(seen.view_of(), uri) { continue }
+            seen.push(uri.clone())
+            if uri.kind() == .Playlist && find_playlist(state, uri) is .None && !in_uris(state.unnamed.view_of(), uri) {
+                state.lookups.push(Lookup { request: music.Catalog.playlist(state.owner, uri), uri: uri.clone() })
+            }
+        }
+    }
+    if state.lookups.is_empty() { build_tiles(mut state) } else { state.lookups.len() }
+}
+
+/// Builds the shortcuts: the lists behind the recent plays, newest first, then Liked Songs and
+/// the user's playlists until the rows are full. Returns the covers requested.
+priv fn build_tiles(mut state: State) -> u64 needs { music.ArtworkStore } {
+    let requests = 0u64
+    let tiles: Vec<Tile> = []
+    for play in state.plays {
+        if tiles.len() >= TILES_SHOWN { break }
+        match play.from {
+            .LikedSongs => add_tile(mut tiles, .None, desktop.text.library_liked_title(), music.Artwork {}, state.owner, mut requests)
+            .Context(uri) => match uri.kind() {
+                .Album => if play.track.album_name.len() > 0u64 {
+                    add_tile(mut tiles, .Some(uri.clone()), play.track.album_name, play.track.artwork, state.owner, mut requests)
+                }
+                .Playlist => if find_playlist(state, uri) is .Some(playlist) {
+                    add_tile(mut tiles, .Some(uri.clone()), playlist.name, playlist.artwork, state.owner, mut requests)
+                }
+                _ => {}
+            }
+            .Unknown => {}
+        }
+    }
+    if tiles.len() < TILES_SHOWN { add_tile(mut tiles, .None, desktop.text.library_liked_title(), music.Artwork {}, state.owner, mut requests) }
+    for item in state.playlists {
+        if tiles.len() >= TILES_SHOWN { break }
+        add_tile(mut tiles, .Some(item.playlist.uri.clone()), item.playlist.name, item.playlist.artwork, state.owner, mut requests)
+    }
+    state.tiles = tiles
+    requests
+}
+
+priv fn add_tile(mut tiles: Vec<Tile>, uri: Option<music.Uri>, title: str, artwork: music.Artwork, owner: music.OwnerId, mut requests: u64) needs { music.ArtworkStore } {
+    for tile in tiles { if tile.uri == uri { return } }
+    let request = request_cover(owner, artwork, TILE_ART_PX, mut requests)
+    tiles.push(Tile { uri: uri.clone(), title: title.clone(), request })
+}
+
+/// True when `items` already has this song. A single and its album version have different URIs and
+/// covers but read as the same row twice, so the name and artists decide too.
+priv fn is_listed(items: [RecentItem], track: music.Track) -> bool {
+    for item in items {
+        if item.track.uri == track.uri { return true }
+        if item.track.name == track.name && item.track.artist_names == track.artist_names { return true }
+    }
+    false
+}
+
+/// Adds every image this page can still draw to `out`.
+pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    for item in state.recent {
+        if item.image is .Some(image) { out.push(image) }
+    }
+    for item in state.playlists {
+        if item.image is .Some(image) { out.push(image) }
+    }
+    for item in state.top {
+        if item.image is .Some(image) { out.push(image) }
+    }
+    for item in state.artists {
+        if item.image is .Some(image) { out.push(image) }
+    }
+    for tile in state.tiles {
+        if tile.image is .Some(image) { out.push(image) }
+    }
+}
+
 priv fn on_image(mut state: State, ready: desktop.shell.ImageReady) {
-    for i in 0..state.recent.len() {
-        match state.recent[i].request {
-            .Some(req) => if req == ready.request { state.recent[i].image = .Some(ready.image) }
-            .None => {}
-        }
-    }
-    for i in 0..state.playlists.len() {
-        match state.playlists[i].request {
-            .Some(req) => if req == ready.request { state.playlists[i].image = .Some(ready.image) }
-            .None => {}
-        }
-    }
+    let hit = Option.Some(ready.request)
+    let image = Option.Some(ready.image)
+    for item in mut state.recent { if item.request == hit { item.image = image } }
+    for item in mut state.playlists { if item.request == hit { item.image = image } }
+    for item in mut state.top { if item.request == hit { item.image = image } }
+    for item in mut state.artists { if item.request == hit { item.image = image } }
+    for tile in mut state.tiles { if tile.request == hit { tile.image = image } }
 }

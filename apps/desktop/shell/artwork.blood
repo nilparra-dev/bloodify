@@ -6,7 +6,8 @@ namespace desktop.shell
 /// holds every cover one page can ask for: they may all arrive before the window's next upload.
 pub const MAX_PENDING_UPLOADS: u64 = 128
 
-/// Most uploaded images kept alive at once. The least recently used image is released first.
+/// Uploaded images kept alive at once, unless the screens need more. The least recently used image
+/// that no screen draws is released first.
 pub const MAX_UPLOADED_IMAGES: u64 = 128
 
 /// Identifies one uploaded image: the artwork URL and the pixel size it was decoded at.
@@ -79,25 +80,44 @@ pub fn ImageRegistry.find(mut r: ImageRegistry, url: str, width: u32, height: u3
     .None
 }
 
-/// Records a newly uploaded image under `key`. Callers check [[ImageRegistry.find]] first.
-/// Returns the least recently used image id that had to be evicted when the registry was full,
-/// for the caller to release.
-pub fn ImageRegistry.insert(mut r: ImageRegistry, move key: ImageKey, image: ui.ImageId) -> Option<ui.ImageId> {
-    let evicted: Option<ui.ImageId> = .None
-    if r.entries.len() >= MAX_UPLOADED_IMAGES {
-        let oldest = 0u64
-        let i: u64 = 1u64
-        while i < r.entries.len() {
-            if r.entries[i].stamp < r.entries[oldest].stamp { oldest = i }
-            i += 1u64
-        }
-        if r.entries.try_remove(oldest) is .Some(old) {
-            evicted = .Some(old.image)
-        }
-    }
+/// Records a newly uploaded image under `key`. Callers check [[ImageRegistry.find]] first and
+/// call [[ImageRegistry.trim]] once the new images have reached the features.
+pub fn ImageRegistry.insert(mut r: ImageRegistry, move key: ImageKey, image: ui.ImageId) {
     r.tick += 1u64
     r.entries.push(ImageEntry { key: move key, image, stamp: r.tick })
-    evicted
+}
+
+/// True when [[ImageRegistry.trim]] has something to do.
+pub fn ImageRegistry.is_over_limit(r: ImageRegistry) -> bool {
+    r.entries.len() > MAX_UPLOADED_IMAGES
+}
+
+/// Drops the least recently used images past [[MAX_UPLOADED_IMAGES]] and returns them for the
+/// caller to release. An image in `in_use` always stays, even over the limit: the window reuses a
+/// released id for the next upload, so a screen still drawing it would show another song's cover.
+pub fn ImageRegistry.trim(mut r: ImageRegistry, in_use: [ui.ImageId]) -> Vec<ui.ImageId> {
+    let dropped: Vec<ui.ImageId> = []
+    while r.is_over_limit() {
+        let oldest: Option<u64> = .None
+        for i in 0..r.entries.len() {
+            if holds(in_use, r.entries[i].image) { continue }
+            match oldest {
+                .Some(best) => if r.entries[i].stamp < r.entries[best].stamp { oldest = .Some(i) }
+                .None => oldest = .Some(i)
+            }
+        }
+        let index = match oldest {
+            .Some(i) => i
+            .None => break
+        }
+        if r.entries.try_remove(index) is .Some(old) { dropped.push(old.image) }
+    }
+    dropped
+}
+
+priv fn holds(images: [ui.ImageId], image: ui.ImageId) -> bool {
+    for each in images { if each == image { return true } }
+    false
 }
 
 /// Empties the registry and returns every image id so the caller can release them on the window.

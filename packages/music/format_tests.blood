@@ -60,3 +60,10 @@ test "playback position extrapolates from the last sync and stops when paused or
     assert music.PlayerSetup.Downloading { received_bytes: 25u64, total_bytes: 0u64 }.download_progress() is .None
     assert music.PlayerSetup.Ready.is_ready() && !music.PlayerSetup.NeedsKey.is_ready()
 }
+
+test "list lengths and days read as text and bad days are empty" {
+    assert music.format_total(3_377_000u64) == "56 min"
+    assert music.format_total(35_040_000u64) == "9 h 44 min"
+    assert music.format_day("2024-04-03") == "3 Apr 2024"
+    assert music.format_day("2024-13-03") == "" && music.format_day("") == "" && music.format_day("yesterday!") == ""
+}

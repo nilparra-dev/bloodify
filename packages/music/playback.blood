@@ -34,6 +34,17 @@ pub struct AvailableActions {
     pub deactivate: bool = false
 }
 
+/// A Spotify Connect device the user can play on.
+@derive(Eq, Show)
+pub struct Device {
+    pub id: str
+    pub name: str
+    /// True on the device that is playing, or that played last.
+    pub active: bool = false
+    /// False when Spotify refuses commands for it.
+    pub controllable: bool = true
+}
+
 /// What the current item is playing within (an album, playlist or other context).
 @derive(Eq, Show)
 pub struct PlaybackContext {

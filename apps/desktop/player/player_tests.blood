@@ -413,3 +413,19 @@ priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.
     desktop.shell.update(mut s, move msg, mut cmds)
     cmds
 }
+
+test "the device list opens over the bar, moves playback and closes" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.ToggleDevices))
+        assert app.player.devices_open && app.player.devices.len() == 3u64
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let item = ui.key("root").child("devices_menu").child("layer").child("panel").child("item_1").child("action")
+        assert scene.a11y.speak(item).contains(app.player.devices[1].name)
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.PickDevice(1u64)))
+        assert !app.player.devices_open && app.player.notice is .None
+    }
+}
