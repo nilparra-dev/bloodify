@@ -82,7 +82,7 @@ pub fn retry_after_ms(headers: Vec<music.HttpHeader>, now_wall_ms: u64) -> u64 {
     let value = header_value(headers, "retry-after")
     if value.len() == 0u64 { return 0u64 }
     if is_digits(value) {
-        let seconds: u64 = std.num.parse_u64(value) ?? 0u64
+        let seconds: u64 = std.num.parse_u64(value) ?? std.u64.MAX
         if seconds > std.u64.MAX / 1000u64 { return std.u64.MAX }
         return seconds * 1000u64
     }

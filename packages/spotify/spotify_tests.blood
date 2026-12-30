@@ -337,6 +337,8 @@ test "HTTP status mapping covers 401, 403, 404, 429, 5xx and transport failures"
     match retry_after_ms(retry_lower, 0u64) {
         n => assert n == 250000u64
     }
+    let retry_huge: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "999999999999999999999999999" }]
+    assert retry_after_ms(retry_huge, 0u64) == std.u64.MAX
     let date_header: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "Wed, 21 Oct 2015 07:28:00 GMT" }]
     let target_ms = parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT")
     match target_ms {
