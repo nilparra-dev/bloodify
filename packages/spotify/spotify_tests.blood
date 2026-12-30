@@ -473,6 +473,17 @@ test "live layer joins duplicate pages and loads and clears the stored session" 
                 }
             }
             assert request_count(state) == 1u64
+            // A 404 on playlist items is confirmed against the playlist summary; a network failure
+            // there must stay Offline instead of turning into NotFound.
+            script(state, test_reply(404u16, "{\"error\":{\"status\":404}}"))
+            script(state, test_fail(music.Problem.Offline { detail: "summary offline" }))
+            let _ = music.Catalog.playlist_tracks(owner, music.Uri.trusted(.Playlist, "gone"), cursor)
+            let missing = test_spin_catalog(1u64)
+            assert missing.len() == 1u64
+            match missing[0] {
+                .PlaylistTracks { outcome, .. } => assert outcome is .Err(.Offline { .. })
+                _ => assert false
+            }
             let _signout = music.Account.sign_out(owner)
             let out_events = test_spin_account(1u64)
             assert out_events.len() == 1u64

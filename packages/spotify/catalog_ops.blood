@@ -289,7 +289,7 @@ priv fn job_playlist_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cur
                     let summary = match api_get(mut ctx, ticket, check_url) {
                         .Ok(r) => r
                         .Cancelled => fail CallErr.Cancelled
-                        .Problem(_) => fail CallErr.Problem(music.Problem.NotFound { detail: "playlist not found" })
+                        .Problem(problem) => fail CallErr.Problem(problem)
                     }
                     let uid = current_user_id(ctx.state)
                     match parse_playlist_detail(summary.body.view_of(), uid) {
