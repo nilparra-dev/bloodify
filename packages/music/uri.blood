@@ -42,25 +42,29 @@ pub fn Uri.parse(text: str) -> Option<Uri> {
     .Some(Uri { kind_: kind, id_text: id.clone(), raw_text: text.clone() })
 }
 
-/// Builds a URI from a kind and an id, rejecting an id [[Uri.parse]] would reject.
-pub fn Uri.from_parts(kind: UriKind, id: str) -> Option<Uri> {
-    if !valid_uri_id(id) { return .None }
-    let prefix = match kind {
+/// The `spotify:<kind>:` prefix for a URI kind.
+priv fn uri_prefix(kind: UriKind) -> str {
+    match kind {
         .Track => "spotify:track:"
         .Album => "spotify:album:"
         .Artist => "spotify:artist:"
         .Playlist => "spotify:playlist:"
     }
+}
+
+/// Builds a URI from a kind and an id, rejecting an id [[Uri.parse]] would reject.
+pub fn Uri.from_parts(kind: UriKind, id: str) -> Option<Uri> {
+    if !valid_uri_id(id) { return .None }
+    let prefix = uri_prefix(kind)
     .Some(Uri { kind_: kind, id_text: id.clone(), raw_text: "${prefix}${id}" })
 }
 
 /// Builds a URI for an id the program generated itself (demo data, fixed ids). Traps on a bad
 /// id, which is a bug in the caller; text from users or the network goes through [[Uri.parse]].
 pub fn Uri.trusted(kind: UriKind, id: str) -> Uri {
-    match Uri.from_parts(kind, id) {
-        .Some(u) => u
-        .None => Uri { kind_: kind, id_text: "invalid", raw_text: "spotify:track:invalid" }
-    }
+    assert valid_uri_id(id)
+    let prefix = uri_prefix(kind)
+    Uri { kind_: kind, id_text: id.clone(), raw_text: "${prefix}${id}" }
 }
 
 /// The id inside a URI. Returns `.None` when `id` is not acceptable as a Spotify id.
