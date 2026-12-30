@@ -218,9 +218,9 @@ priv fn observe_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) {
 /// Routes one answer by its owner: the shell owner reaches shell state and the chrome features,
 /// the current page owner and ownerless player snapshots reach the routed pages, and everything
 /// else is a late answer that is dropped. Only tagged answers complete tracked requests.
-priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
+priv fn route_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
-    observe_answer(mut app, answer.clone())
+    observe_answer(mut app, answer)
     let page_owner = app.nav.owner
     let me = app.background.shell_owner
     let media_request = app.media.artwork_request
@@ -228,22 +228,34 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
         .Some(request) => {
             app.background.complete(request)
             if request.owner == me {
-                if media_request != .Some(request) {
-                    queue_artwork_upload(mut app, answer.clone())
+                let forwarded = feature_copy(answer)
+                let is_artwork = match answer {
+                    .ArtworkStore(.Ready { .. }) => true
+                    _ => false
                 }
-                apply_shell_answer(mut app, answer.clone(), mut cmds)
-                send_chrome(mut cmds, answer)
+                if is_artwork {
+                    if media_request == .Some(request) {
+                        apply_shell_answer(mut app, move answer, mut cmds)
+                    } else {
+                        queue_artwork_upload(mut app, move answer)
+                    }
+                } else {
+                    apply_shell_answer(mut app, move answer, mut cmds)
+                }
+                send_chrome(mut cmds, move forwarded)
             } else if request.owner == page_owner {
-                queue_artwork_upload(mut app, answer.clone())
-                send_pages(mut cmds, PageMsg.Answer(answer.clone()))
+                let forwarded = feature_copy(answer)
+                queue_artwork_upload(mut app, move answer)
+                send_pages(mut cmds, move PageMsg.Answer(forwarded))
             } else {
                 let _ = answer
             }
         }
         .None => match answer {
             .Player(ev) => {
-                send_chrome(mut cmds, ServiceAnswer.Player(ev.clone()))
-                send_pages(mut cmds, PageMsg.Answer(ServiceAnswer.Player(ev.clone())))
+                let forwarded = ServiceAnswer.Player(ev.clone())
+                send_chrome(mut cmds, move forwarded)
+                send_pages(mut cmds, move PageMsg.Answer(ServiceAnswer.Player(ev)))
             }
             .Account(ev) => match ev.outcome {
                 .Ok(session) => apply_session(mut app, session, mut cmds),
@@ -253,6 +265,19 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
         }
     }
     sync_integration(mut app, mut cmds)
+}
+
+/// A lightweight copy for pages and chrome features, which only read an artwork answer's request
+/// and success or failure. The decoded pixels stay with the upload or media controls.
+priv fn feature_copy(answer: ServiceAnswer) -> ServiceAnswer {
+    match answer {
+        .ArtworkStore(.Ready { request, outcome: .Ok(_), .. }) => ServiceAnswer.ArtworkStore(.Ready {
+            request
+            url: ""
+            outcome: .Ok(music.ArtworkBitmap { url: "", width: 0u32, height: 0u32, pixels: [] })
+        }),
+        _ => answer.clone()
+    }
 }
 
 /// Copies a decoded artwork bitmap into the bounded upload queue. The shell uploads it after the
@@ -359,27 +384,27 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
     }
 }
 
-priv fn send_chrome(mut cmds: ui.Cmds<desktop.Msg>, answer: ServiceAnswer) {
+priv fn send_chrome(mut cmds: ui.Cmds<desktop.Msg>, move answer: ServiceAnswer) {
     cmds.send(desktop.Msg.Player(desktop.player.Msg.Service(answer.clone())))
     cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Service(answer.clone())))
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Service(answer.clone())))
-    cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Service(answer.clone())))
+    cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Service(answer)))
 }
 
 /// Sends `page` to every routed page feature.
-priv fn send_pages(mut cmds: ui.Cmds<desktop.Msg>, page: PageMsg) {
+priv fn send_pages(mut cmds: ui.Cmds<desktop.Msg>, move page: PageMsg) {
     cmds.send(desktop.Msg.Home(desktop.home.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Library(desktop.library.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Collection(desktop.collection.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Artist(desktop.artist.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Search(desktop.search.Msg.Page(page.clone())))
     cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Page(page.clone())))
-    cmds.send(desktop.Msg.Settings(desktop.settings.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Settings(desktop.settings.Msg.Page(page)))
 }
 
 /// Tells every routed page and chrome feature which window image answers `ready.request`.
 pub fn send_image_ready(mut cmds: ui.Cmds<desktop.Msg>, ready: ImageReady) {
-    send_pages(mut cmds, PageMsg.Image(ready))
+    send_pages(mut cmds, move PageMsg.Image(ready))
     cmds.send(desktop.Msg.Player(desktop.player.Msg.Image(ready)))
     cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Image(ready)))
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Image(ready)))
