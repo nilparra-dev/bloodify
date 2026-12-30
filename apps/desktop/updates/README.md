@@ -12,7 +12,7 @@ The folder is a chrome feature (`State`, `Msg`, `on`) plus a small transport ser
 | `transport.blood` | `Transport` service and `Transport.Live` layer: one bounded `music.Http` GET at a time, channel owned by the layer |
 | `model.blood` | Semantic version parsing and ordering, release feed and manifest parsing, URL allowlist, signature decoding, daily gate |
 | `store.blood` | Paths, bounded JSON files, atomic writes, pending marker validation |
-| `apply.blood` | `--update-probe`, `mark_healthy()`, startup apply, helper arguments, detached helper launch, cleanup/rollback plans and the PowerShell helper |
+| `apply.blood` | `--update-probe`, `mark_healthy()`, startup apply, helper arguments, detached helper launch and the PowerShell helper |
 | `public_key.blood` | 65-byte uncompressed SEC1 P-256 public key for update manifests |
 | `updates_tests.blood` | Headless tests with scripted transport and hashing layers, MemFs, a test clock and no process launch |
 
@@ -31,7 +31,8 @@ Tick (shell pump, once a day, live mode)
   -> check length and Hashing.sha256(installer) == manifest sha256
   -> write staging\Bloodify-Setup-<version>.exe and updates\pending.json
   -> on restart or next launch: verify staged file, launch detached helper, exit
-  -> helper: wait old pid, save rollback copy, silent install, launch --update-probe, wait healthy marker or exit 0
+  -> helper: wait old pid, recheck staged SHA-256, save rollback copy, silent install, launch --update-probe,
+             wait for healthy marker with the new version
      healthy -> promote installer backup, clear markers/backups/script, open app
      failed  -> rerun previous installer or restore previous exe, clear pending marker, relaunch app
 ```
@@ -87,18 +88,19 @@ Everything is under `%LOCALAPPDATA%\Bloodify`:
 
 ## Applying and rollback
 
-`apply_pending_on_startup()` runs before the window opens. It validates the pending marker, rechecks the staged file's size and SHA-256, writes the helper script and launches `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File updates\apply-update.ps1 ...` with `std.sys.spawn_io` and `detached: true`. It returns `.Some(0)` so main exits without opening the UI; the helper waits for the old process id, installs and opens the new app.
+`apply_pending_on_startup()` runs before the window opens. It returns `.None` at once when `pending.json` does not exist; otherwise it validates the pending marker, rechecks the staged file's size and SHA-256, writes the helper script and launches `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File updates\apply-update.ps1 ...` with `std.sys.spawn_io` and `detached: true`. It returns `.Some(0)` so main exits without opening the UI; the helper waits for the old process id, rechecks the staged installer's SHA-256 again before running it, installs and opens the new app.
 
 `Msg.ApplyNow` does the same for a running app when the latest playback snapshot is not `Playing`. While `Playing` it only moves to `Phase.Deferred`; the pending marker stays and the next launch applies it before playback starts. Soloist is stopped by the shell's normal quit path and is not otherwise touched.
 
 The helper:
 
 1. waits up to 20 s for the old process to exit;
-2. uses `updates\current-installer.exe` as the rollback installer when it exists, otherwise copies the running executable to `updates\backup\Bloodify.exe`;
-3. clears a stale `healthy.json` and runs the staged installer with `/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS`;
-4. starts `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe --update-probe` (falling back to the current executable path if missing) and waits up to 45 s for `healthy.json` with the new version or exit code 0;
-5. on health, copies the staged installer to `current-installer.exe`, writes `healthy` to `apply-result.json`, removes pending/healthy/backup/staged files and itself, and opens the installed app;
-6. on failure, stops the probe, reruns the previous installer silently (or restores the copied executable), writes `rolled_back`, clears pending/healthy/staged files, deletes itself and relaunches the restored app. `boot` turns that result into `Phase.RolledBack`.
+2. rechecks the staged installer's SHA-256 against the manifest; on mismatch it writes `failed`, clears pending/healthy/staged files and itself, and exits 1;
+3. uses `updates\current-installer.exe` as the rollback installer when it exists, otherwise copies the running executable to `updates\backup\Bloodify.exe`;
+4. clears a stale `healthy.json` and runs the staged installer with `/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS`;
+5. starts `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe --update-probe` (falling back to the current executable path if missing) and waits up to 45 s for `healthy.json` whose `version` matches the new version. A probe that exits, even with code 0, does not count as healthy; after the marker appears, the probe exits or the deadline passes, the helper waits up to 5 s and stops the probe;
+6. on health, copies the staged installer to `current-installer.exe`, writes `healthy` to `apply-result.json`, removes pending/healthy/backup/staged files and itself, and opens the installed app;
+7. on failure, stops the probe, reruns the previous installer silently (or restores the copied executable), writes `rolled_back`, clears pending/healthy/staged files, deletes itself and relaunches the restored app. `boot` turns that result into `Phase.RolledBack`.
 
 The probe process writes `healthy.json` from `mark_healthy()` in `--update-probe` mode and returns 0 without opening a window. Main also calls `mark_healthy()` once after the first healthy normal launch turn.
 

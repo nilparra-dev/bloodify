@@ -54,9 +54,11 @@ and loopback HTTP.
   request header blob, 8 MiB request body, 16 MiB response cap (longer bodies truncate and set
   `truncated`), 300 s timeout cap, five redirects. Redirects keep the same method only for
   307/308, drop the body for 301/302/303, drop `Authorization`, `Proxy-Authorization` and
-  `Cookie` across origins, and fail closed on HTTPS to HTTP. WinHTTP uses the system proxy and
-  normal TLS verification; automatic logon, cookies and automatic redirects are off. Errors
-  carry no URL or header values.
+  `Cookie` across origins, fail closed on HTTPS to HTTP, and refuse a cross-origin hop that
+  still carries a body or a method other than GET or HEAD. `HttpRequest.allow_redirects` false
+  returns a 3xx response unchanged; the Soloist download uses that to stay on its allowlisted
+  host. WinHTTP uses the system proxy and normal TLS verification; automatic logon, cookies and
+  automatic redirects are off. Errors carry no URL or header values.
 - **Secrets.** Generic credentials in Credential Manager (`CredWriteW`, `CredReadW`,
   `CredDeleteW`), UTF-8 blob stored as the credential blob and UTF-8 target as `TargetName`.
   Targets are 1..512 UTF-8 bytes, secrets at most 2560 bytes. A missing read is `Ok(None)`, a
@@ -73,6 +75,8 @@ and loopback HTTP.
   queue (128 events / 512 KiB; backpressure slows pipe reads rather than growing memory).
   `stop` closes stdin, attempts `CTRL_BREAK_EVENT`, then terminates the job after 1.5 s; `kill`
   terminates the job immediately; closing the job handle on app exit kills the child tree.
+  Releasing a process record waits up to 2 s for its stdin writer thread to leave before
+  closing the stdin write handle and the other pipes, so a writer cannot race a closed handle.
 - **Archives.** Reads the zip as a regular file of at most 64 MiB and uses the first-party
   pure-Blood `zip` package for central-directory checks, CRC-32, size limits and ZIP64. Only
   the named entry is decoded, capped at `max_bytes` (and at most 64 MiB). Entry names outside

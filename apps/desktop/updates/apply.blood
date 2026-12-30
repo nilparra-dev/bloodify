@@ -2,7 +2,7 @@
 /// healthy. The orchestration runs in a detached PowerShell helper so it can outlive the app.
 namespace desktop.updates
 
-/// Seconds the helper waits for the new app's probe to write its health marker or exit 0.
+/// Seconds the helper waits for the new app's probe to write its health marker for the new version.
 pub const PROBE_TIMEOUT_SECONDS: u64 = 45u64
 
 /// The command-line flag a probe launch carries.
@@ -197,10 +197,10 @@ priv fn record_apply_failure(paths: UpdatePaths, marker: PendingMarker, detail: 
 
 /// The detached helper script. It is ASCII only and takes every path and version as an argument,
 /// so no path is ever interpolated into PowerShell code. It waits for the old process to exit,
-/// keeps a rollback copy, runs the staged installer silently, launches the new app with
-/// `--update-probe`, waits for the health marker or exit code 0, rolls back and relaunches on
-/// failure, clears markers and backup files on success, writes `apply-result.json`, and deletes
-/// itself.
+/// rechecks the staged installer's SHA-256, keeps a rollback copy, runs the staged installer
+/// silently, launches the new app with `--update-probe`, waits for the health marker carrying
+/// the new version, rolls back and relaunches on failure, clears markers and backup files on
+/// success, writes `apply-result.json`, and deletes itself.
 priv fn helper_script() -> str {
     r#"param(
     [Parameter(Mandatory=$true)][string]$StagedInstaller,

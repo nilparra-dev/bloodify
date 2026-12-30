@@ -58,6 +58,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `scripts\toolchain.ps1` copies an installed Blood 0.0.26 or downloads the Windows archive from GitHub, verifies its SHA-256 (`99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb`), and extracts it into the gitignored `.toolchain\` folder. It then finds Clang 16 or newer and the Visual Studio C++ tools (through `vswhere` or the standard Visual Studio 2022 folders) and loads the vcvars64 environment so native linking works. It never installs a compiler or the C++ tools.
 
+`build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries; a normal run prints none.
+
 CI runs `scripts\check.ps1` on `windows-latest` for every push and pull request.
 
 ## Layout

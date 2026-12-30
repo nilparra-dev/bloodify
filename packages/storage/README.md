@@ -53,7 +53,11 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
   `ARTWORK_MAX_SOURCE_PIXELS` (16 million pixels).
 - The cache key is `want_px` + URL, so a bitmap is kept at the size being shown. Concurrent
   `get` calls for the same key share one job, one download and one decode; every waiter gets its
-  own `Ready` event.
+  own `Ready` event. One job accepts at most 32 waiters (`ARTWORK_MAX_WAITERS`) and the store
+  holds at most 256 jobs, queued events and pending `cache_info`/`clear_cache` operations
+  (`ARTWORK_QUEUE_LIMIT`); requests past those bounds are answered at once with
+  `Problem.Unexpected` (`too many requests share this artwork` or `the artwork store is busy`).
+- A cached `.art` file whose recorded width or height passes 4096 pixels is treated as corrupt.
 - The memory cache is LRU with a byte limit `ARTWORK_MEMORY_LIMIT_BYTES` (8 MiB, overridable in
   `ArtworkLimits`). The disk cache is LRU by file modification time, with its limit read from
   `Preferences.cache_limit_mb` in `settings.json` (falling back to `music.ARTWORK_DISK_LIMIT_BYTES`,
@@ -94,8 +98,9 @@ limit. Filesystem errors are ignored; logging never fails its caller.
 message to 400 bytes, replaces email addresses, URLs, tokens containing sensitive words
 (`token`, `secret`, `password`, `authorization`, `bearer`, `api_key`, `client_id`, `refresh`,
 `access_key`, `key`) and 24+ byte credential-shaped runs with `<redacted>`, and redacts the word
-after a sensitive word so `Bearer x` and `Authorization: x` cannot leak. Storage logs only short
-storage event messages; it never logs tokens, keys, emails, client secrets or listening history.
+after a sensitive word. Redaction keeps going through a sensitive scheme word, so
+`Authorization: Bearer x` hides both the scheme and the value. Storage logs only short storage
+event messages; it never logs tokens, keys, emails, client secrets or listening history.
 
 ## Threading model
 

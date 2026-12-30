@@ -6,7 +6,7 @@ Tokens, bundled fonts, icons and components for the Bloodify interface. It draws
 - `icons.blood`: outline icons drawn with `ui.canvas` at 16 and 20 px.
 - `components.blood`: buttons, text field, switch, segmented control, menu, dialog, tooltip, toast, scroll area, divider, empty state, error state and skeleton.
 - `music.blood`: artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator.
-- `design_tests.blood`: headless tests for token contrast, keyboard activation, switch state and the seek bar contract.
+- `design_tests.blood`: headless tests for token contrast, icons, keyboard activation and inert disabled controls, song row names and roles, and the seek bar contract.
 
 ```blood
 let pal = design.resolve(prefs.theme, windows_is_dark)
@@ -16,7 +16,7 @@ let pal = design.resolve(prefs.theme, windows_is_dark)
 
 ## Tokens
 
-`Palette` holds fourteen roles: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus` and `scrim`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `focus_ring(pal, radius)` returns the ring style.
+`Palette` holds fourteen roles: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus` and `scrim`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `focus_ring(pal, radius)` returns the ring style. `text_faint` is only for placeholders and disabled text; light `text_faint` is `#6e6e6e` (5.1:1 on white, 4.9:1 on the `#fafafa` backdrop). Rows that stay clickable and selectable, such as unplayable collection and library rows, use `text_muted` instead.
 
 Type uses Inter at sizes `TYPE_XS` (12), `TYPE_CONTROL` (13), `TYPE_BODY` (14), `TYPE_TITLE` (16), `TYPE_HEADING` (20) and `TYPE_DISPLAY` (28), with weights `WEIGHT_REGULAR` (440), `WEIGHT_MEDIUM` (530) and `WEIGHT_BOLD` (670). `font(size, weight)` and `font_aligned(size, weight, align)` pick Inter. `numbers_font(size)` is the only function that picks the numbers face behind the `font_numbers` token.
 
@@ -143,7 +143,7 @@ design.menu(
 )
 ```
 
-`MenuItem`: `label`, `shortcut` (visible hint only), `icon`, `disabled`. `placement` is `.Start` or `.End` for the top corner. The menu is a modal overlay with a transparent backdrop that closes on click. Escape closes it. Rows are buttons: enabled ones are focusable and `on_pick` gets the row index, disabled ones keep their name, `Button` role and `DISABLED` flag and ignore activation. The caller owns the open flag and returns focus to the trigger on close. `on_close` is cloned, so `Msg` must be `std.Clone`.
+`MenuItem`: `label`, `shortcut` (visible hint only), `icon`, `disabled`. `placement` is `.Start` or `.End` for the top corner. The menu is a modal overlay with a transparent backdrop that closes on click. Escape closes it. Rows are buttons: enabled ones are focusable and `on_pick` gets the row index, disabled ones keep their name, `Button` role and `DISABLED` flag and ignore activation. A row's focusable action is the `action` node under `<key>/layer/panel/item_<i>`. The caller owns the open flag, focuses a row when the menu opens and returns focus to the trigger on close. `on_close` is cloned, so `Msg` must be `std.Clone`.
 
 ### dialog
 
@@ -246,7 +246,9 @@ Decorative placeholder blocks in `raised_strong`. Excluded from the accessibilit
 let title = design.fit_text(mut v, long_name, design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), 220.0)
 ```
 
-Cuts a long string on a character boundary to fit `max_w` points, adding an ellipsis. Strings of 28 bytes or fewer return unchanged without measuring. Used inside the music components and available to screens.
+Cuts a long string on a character boundary to fit `max_w` points, adding an ellipsis. Strings of 28 bytes or fewer return unchanged without measuring.
+
+For hot rows that already cache their text, `design.fit_bytes(mut v, text, font, max_w)` returns the byte length of the fitting prefix (`text.len()` when nothing is cut, `design.FIT_NONE` when nothing fits) and `design.fitted_text_box(mut v, key, text, font, max_w, w, style)` draws the borrowed prefix plus an ellipsis without building a fitted string, so a redraw allocates nothing for the text.
 
 ## Music components
 
@@ -276,7 +278,7 @@ for i in at.first..at.end {
 }
 ```
 
-`SongRowSpec`: `title`, `artist`, `duration`, `index` (zero-based, drawn as `index + 1` when `show_index`), `show_artwork` (48 pt row when true, 36 pt when false), `playing`, `selected`, `disabled`, `artwork_image`, `title_w` and `artist_w` (zero means no cutting). A playing row shows `playing_indicator` in the index column and titles in `accent_text`. A disabled row is muted, marked `DISABLED` and ignores clicks. With `on_play` the row is a focusable button activated by click, Enter or Space. Its accessible name is "title, artist" or just the title. Pass `on_play` as `.None` for a static row.
+`SongRowSpec`: `title`, `artist`, `label`, `duration` (all borrowed `view str` fields, so callers can pass cached text without cloning), `index` (zero-based, drawn as `index + 1` when `show_index`), `show_artwork` (48 pt row when true, 36 pt when false), `playing`, `selected`, `disabled`, `artwork_image`, `title_w` and `artist_w` (zero means no cutting). `label` is a prepared accessible name; when empty the row names itself from "title, artist" or just the title. Every row, static or clickable, carries that name. A playing row shows `playing_indicator` in the index column and titles in `accent_text`. A disabled row uses `text_faint`, is marked `DISABLED` and ignores clicks. With `on_play` the row is a focusable button activated by click, Enter or Space; pass `on_play` as `.None` for a static row. Lists that cache titles and labels per item use `fitted_text_box` through this component.
 
 ### collection_header
 
@@ -289,7 +291,7 @@ design.collection_header(
 )
 ```
 
-Large 8 pt-radius artwork beside the kind label, 28 pt title (a heading for screen readers), meta line and description. `artwork_size` defaults to `ARTWORK_HEADER_SIZE` (160).
+Large 8 pt-radius artwork beside the kind label, 28 pt title (a heading for screen readers), meta line and description. `CollectionHeaderSpec` takes borrowed `view str` fields (`title`, `kind`, `meta`, `description`), the title wraps in a filling text box instead of overflowing, and `artwork_size` defaults to `ARTWORK_HEADER_SIZE` (160).
 
 ### sidebar_item
 
