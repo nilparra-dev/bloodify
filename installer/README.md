@@ -4,7 +4,7 @@
 
 ## Build
 
-Requirements: Windows 10 or 11 x64, the Blood 0.0.26 toolchain that `scripts\build.ps1` uses, Windows PowerShell 5.1 and Inno Setup 6. `ISCC.exe` is found through the `ISCC` environment variable, `PATH`, or the usual `%LOCALAPPDATA%\Programs\Inno Setup 6` and Program Files folders.
+Requirements: Windows 10 or 11 x64, the Blood 0.0.26 toolchain that `scripts\build.ps1` uses, Windows PowerShell 5.1 and Inno Setup 6 (tested with 6.7.3). `ISCC.exe` is found through the `ISCC` environment variable, `PATH`, or the usual `%LOCALAPPDATA%\Programs\Inno Setup 6` and Program Files folders.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
