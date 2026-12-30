@@ -376,6 +376,52 @@ test "palette escape clears state, drops focus and cancels only its own request 
     }
 }
 
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    desktop.shell.draw(ui.app.MAIN, s, mut v)
+}
+
+priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg>
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    desktop.shell.update(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn shell_deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+test "palette overlay blocks playback keys and escape closes it" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.player.playback.status == .Paused
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
+        assert app.palette.open
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let panel = ui.key("root").child("palette").child("palette_center").child("palette_panel")
+        assert scene.a11y.speak(panel).contains(desktop.text.palette_field_label())
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == .Paused
+        scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert !app.palette.open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == .Playing
+    }
+}
+
 test "palette commands dispatch desktop messages and service actions" {
     provide { music.memory.Demo } {
         let owner = music.new_owner()

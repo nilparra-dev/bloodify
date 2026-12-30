@@ -184,6 +184,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         v.col("palette_center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("palette_panel", ui.Box { w: .Fixed { pt: panel_w }, h: .Fixed { pt: PALETTE_H }, gap: design.SPACE_3, style: panel }) { mut v =>
                 v.describe_dialog()
+                v.describe_label(desktop.text.palette_field_label())
                 design.text_field(mut v, "field", desktop.text.palette_field_label(), state.query, pal, false, |move text| desktop.Msg.Palette(Msg.Typed(text)))
                 v.on_key(ui.KeyIn.Up, ui.Mods {}, desktop.Msg.Palette(Msg.Up))
                 v.on_key(ui.KeyIn.Down, ui.Mods {}, desktop.Msg.Palette(Msg.Down))
@@ -228,8 +229,10 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
 
                 v.row("hints", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
                     let available = panel_w - design.SPACE_4 * 2.0
-                    let hints = design.fit_text(mut v, desktop.text.palette_hints(), hint_font, available)
+                    let full_hints = desktop.text.palette_hints()
+                    let hints = design.fit_text(mut v, full_hints, hint_font, available)
                     v.text("hints_text", hints, hint_st)
+                    v.describe_label(full_hints)
                 }
             }
         }
