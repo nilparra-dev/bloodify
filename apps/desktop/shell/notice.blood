@@ -1,0 +1,74 @@
+/// Shell-owned app-wide notices: offline, session expired, player stopped and the account
+/// notices that lead back to Setup. Answers feed this model; the banner is drawn once by the
+/// shell above the page.
+namespace desktop.shell
+
+/// The one banner the shell can show at a time, in priority order.
+@derive(Copy, Eq, Show)
+pub enum NoticeKind {
+    Offline
+    SessionExpired
+    PlayerStopped
+    SetupRequired
+    SignedOut
+    SigningIn
+}
+
+/// Failure flags gathered from service answers. Each clears itself when a later answer shows
+/// the service recovered.
+@derive(Copy, Eq, Show)
+pub struct Notices {
+    pub offline: bool = false
+    pub session_expired: bool = false
+    pub player_stopped: bool = false
+}
+
+pub fn Notices.new() -> Notices {
+    Notices {}
+}
+
+/// Records a service failure. Transient or permanent service errors other than offline and an
+/// expired session are shown by the page that asked.
+pub fn Notices.problem(mut n: Notices, p: music.Problem) {
+    match p {
+        .Offline { .. } => n.offline = true
+        .SessionExpired => n.session_expired = true
+        .RateLimited { .. } => {}
+        .NotAllowed { .. } => {}
+        .NotFound { .. } => {}
+        .Unexpected { .. } => {}
+    }
+}
+
+/// Any successful tagged answer proves the connection works and clears the offline notice.
+pub fn Notices.succeeded(mut n: Notices) {
+    n.offline = false
+}
+
+/// Applies a session transition: an active session clears the expired notice; an expired
+/// session raises it.
+pub fn Notices.session(mut n: Notices, session: music.Session) {
+    match session {
+        .Active { .. } => n.session_expired = false
+        .Expired => n.session_expired = true
+        _ => {}
+    }
+}
+
+/// Applies a player setup snapshot. Failed and expired builds raise the stopped notice; the
+/// snapshot clearing back to ready or starting clears it.
+pub fn Notices.player_setup(mut n: Notices, setup: music.PlayerSetup) {
+    match setup {
+        .Failed { .. } | .BuildExpired => n.player_stopped = true
+        .Ready | .Starting | .Downloading { .. } | .NeedsPairing { .. } | .NeedsKey | .NotInstalled => n.player_stopped = false
+    }
+}
+
+/// A connection failure reported by the player layer.
+pub fn Notices.player_failed(mut n: Notices, problem: music.Problem) {
+    n.player_stopped = true
+    match problem {
+        .Offline { .. } => n.offline = true
+        _ => {}
+    }
+}

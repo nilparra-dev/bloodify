@@ -32,5 +32,11 @@ pub enum ShellMsg {
     OpenPalette
     /// An artwork bitmap was uploaded or reused; tell every feature its image id.
     ImageUploaded(desktop.shell.ImageReady)
+    /// Retry the action behind the current notice.
+    Retry
+    /// The Settings page saved new preferences; the shell applies them at once.
+    PreferencesChanged(music.Preferences)
+    /// The Settings page changed the account session; the shell follows the new state.
+    SessionChanged(music.Session)
     Quit
 }

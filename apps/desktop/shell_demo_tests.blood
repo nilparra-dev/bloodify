@@ -1,7 +1,7 @@
 namespace desktop.tests
 
 /// Delivers `msg` and every message the shell sends while handling it, in order.
-priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
     let queue = std.VecDeque.new<desktop.Msg>()
     queue.push_back(move msg)
     while queue.pop_front() is .Some(m) {
@@ -15,7 +15,7 @@ priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music
 }
 
 test "demo opens the 10,000-song playlist from the sidebar, pages ahead and draws only visible rows" {
-    provide { music.memory.Demo } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.sidebar.playlists.len() == 40u64
@@ -67,7 +67,7 @@ test "demo opens the 10,000-song playlist from the sidebar, pages ahead and draw
 }
 
 test "an ownerless player snapshot does not complete a pending request" {
-    provide { music.memory.Demo } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert !app.background.busy()
@@ -128,4 +128,224 @@ test "image uploads are bounded and reuse or evict by URL and pixel size" {
     assert registry.find("1", 64u32, 64u32) is .None
     assert registry.take_all().len() == desktop.shell.MAX_UPLOADED_IMAGES
     assert registry.find("0", 64u32, 64u32) is .None
+}
+
+/// Account layer that accepts requests and never answers, so startup can be observed before the
+/// account session arrives.
+priv layer HeldAccount: music.Account {
+    fn session(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let _ = client_id
+        music.new_request(owner)
+    }
+    fn sign_in(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let _ = client_id
+        music.new_request(owner)
+    }
+    fn sign_out(owner: music.OwnerId) -> music.RequestId {
+        music.new_request(owner)
+    }
+    fn cancel(owner: music.OwnerId) {
+        let _ = owner
+    }
+    fn cancel_request(id: music.RequestId) {
+        let _ = id
+    }
+    fn poll(max: u64) -> Vec<music.AccountEvent> {
+        let _ = max
+        Vec.new<music.AccountEvent>()
+    }
+}
+
+priv fn set_test_root(path: str) needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("LOCALAPPDATA", path)
+}
+
+test "live pump ticks while online or signing in and rests otherwise" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert desktop.shell.pump_interval_ms(app) is .None
+
+        app.live = true
+        app.player_setup = .Ready
+        app.session = .Active { account_id: "a", display_name: "A" }
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.LIVE_PUMP_INTERVAL_MS)
+
+        app.player_setup = .Failed { problem: .Offline { detail: "" } }
+        app.session = .SigningIn { url: "https://accounts.spotify.invalid/authorize" }
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.LIVE_PUMP_INTERVAL_MS)
+
+        app.session = .SignedOut
+        app.player_setup = .NeedsKey
+        assert desktop.shell.pump_interval_ms(app) is .None
+
+        let me = app.background.shell_owner
+        app.background.expect(me, 1u64)
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.PUMP_INTERVAL_MS)
+    }
+}
+
+test "notices rise from failures, clear on recovery and pick the next step" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        app.live = true
+        let owner = app.background.shell_owner
+
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Catalog(.Playlists {
+            request: music.new_request(owner)
+            outcome: .Err(.Offline { detail: "" })
+        }))
+        assert app.notices.offline
+        assert desktop.shell.current_notice(app) == .Some(.Offline)
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Catalog(.Playlists {
+            request: music.new_request(owner)
+            outcome: .Ok(music.Page<music.Playlist> {})
+        }))
+        assert !app.notices.offline
+
+        app.session = .Active { account_id: "a", display_name: "A" }
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Catalog(.Playlists {
+            request: music.new_request(owner)
+            outcome: .Err(.SessionExpired)
+        }))
+        assert app.notices.session_expired
+        assert desktop.shell.current_notice(app) == .Some(.SessionExpired)
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Account(music.AccountEvent {
+            request: .None
+            outcome: .Ok(.Active { account_id: "a", display_name: "A" })
+        }))
+        assert !app.notices.session_expired
+        assert desktop.shell.current_notice(app) is .None
+
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Player(.Setup { setup: .Failed { problem: .Unexpected { detail: "x" } } }))
+        assert app.notices.player_stopped
+        assert desktop.shell.current_notice(app) == .Some(.PlayerStopped)
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Player(.Setup { setup: .Ready }))
+        assert !app.notices.player_stopped
+        assert desktop.shell.current_notice(app) is .None
+
+        app.session = .NeedsClientId
+        app.preferences.setup_done = false
+        assert desktop.shell.current_notice(app) == .Some(.SetupRequired)
+        app.preferences.setup_done = true
+        assert desktop.shell.current_notice(app) == .Some(.SignedOut)
+    }
+}
+
+test "cached playlists show before the account session answers" {
+    provide {
+        HeldAccount,
+        music.memory.Catalog.Memory,
+        music.memory.Player.Memory,
+        music.memory.Settings.Memory,
+        music.memory.LibraryCache.Memory,
+        music.memory.ArtworkStore.Memory,
+        music.memory.Http.Memory,
+        music.memory.Secrets.Memory,
+        music.memory.Hashing.Memory,
+        music.memory.Processes.Memory,
+        music.memory.Archives.Memory,
+        music.memory.Desktop.Memory,
+        std.sys.MemFs,
+        std.sys.Env.Test,
+    } {
+        let app = desktop.shell.App.new()
+        app.live = true
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.sidebar.playlists.len() == 40u64
+        assert app.sidebar.from_cache
+        assert !app.sidebar.from_network
+        assert !app.session_known
+        assert !app.pages_entered
+        assert app.background.busy()
+    }
+}
+
+test "settings toggles save preferences and refresh the shell" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)))
+        assert app.nav.current == desktop.shell.Route.Settings
+        assert app.settings.status is .Ready
+        assert app.settings.session.is_active()
+        assert app.settings.cache_info is .Some(_)
+
+        assert app.preferences.close_to_tray
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.ToggleCloseToTray))
+        assert !app.preferences.close_to_tray
+        assert !app.settings.prefs.close_to_tray
+
+        assert app.preferences.theme == .FollowWindows
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.SetTheme(1u64)))
+        assert app.preferences.theme == .Light
+        assert app.settings.prefs.theme == .Light
+
+        assert !app.preferences.start_with_windows
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.ToggleStartWithWindows))
+        assert app.preferences.start_with_windows
+        assert app.settings.prefs.start_with_windows
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let nodes = scene.node_count()
+        assert nodes > 30u64 && nodes < 1400u64
+    }
+}
+
+test "signing out clears the shell session, library cache and account files" {
+    provide { music.memory.Demo, std.sys.SystemFs, std.sys.Env.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("desktop-signout")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        let lib = storage.library_cache_path()
+        let art_dir = storage.artwork_dir()
+        let art_file = std.path.join(art_dir, "cached.art")
+        let _ = std.sys.Fs.make_dir_all(art_dir)?
+        std.sys.Fs.write_atomic(lib, std.bytes.of_str("{}"))?
+        std.sys.Fs.write_atomic(art_file, std.bytes.of_str("art"))?
+
+        let app = desktop.shell.App.new()
+        app.live = true
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.session.is_active()
+        assert app.sidebar.playlists.len() == 40u64
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)))
+        assert app.settings.session.is_active()
+
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.SignOut))
+        assert app.session is .SignedOut
+        assert app.settings.session is .SignedOut
+        assert app.sidebar.playlists.is_empty()
+        assert !std.sys.Fs.exists(lib)?
+        assert !std.sys.Fs.exists(art_file)?
+    }
+}
+
+test "home loads recently played and playlists and plays a recent song" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.home.recent_status is .Ready
+        assert app.home.recent.len() == music.demo.RECENT_COUNT
+        assert app.home.playlists_status is .Ready
+        assert app.home.playlists.len() == 40u64
+        assert app.home.recent[0].image is .None
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let nodes = scene.node_count()
+        assert nodes > 40u64 && nodes < 2000u64
+
+        let first_uri = app.home.recent[0].track.uri.clone()
+        deliver(mut app, desktop.Msg.Home(desktop.home.Msg.PlayRecent(0u64)))
+        assert app.player.playback.status == .Playing
+        match app.player.playback.item {
+            .Some(track) => assert track.uri == first_uri,
+            .None => assert false
+        }
+    }
 }

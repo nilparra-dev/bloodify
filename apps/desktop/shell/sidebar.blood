@@ -1,15 +1,38 @@
 /// The sidebar: brand, Back and Forward, the fixed destinations and the playlist list.
 namespace desktop.shell
 
-/// Playlists shown in the sidebar. Loaded once at startup from the catalog.
+/// Playlists shown in the sidebar. Cached playlists are drawn first, then the catalog refresh
+/// replaces them.
 pub struct Sidebar {
     pub playlists: Vec<music.Playlist> = []
     pub loaded: bool = false
     pub failed: Option<music.Problem> = .None
+    /// True while the shown playlists came from the on-disk library cache.
+    pub from_cache: bool = false
+    /// True once a live catalog playlist answer replaced the cache.
+    pub from_network: bool = false
 }
 
 pub fn Sidebar.new() -> Sidebar {
     Sidebar {}
+}
+
+/// Empties the sidebar after sign-out.
+pub fn Sidebar.clear(mut sidebar: Sidebar) {
+    sidebar.playlists.clear()
+    sidebar.loaded = true
+    sidebar.failed = .None
+    sidebar.from_cache = false
+    sidebar.from_network = false
+}
+
+/// Shows cached playlists at once at startup. A live catalog answer already applied wins.
+pub fn Sidebar.apply_cache(mut sidebar: Sidebar, cache: music.CachedLibrary) {
+    if sidebar.from_network { return }
+    sidebar.playlists = cache.playlists.clone()
+    sidebar.loaded = true
+    sidebar.failed = .None
+    sidebar.from_cache = true
 }
 
 /// Applies a catalog answer addressed to the sidebar. Only playlist pages change it.
@@ -20,6 +43,8 @@ pub fn apply(mut sidebar: Sidebar, move ev: music.CatalogEvent) {
                 sidebar.playlists = page.items
                 sidebar.loaded = true
                 sidebar.failed = .None
+                sidebar.from_cache = false
+                sidebar.from_network = true
             }
             .Err(problem) => {
                 sidebar.loaded = true
@@ -71,17 +96,18 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
             v.button_styled("back", desktop.text.nav_back(), control, desktop.Msg.Shell(desktop.ShellMsg.Back))
             v.button_styled("forward", desktop.text.nav_forward(), control, desktop.Msg.Shell(desktop.ShellMsg.Forward))
         }
+        draw_spotify_logo(mut v, pal)
         nav_item(mut v, "nav_home", desktop.text.nav_home(), nav.current is .Home, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Home)))
         nav_item(mut v, "nav_search", desktop.text.nav_search(), nav.current is .Search, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Search)))
         nav_item(mut v, "nav_library", desktop.text.nav_library(), nav.current is .Library, normal_row, chosen_row, label, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Library)))
         v.row("playlists_head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_2) }) { mut v =>
             v.text("label", desktop.text.nav_playlists(), section)
         }
-        if !sidebar.loaded {
+        if !sidebar.loaded && sidebar.playlists.is_empty() {
             v.row("playlists_loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_loading(), hint)
             }
-        } else if sidebar.failed is .Some(_) {
+        } else if sidebar.failed is .Some(_) && sidebar.playlists.is_empty() {
             v.row("playlists_failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_failed(), hint)
             }
@@ -118,5 +144,27 @@ priv fn nav_item(mut v: ui.View<desktop.Msg>, key: str, text: str, selected: boo
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }) { mut v =>
         v.on_click(msg)
         v.text("label", text, label)
+    }
+}
+
+/// Full Spotify logo (mark and wordmark), at least 70 pt wide. The sidebar is never pure black
+/// or pure white, so the logo uses the one-colour version in the palette's text colour.
+priv fn draw_spotify_logo(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
+    let side: f32 = design.SPACE_6
+    let disc = v.style(ui.Style { corners: .Circle, bg: .Some(pal.text) })
+    let word = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    v.row("spotify_logo", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: side }, align: .Center, gap: design.SPACE_2 }) { mut v =>
+        v.stack("mark", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+            v.col("disc", ui.Box { w: .Fill, h: .Fill, style: disc }, |mut v| { v.decorative() })
+            v.canvas_static("waves", ui.Size { w: side, h: side }, |mut c| {
+                let ink = pal.backdrop
+                let st = ui.canvas.StrokeStyle { width: side * 0.085, ink, caps: ui.CAP_ROUND }
+                // Three curved bands, widest at the top, cut out of the solid disc.
+                c.quad_bezier(ui.canvas.Pt.new(side * 0.24, side * 0.38), ui.canvas.Pt.new(side * 0.5, side * 0.29), ui.canvas.Pt.new(side * 0.76, side * 0.4), st)
+                c.quad_bezier(ui.canvas.Pt.new(side * 0.3, side * 0.52), ui.canvas.Pt.new(side * 0.5, side * 0.45), ui.canvas.Pt.new(side * 0.7, side * 0.54), st)
+                c.quad_bezier(ui.canvas.Pt.new(side * 0.36, side * 0.66), ui.canvas.Pt.new(side * 0.51, side * 0.61), ui.canvas.Pt.new(side * 0.64, side * 0.68), st)
+            })
+        }
+        v.text("word", desktop.text.spotify_wordmark(), word)
     }
 }

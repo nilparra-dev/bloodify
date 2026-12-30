@@ -20,6 +20,9 @@ pub const PUMP_BATCH: u64 = 32
 /// Repeat interval of the wake timer while requests are in flight.
 pub const PUMP_INTERVAL_MS: i64 = 16
 
+/// Slower wake interval in live mode while the player is online or a sign-in is in progress.
+pub const LIVE_PUMP_INTERVAL_MS: i64 = 50
+
 /// Most tracked in-flight requests. Requests beyond this many outstanding ones do not keep the
 /// wake timer alive; that many pending calls already means something is stuck.
 pub const MAX_TRACKED_REQUESTS: u64 = 256
@@ -93,7 +96,7 @@ priv fn remove_at(mut list: Vec<music.OwnerId>, at: u64) {
 /// Drains every service queue once and routes each answer to whoever owns it. Returns true when
 /// a service filled its batch and another pump turn should follow.
 pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
     let more = false
 
     let catalog_events = music.Catalog.poll(PUMP_BATCH)
@@ -132,14 +135,81 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
         route_answer(mut app, ServiceAnswer.ArtworkStore(move ev), mut cmds)
     }
 
-    let _ = music.Desktop.poll_events(PUMP_BATCH)
+    let desktop_events = music.Desktop.poll_events(PUMP_BATCH)
+    if desktop_events.len() == PUMP_BATCH { more = true }
     more
+}
+
+/// Updates the shell's notice model, player setup and session flags from every answer, tagged
+/// or not, before the answer is routed. Successful tagged answers clear the offline notice.
+pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
+    match answer {
+        .Catalog(ev) => match ev {
+            .Playlists { outcome, .. } => observe_outcome(mut app, outcome)
+            .LikedSongs { outcome, .. } => observe_outcome(mut app, outcome)
+            .SavedAlbums { outcome, .. } => observe_outcome(mut app, outcome)
+            .FollowedArtists { outcome, .. } => observe_outcome(mut app, outcome)
+            .RecentlyPlayed { outcome, .. } => observe_outcome(mut app, outcome)
+            .Playlist { outcome, .. } => observe_outcome(mut app, outcome)
+            .PlaylistTracks { outcome, .. } => observe_outcome(mut app, outcome)
+            .Album { outcome, .. } => observe_outcome(mut app, outcome)
+            .AlbumTracks { outcome, .. } => observe_outcome(mut app, outcome)
+            .Artist { outcome, .. } => observe_outcome(mut app, outcome)
+            .ArtistAlbums { outcome, .. } => observe_outcome(mut app, outcome)
+            .Search { outcome, .. } => observe_outcome(mut app, outcome)
+            .TrackSaved { outcome, .. } => observe_outcome(mut app, outcome)
+            .AlbumSaved { outcome, .. } => observe_outcome(mut app, outcome)
+            .ArtistFollowed { outcome, .. } => observe_outcome(mut app, outcome)
+            .LibraryContains { outcome, .. } => observe_outcome(mut app, outcome)
+            .PlaylistCreated { outcome, .. } => observe_outcome(mut app, outcome)
+            .PlaylistChanged { outcome, .. } => observe_outcome(mut app, outcome)
+        }
+        .Account(ev) => match ev.outcome {
+            .Ok(session) => {
+                app.notices.session(session)
+                app.notices.succeeded()
+            }
+            .Err(problem) => app.notice_problem(problem)
+        }
+        .Player(ev) => match ev {
+            .Setup { setup } => {
+                app.player_setup = setup.clone()
+                app.notices.player_setup(setup)
+            }
+            .Failed { problem } => app.notices.player_failed(problem)
+            .Command { outcome, .. } => observe_outcome(mut app, outcome)
+            .Playback { .. } | .Queue { .. } => {}
+        }
+        .Settings(ev) => match ev {
+            .Loaded { outcome, .. } => observe_outcome(mut app, outcome)
+            .Saved { outcome, .. } => observe_outcome(mut app, outcome)
+        }
+        .LibraryCache(ev) => match ev {
+            .Loaded { outcome, .. } => observe_outcome(mut app, outcome)
+            .Stored { outcome, .. } => observe_outcome(mut app, outcome)
+            .Cleared { outcome, .. } => observe_outcome(mut app, outcome)
+        }
+        .ArtworkStore(ev) => match ev {
+            .Ready { outcome, .. } => observe_outcome(mut app, outcome)
+            .CacheInfo { outcome, .. } => observe_outcome(mut app, outcome)
+            .Cleared { outcome, .. } => observe_outcome(mut app, outcome)
+        }
+    }
+}
+
+priv fn observe_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) {
+    match outcome {
+        .Ok(_) => app.notices.succeeded()
+        .Err(problem) => app.notice_problem(problem)
+    }
 }
 
 /// Routes one answer by its owner: the shell owner reaches shell state and the chrome features,
 /// the current page owner and ownerless player snapshots reach the routed pages, and everything
 /// else is a late answer that is dropped. Only tagged answers complete tracked requests.
-priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>) {
+priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    observe_answer(mut app, answer.clone())
     let page_owner = app.nav.owner
     let me = app.background.shell_owner
     match ServiceAnswer.request(answer) {
@@ -147,7 +217,7 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
             app.background.complete(request)
             if request.owner == me {
                 queue_artwork_upload(mut app, answer.clone())
-                apply_shell_answer(mut app, answer.clone())
+                apply_shell_answer(mut app, answer.clone(), mut cmds)
                 send_chrome(mut cmds, answer)
             } else if request.owner == page_owner {
                 queue_artwork_upload(mut app, answer.clone())
@@ -162,7 +232,7 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
                 send_pages(mut cmds, PageMsg.Answer(ServiceAnswer.Player(ev.clone())))
             }
             .Account(ev) => match ev.outcome {
-                .Ok(session) => app.session = session.clone()
+                .Ok(session) => apply_session(mut app, session, mut cmds),
                 .Err(_) => {}
             }
             _ => {}
@@ -193,19 +263,69 @@ priv fn queue_artwork_upload(mut app: App, move answer: ServiceAnswer) {
     }
 }
 
-priv fn apply_shell_answer(mut app: App, answer: ServiceAnswer) {
-    match answer {
-        .Catalog(ev) => apply(mut app.sidebar, ev.clone())
+priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    match move answer {
+        .Catalog(ev) => {
+            let refreshed: Option<Vec<music.Playlist>> = match ev.clone() {
+                .Playlists { outcome, .. } => match outcome {
+                    .Ok(page) => .Some(page.items),
+                    .Err(_) => .None
+                }
+                _ => .None
+            }
+            apply(mut app.sidebar, move ev)
+            if refreshed is .Some(items) {
+                if app.session.is_active() {
+                    app.cached_base = music.CachedLibrary {
+                        playlists: items
+                        saved_albums: app.cached_base.saved_albums.clone()
+                        followed_artists: app.cached_base.followed_artists.clone()
+                        saved_at_ms: 0u64
+                        version: music.CACHE_VERSION
+                    }
+                    let me = app.background.shell_owner
+                    let _ = music.LibraryCache.store(me, app.cached_base.clone())
+                    shell_started(mut app, 1u64, mut cmds)
+                }
+            }
+        }
         .Account(ev) => match ev.outcome {
-            .Ok(session) => app.session = session.clone()
+            .Ok(session) => apply_session(mut app, session, mut cmds)
             .Err(_) => {}
         }
         .Settings(ev) => match ev {
+            .Loaded { outcome, .. } => {
+                match outcome {
+                    .Ok(prefs) => app.preferences = prefs.clone()
+                    .Err(_) => {}
+                }
+                app.windows_dark = music.Desktop.system_prefers_dark()
+                if !app.session_requested {
+                    app.session_requested = true
+                    let cid = app.preferences.client_id.clone()
+                    let me = app.background.shell_owner
+                    let _ = music.Account.session(me, cid)
+                    shell_started(mut app, 1u64, mut cmds)
+                }
+            }
+            .Saved { settings, .. } => {
+                app.preferences = settings.clone()
+                app.windows_dark = music.Desktop.system_prefers_dark()
+            }
+        }
+        .LibraryCache(ev) => match ev {
             .Loaded { outcome, .. } => match outcome {
-                .Ok(prefs) => app.preferences = prefs.clone()
+                .Ok(cached) => match cached {
+                    .Some(cache) => {
+                        app.sidebar.apply_cache(cache.clone())
+                        app.cached_base = cache.clone()
+                    }
+                    .None => {}
+                }
                 .Err(_) => {}
             }
-            .Saved { settings, .. } => app.preferences = settings.clone()
+            _ => {}
         }
         _ => {}
     }

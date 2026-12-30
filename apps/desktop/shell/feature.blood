@@ -10,6 +10,8 @@ pub struct Ctx {
     pub owner: music.OwnerId
     pub window_w: f32
     pub window_h: f32
+    /// True when the app runs on the live layers; false in `--demo` and headless demo tests.
+    pub live: bool = false
 }
 
 /// What a feature asks the shell to do after handling a message.

@@ -7,7 +7,7 @@ pub fn window_title() -> str {
     music.product.NAME.clone()
 }
 
-/// Printed on stderr when the app starts without `--demo`.
+/// Former stderr message for builds without live services; live mode now starts the app.
 pub fn need_demo() -> str {
     "Bloodify: live services are not connected yet. Run with --demo to open the demo library."
 }
@@ -110,3 +110,91 @@ pub fn setup_empty_body() -> str { "Sign in, add your Soloist key and choose thi
 pub fn settings_title() -> str { "Settings" }
 pub fn settings_empty_title() -> str { "Nothing to change yet" }
 pub fn settings_empty_body() -> str { "Theme, account and player settings live here." }
+
+pub fn settings_appearance() -> str { "Appearance" }
+pub fn settings_playback() -> str { "Playback" }
+pub fn settings_account() -> str { "Account" }
+pub fn settings_client_id() -> str { "Client ID" }
+pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
+pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID." }
+pub fn settings_client_id_saved() -> str { "Client ID saved." }
+pub fn settings_cache() -> str { "Cache" }
+pub fn settings_about() -> str { "About" }
+pub fn settings_saved() -> str { "Saved." }
+pub fn settings_loading() -> str { "Loading settings…" }
+pub fn settings_load_failed() -> str { "Settings could not be loaded." }
+pub fn settings_start_with_windows() -> str { "Start with Windows" }
+pub fn settings_close_to_tray() -> str { "Close to tray" }
+pub fn settings_clear_cache() -> str { "Clear cache" }
+pub fn settings_clearing() -> str { "Clearing…" }
+pub fn settings_cache_loading() -> str { "Reading cache size…" }
+pub fn settings_cache_cleared() -> str { "Cache cleared." }
+pub fn settings_cache_failed() -> str { "Cache size could not be read." }
+pub fn settings_cache_usage(bytes: u64, limit: u64) -> str {
+    "Using ${rounded_mb(bytes)} MB of ${rounded_mb(limit)} MB."
+}
+pub fn settings_version() -> str { "Version ${music.product.VERSION}" }
+pub fn settings_licences_title() -> str { "Third-party notices" }
+pub fn settings_licences_body() -> str {
+    "Bloodify bundles Inter and OpenMono under the SIL Open Font License 1.1 and uses the Blood ui, zip and image packages. Full notices ship in THIRD-PARTY-NOTICES.md."
+}
+
+priv fn rounded_mb(bytes: u64) -> u64 {
+    (bytes + 524_288u64) / 1_048_576u64
+}
+
+pub fn theme_dark() -> str { "Dark" }
+pub fn theme_light() -> str { "Light" }
+pub fn theme_follow_windows() -> str { "Follow Windows" }
+
+pub fn action_save() -> str { "Save" }
+pub fn action_sign_in() -> str { "Sign in" }
+pub fn action_sign_out() -> str { "Sign out" }
+pub fn action_open_setup() -> str { "Open Setup" }
+pub fn action_retry() -> str { "Retry" }
+pub fn action_try_again() -> str { "Try again" }
+
+pub fn session_line(session: music.Session) -> str {
+    match session {
+        .Active { display_name, account_id } => {
+            if display_name.len() > 0u64 { "Signed in as ${display_name}." } else { "Signed in as ${account_id}." }
+        }
+        .SigningIn { .. } => "Signing in. Finish in your browser."
+        .Expired => "Your session expired. Sign in again."
+        .SignedOut => "Signed out."
+        .NeedsClientId => "Enter your client ID to sign in."
+    }
+}
+
+pub fn player_setup_line(setup: music.PlayerSetup) -> str {
+    match setup {
+        .NotInstalled => "Soloist is not installed yet."
+        .Downloading { .. } => "Downloading Soloist…"
+        .NeedsKey => "Add your Soloist API key."
+        .NeedsPairing { device_name } => "Pick ${device_name} in the Spotify app to pair."
+        .Starting => "Starting Soloist…"
+        .Ready => "Soloist is ready."
+        .BuildExpired => "Your Soloist build expired. Download a fresh one."
+        .Failed { problem } => "Playback stopped: ${problem_line(problem)}"
+    }
+}
+
+// --- App-wide notices ---
+
+pub fn notice_offline() -> str { "No connection. Check your network and try again." }
+pub fn notice_session_expired() -> str { "Your Spotify session expired. Sign in again." }
+pub fn notice_player_stopped() -> str { "Playback stopped. Retry or open Setup." }
+pub fn notice_setup_required() -> str { "Finish setting up Spotify and playback." }
+pub fn notice_signed_out() -> str { "You are signed out. Sign in from Set Up Playback." }
+pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
+
+// --- Home additions ---
+
+pub fn home_recent_title() -> str { "Recently played" }
+pub fn home_playlists_title() -> str { "Your playlists" }
+pub fn home_recent_failed_title() -> str { "Recently played could not be loaded" }
+pub fn home_playlists_failed_title() -> str { "Playlists could not be loaded" }
+pub fn home_playlists_empty_title() -> str { "No playlists yet" }
+pub fn home_playlists_empty_body() -> str { "Playlists you create or follow show up here." }
+pub fn offline_title() -> str { "You're offline" }
+pub fn spotify_wordmark() -> str { "Spotify" }

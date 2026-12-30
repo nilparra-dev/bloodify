@@ -1,34 +1,418 @@
-/// Home: recently played and the user's playlists. An empty state until those are drawn here.
+/// Home: recently played songs and the user's playlists. No greeting; the cached shell library
+/// is already visible in the sidebar while this page loads.
 namespace desktop.home
 
+/// Recently played items requested per load.
+pub const RECENT_LIMIT: u64 = 20u64
+
+/// Playlists requested per load.
+pub const PLAYLISTS_LIMIT: u64 = 50u64
+
+/// Pixel size asked from the artwork store for recent song rows and playlist cards.
+const RECENT_ART_PX: u64 = 64u64
+const PLAYLIST_ART_PX: u64 = 160u64
+
+/// Cards per row on the playlist grid.
+const GRID_COLUMNS: u64 = 4u64
+
+/// The four states of one home section.
+@derive(Eq, Show)
+pub enum LoadState {
+    Loading
+    Ready
+    Empty
+    Failed { problem: music.Problem }
+}
+
+/// One recently played song with the artwork request it waits on.
+pub struct RecentItem {
+    pub track: music.Track
+    pub request: Option<music.RequestId> = .None
+    pub image: Option<ui.ImageId> = .None
+}
+
+/// One playlist card with the artwork request it waits on.
+pub struct PlaylistItem {
+    pub playlist: music.Playlist
+    pub request: Option<music.RequestId> = .None
+    pub image: Option<ui.ImageId> = .None
+}
+
 /// Home's state.
-@derive(Copy, Eq, Show)
-pub struct State {}
+pub struct State {
+    pub owner: music.OwnerId
+    pub active: bool
+    pub recent_status: LoadState
+    pub recent: Vec<RecentItem>
+    pub playlists_status: LoadState
+    pub playlists: Vec<PlaylistItem>
+    pub recent_pending: bool
+    pub playlists_pending: bool
+}
 
 /// Home's messages.
 @derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
+    PlayRecent(u64)
 }
 
 pub fn State.new() -> State {
-    State {}
+    State {
+        owner: music.new_owner()
+        active: false
+        recent_status: .Loading
+        recent: []
+        playlists_status: .Loading
+        playlists: []
+        recent_pending: false
+        playlists_pending: false
+    }
 }
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = state
-    desktop.shell.draw_empty_page("home", desktop.text.nav_home(), desktop.text.home_empty_title(), desktop.text.home_empty_body(), pal, screen, mut v)
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let inner_w = desktop.shell.panel_inner_w(screen.win_w)
+    v.col("home", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            v.text("title", desktop.text.nav_home(), title_style)
+        }
+        if state.recent_status is .Loading && state.playlists_status is .Loading {
+            draw_skeleton(mut v, pal, inner_w)
+        } else {
+            design.scroll_area(mut v, "home_scroll", design.SPACE_6, |mut v| {
+                v.col("home_body", ui.Box {
+                    w: .Fill
+                    h: .Hug
+                    gap: design.SPACE_6
+                    pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+                }) { mut v =>
+                    draw_recent_section(state, pal, inner_w, mut v)
+                    draw_playlists_section(state, pal, inner_w, mut v)
+                }
+            })
+        }
+    }
+}
+
+priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w: f32) {
+    let _ = inner_w
+    let card_w = 128.0
+    v.col("home_skeleton", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: design.SPACE_6
+        pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_2, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+    }) { mut v =>
+        v.decorative()
+        design.skeleton(mut v, "playlists_heading", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+        v.row("playlists_cards", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Start }) { mut v =>
+            v.decorative()
+            for i in 0..GRID_COLUMNS {
+                v.col_ix(i, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+                    v.decorative()
+                    design.skeleton(mut v, "cover", .Fixed { pt: card_w - design.SPACE_4 }, .Fixed { pt: card_w - design.SPACE_4 }, design.RADIUS_LG, pal)
+                    design.skeleton_lines(mut v, "lines", 2u64, design.SKELETON_LINE_H, design.SPACE_1, pal)
+                }
+            }
+        }
+        design.skeleton(mut v, "recent_heading", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+        v.col("recent_rows", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+            v.decorative()
+            for i in 0..4u64 {
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H } }) { mut v =>
+                    v.decorative()
+                    design.skeleton(mut v, "row", .Fill, .Fill, design.RADIUS_SM, pal)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_section_heading(mut v: ui.View<desktop.Msg>, pal: design.Palette, label: str) {
+    let st = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    v.row("heading", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+        v.text("label", label, st)
+    }
+}
+
+priv fn draw_section_error(mut v: ui.View<desktop.Msg>, pal: design.Palette, failed_title: str, problem: music.Problem, retry_key: str, move on_retry: desktop.Msg) {
+    let title = if problem is .Offline { desktop.text.offline_title() } else { failed_title }
+    let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.col("failed", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+        v.text("title", title, title_st)
+        v.text("body", desktop.text.problem_line(problem), body_st)
+        v.row("retry_row", ui.Box { h: .Hug, justify: .Start }) { mut v =>
+            design.button(mut v, retry_key, desktop.text.action_try_again(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, move on_retry)
+        }
+    }
+}
+
+priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+    v.col("recent_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        draw_section_heading(mut v, pal, desktop.text.home_recent_title())
+        match state.recent_status {
+            .Loading => {
+                design.skeleton_lines(mut v, "recent_loading", 3u64, design.SONG_ROW_NO_ART_H, design.SPACE_2, pal)
+            }
+            .Empty => {
+                let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+                let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+                v.col("recent_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+                    v.text("title", desktop.text.home_empty_title(), title_st)
+                    v.text("body", desktop.text.home_empty_body(), body_st)
+                }
+            }
+            .Failed { problem } => {
+                draw_section_error(mut v, pal, desktop.text.home_recent_failed_title(), problem, "recent_retry", desktop.Msg.Home(Msg.Reload))
+            }
+            .Ready => {
+                let text_w = if inner_w > 360.0 { inner_w - 220.0 } else { 120.0 }
+                let title_w = text_w * 0.55
+                let artist_w = text_w * 0.4
+                for i in 0..state.recent.len() {
+                    let track = state.recent[i].track.clone()
+                    let image = state.recent[i].image
+                    let playable = track.is_playable()
+                    design.song_row(
+                        mut v,
+                        "recent_${i}",
+                        design.SongRowSpec {
+                            title: track.name
+                            artist: track.artist_names
+                            duration: music.format_duration(track.duration_ms)
+                            show_artwork: true
+                            disabled: !playable
+                            artwork_image: image
+                            title_w
+                            artist_w
+                        },
+                        pal,
+                        .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+    v.col("playlists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
+        draw_section_heading(mut v, pal, desktop.text.home_playlists_title())
+        match state.playlists_status {
+            .Loading => {
+                v.row("playlists_loading_cards", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Start }) { mut v =>
+                    v.decorative()
+                    for i in 0..GRID_COLUMNS {
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: 128.0 }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+                            v.decorative()
+                            design.skeleton(mut v, "cover", .Fixed { pt: 124.0 }, .Fixed { pt: 124.0 }, design.RADIUS_LG, pal)
+                            design.skeleton_lines(mut v, "lines", 2u64, design.SKELETON_LINE_H, design.SPACE_1, pal)
+                        }
+                    }
+                }
+            }
+            .Empty => {
+                let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+                let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+                v.col("playlists_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+                    v.text("title", desktop.text.home_playlists_empty_title(), title_st)
+                    v.text("body", desktop.text.home_playlists_empty_body(), body_st)
+                }
+            }
+            .Failed { problem } => {
+                draw_section_error(mut v, pal, desktop.text.home_playlists_failed_title(), problem, "playlists_retry", desktop.Msg.Home(Msg.Reload))
+            }
+            .Ready => {
+                let gap = design.SPACE_3
+                let gap_total = gap * (GRID_COLUMNS - 1u64).to_f32()
+                let card_w = if inner_w > gap_total + 4.0 * 96.0 { (inner_w - gap_total) / GRID_COLUMNS.to_f32() } else { 120.0 }
+                let art_w = card_w - design.SPACE_4
+                let art_size = if art_w > design.ARTWORK_HEADER_SIZE { design.ARTWORK_HEADER_SIZE } else { art_w }
+                let card_st = v.style(ui.Style {
+                    hover_bg: .Some(pal.hover)
+                    pressed_bg: .Some(pal.raised)
+                    radius: design.RADIUS_LG
+                    pad: ui.Insets.all(design.SPACE_2)
+                })
+                let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+                let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
+                let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+                let meta_st = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted) })
+                let label_w = card_w - design.SPACE_4
+                let i: u64 = 0u64
+                while i < state.playlists.len() {
+                    v.row("playlist_row_${i}", ui.Box { w: .Fill, h: .Hug, gap, align: .Start }) { mut v =>
+                        let j = i
+                        while j < state.playlists.len() && j < i + GRID_COLUMNS {
+                            let image = state.playlists[j].image
+                            let uri = state.playlists[j].playlist.uri.clone()
+                            let name = state.playlists[j].playlist.name.clone()
+                            let owner = state.playlists[j].playlist.owner_name.clone()
+                            v.col("playlist_card_${j}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: card_st }) { mut v =>
+                                v.on_click(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+                                design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: false, image, label: "" }, pal)
+                                let fitted = design.fit_text(mut v, name, name_font, label_w)
+                                v.text("name", fitted, name_st)
+                                if owner.len() > 0u64 {
+                                    let owner_fit = design.fit_text(mut v, owner, meta_font, label_w)
+                                    v.text("owner", owner_fit, meta_st)
+                                }
+                            }
+                            j += 1u64
+                        }
+                    }
+                    i += GRID_COLUMNS
+                }
+            }
+        }
+    }
 }
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut _state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
-    let _ = ctx
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Catalog, music.Player, music.ArtworkStore } {
     let _ = cmds
     match msg {
-        .Page(_) => {}
-        .Reload => {}
+        .Page(page) => match page {
+            .Entered { owner, route } => match route {
+                .Home => {
+                    state.active = true
+                    state.owner = owner
+                    return start_load(mut state, owner)
+                }
+                _ => {
+                    state.active = false
+                    desktop.shell.Outcome.none()
+                }
+            }
+            .Left => {
+                state.active = false
+                state.recent_pending = false
+                state.playlists_pending = false
+                desktop.shell.Outcome.none()
+            }
+            .Resized => desktop.shell.Outcome.none(),
+            .Answer(answer) => match answer {
+                .Catalog(ev) => receive(mut state, move ev),
+                .ArtworkStore(ev) => {
+                    match ev {
+                        .Ready { outcome: .Err(_), .. } => {}
+                        _ => {}
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                _ => desktop.shell.Outcome.none()
+            }
+            .Image(ready) => {
+                on_image(mut state, ready)
+                desktop.shell.Outcome.none()
+            }
+        }
+        .Reload => {
+            if !state.active { return desktop.shell.Outcome.none() }
+            state.owner = ctx.owner
+            start_load(mut state, ctx.owner)
+        }
+        .PlayRecent(index) => {
+            if index >= state.recent.len() { return desktop.shell.Outcome.none() }
+            if !state.recent[index].track.is_playable() { return desktop.shell.Outcome.none() }
+            let uri = state.recent[index].track.uri.clone()
+            let _ = music.Player.play(ctx.owner, .Some(uri))
+            desktop.shell.Outcome.requested(1u64)
+        }
     }
-    desktop.shell.Outcome.none()
+}
+
+priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Catalog } {
+    state.owner = owner
+    state.recent_status = .Loading
+    state.recent.clear()
+    state.playlists_status = .Loading
+    state.playlists.clear()
+    state.recent_pending = true
+    state.playlists_pending = true
+    let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: RECENT_LIMIT })
+    let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: PLAYLISTS_LIMIT })
+    desktop.shell.Outcome.requested(2u64)
+}
+
+priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome needs { music.ArtworkStore } {
+    match ev {
+        .RecentlyPlayed { outcome, .. } => {
+            if !state.recent_pending { return desktop.shell.Outcome.none() }
+            state.recent_pending = false
+            match outcome {
+                .Ok(page) => {
+                    let items: Vec<RecentItem> = []
+                    let requests: u64 = 0u64
+                    for track in move page.items {
+                        let request: Option<music.RequestId> = .None
+                        match track.artwork.image_for(RECENT_ART_PX) {
+                            .Some(img) => {
+                                request = .Some(music.ArtworkStore.get(state.owner, img.url, RECENT_ART_PX))
+                                requests += 1u64
+                            }
+                            .None => {}
+                        }
+                        items.push(RecentItem { track, request, image: .None })
+                    }
+                    state.recent = items
+                    state.recent_status = if state.recent.is_empty() { .Empty } else { .Ready }
+                    desktop.shell.Outcome.requested(requests)
+                }
+                .Err(problem) => {
+                    state.recent_status = .Failed { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+        }
+        .Playlists { outcome, .. } => {
+            if !state.playlists_pending { return desktop.shell.Outcome.none() }
+            state.playlists_pending = false
+            match outcome {
+                .Ok(page) => {
+                    let items: Vec<PlaylistItem> = []
+                    let requests: u64 = 0u64
+                    for playlist in move page.items {
+                        let request: Option<music.RequestId> = .None
+                        match playlist.artwork.image_for(PLAYLIST_ART_PX) {
+                            .Some(img) => {
+                                request = .Some(music.ArtworkStore.get(state.owner, img.url, PLAYLIST_ART_PX))
+                                requests += 1u64
+                            }
+                            .None => {}
+                        }
+                        items.push(PlaylistItem { playlist, request, image: .None })
+                    }
+                    state.playlists = items
+                    state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
+                    desktop.shell.Outcome.requested(requests)
+                }
+                .Err(problem) => {
+                    state.playlists_status = .Failed { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+        }
+        _ => desktop.shell.Outcome.none()
+    }
+}
+
+priv fn on_image(mut state: State, ready: desktop.shell.ImageReady) {
+    for i in 0..state.recent.len() {
+        match state.recent[i].request {
+            .Some(req) => if req == ready.request { state.recent[i].image = .Some(ready.image) }
+            .None => {}
+        }
+    }
+    for i in 0..state.playlists.len() {
+        match state.playlists[i].request {
+            .Some(req) => if req == ready.request { state.playlists[i].image = .Some(ready.image) }
+            .None => {}
+        }
+    }
 }
