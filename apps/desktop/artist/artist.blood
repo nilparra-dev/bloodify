@@ -1,0 +1,44 @@
+/// Artist: the artist's albums and singles. An empty state until they are drawn here.
+namespace desktop.artist
+
+/// Artist's state.
+@derive(Eq, Show)
+pub struct State {
+    /// The artist this page is showing, once the route names one.
+    pub uri: Option<music.Uri> = .None
+}
+
+/// Artist's messages.
+@derive(Eq, Show)
+pub enum Msg {
+    Page(desktop.shell.PageMsg)
+    Reload
+}
+
+pub fn State.new() -> State {
+    State {}
+}
+
+/// Draws the page inside the content panel.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let _ = state
+    desktop.shell.draw_empty_page("artist", desktop.text.artist_title(), desktop.text.artist_empty_title(), desktop.text.artist_empty_body(), pal, screen, mut v)
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+    let _ = ctx
+    let _ = cmds
+    match msg {
+        .Page(page) => match page {
+            .Entered { route, .. } => match route {
+                .Artist { uri } => state.uri = .Some(uri)
+                _ => {}
+            }
+            .Left => {}
+            .Resized => {}
+        }
+        .Reload => {}
+    }
+    desktop.shell.Outcome.none()
+}

@@ -1,0 +1,76 @@
+/// Command palette on Ctrl+K: one field that finds a song, plays it, queues it, opens an artist
+/// or runs a command. An overlay panel with a placeholder until the field and commands arrive.
+namespace desktop.palette
+
+/// Palette's state.
+@derive(Eq, Show)
+pub struct State {
+    pub open: bool = false
+    pub query: str = ""
+}
+
+/// Palette's messages.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Open
+    Close
+}
+
+pub fn State.new() -> State {
+    State {}
+}
+
+/// Draws the palette over the window while it is open; a no-op when closed.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    if !state.open { return }
+    let _ = screen
+    let scrim = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.with_alpha(ui.Color.srgb(0u8, 0u8, 0u8, 1.0), 0.55))
+    })
+    let panel = v.style(ui.Style {
+        bg: .Some(pal.panel)
+        border_w: 1.0
+        border: .Some(pal.border_strong)
+        radius: design.RADIUS_XL
+        pad: ui.Insets.all(design.SPACE_5)
+    })
+    let placeholder_style = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_REGULAR), color: .Some(pal.text_faint) })
+    let heading_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
+    let body_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let close_style = v.style(ui.Style {
+        font: design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+        color: .Some(pal.text)
+        bg: .Some(pal.raised)
+        hover_bg: .Some(pal.raised_strong)
+        pressed_bg: .Some(pal.raised_strong)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_4, design.SPACE_2)
+    })
+    v.stack("palette", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        v.on_click(desktop.Msg.Palette(Msg.Close))
+        v.key(ui.KeyIn.Escape, ui.Mods {}, desktop.Msg.Palette(Msg.Close))
+        v.col("palette_center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("palette_panel", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: design.SPACE_3, style: panel }) { mut v =>
+                v.text("placeholder", desktop.text.palette_placeholder(), placeholder_style)
+                v.text("heading", desktop.text.palette_empty_title(), heading_style)
+                v.text("body", desktop.text.palette_empty_body(), body_style)
+                v.row("actions", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                    v.button_styled("close", desktop.text.close(), close_style, desktop.Msg.Palette(Msg.Close))
+                }
+            }
+        }
+    }
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+    let _ = ctx
+    let _ = cmds
+    match msg {
+        .Open => state.open = true
+        .Close => { state.open = false; state.query = "" }
+    }
+    desktop.shell.Outcome.none()
+}

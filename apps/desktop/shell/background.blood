@@ -1,0 +1,205 @@
+/// The path from background work to messages.
+///
+/// Services answer outside `on` and `draw`: a call returns a `RequestId` at once and the answer
+/// is queued inside the service. The shell drains those queues in `poll_services`, called from
+/// `on` when a `.Pump` message arrives. `ui.app.Runner` wakes the window for that message with a
+/// 16 ms repeating timer that the shell declares only while requests are in flight, so an idle
+/// window sleeps on input instead of polling. Right after a feature starts a request the shell
+/// sends itself `.Pump`, so answers that are already queued (all of demo mode) arrive in the
+/// same turn, before the frame is drawn.
+///
+/// Answers for a page that has been left are dropped here. Navigation retires the old page
+/// owner: outstanding requests are cancelled at the service and removed from the in-flight
+/// table, and any answer that still arrives carries the retired owner and is discarded.
+namespace desktop.shell
+
+/// At most this many events are drained from one service per pump call, so a flood cannot
+/// starve input; when a service fills the batch the pump asks for another turn.
+pub const PUMP_BATCH: u64 = 32
+
+/// Repeat interval of the wake timer while requests are in flight.
+pub const PUMP_INTERVAL_MS: i64 = 16
+
+/// Most tracked in-flight requests. Requests beyond this many outstanding ones do not keep the
+/// wake timer alive; that many pending calls already means something is stuck.
+pub const MAX_TRACKED_REQUESTS: u64 = 256
+
+/// Requests the shell is waiting on, by owner. While this is non-empty the window declares the
+/// pump timer.
+pub struct Background {
+    /// Owner of requests that live as long as the window: sidebar, player bar, settings,
+    /// account.
+    pub shell_owner: music.OwnerId
+    inflight: Vec<music.OwnerId> = []
+}
+
+pub fn Background.new() -> Background {
+    Background { shell_owner: music.new_owner() }
+}
+
+/// Records `count` requests submitted for `owner`.
+pub fn Background.expect(mut bg: Background, owner: music.OwnerId, count: u64) {
+    let i: u64 = 0
+    while i < count && bg.inflight.len() < MAX_TRACKED_REQUESTS {
+        bg.inflight.push(owner)
+        i += 1u64
+    }
+}
+
+/// Records one answer for `owner`. Extra answers for an owner with nothing tracked are ignored.
+pub fn Background.complete(mut bg: Background, owner: music.OwnerId) {
+    for i in 0..bg.inflight.len() {
+        if bg.inflight[i] == owner {
+            remove_at(mut bg.inflight, i)
+            return
+        }
+    }
+}
+
+/// Drops every tracked request of `owner`, called when its page is left and the requests are
+/// cancelled.
+pub fn Background.forget(mut bg: Background, owner: music.OwnerId) {
+    let i: u64 = 0
+    while i < bg.inflight.len() {
+        if bg.inflight[i] == owner {
+            remove_at(mut bg.inflight, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// True while any request is waiting for its answer.
+pub fn Background.busy(bg: Background) -> bool {
+    !bg.inflight.is_empty()
+}
+
+/// How many requests are waiting; used by tests and the pump.
+pub fn Background.pending(bg: Background) -> u64 {
+    bg.inflight.len()
+}
+
+priv fn remove_at(mut list: Vec<music.OwnerId>, at: u64) {
+    let i = at
+    while i + 1u64 < list.len() {
+        list[i] = list[i + 1u64]
+        i += 1u64
+    }
+    let _ = (try { list.pop()? } catch { NotFound { .. } => music.OwnerId { raw: 0u64 } })
+}
+
+/// Drains every service queue once and routes each answer to whoever owns it. Returns true when
+/// a service filled its batch and another pump turn should follow.
+pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let page_owner = app.nav.owner
+    let me = app.background.shell_owner
+    let more = false
+
+    // Catalog: page answers go to the collection page while it is current; sidebar answers
+    // update the playlist list. Anything else is a late answer and is dropped.
+    let catalog_events = music.Catalog.poll(PUMP_BATCH)
+    if catalog_events.len() == PUMP_BATCH { more = true }
+    for ev in move catalog_events {
+        let owner = music.memory.catalog_event_owner(ev)
+        app.background.complete(owner)
+        if owner == page_owner {
+            cmds.send(desktop.Msg.Collection(desktop.collection.Msg.Catalog(ev)))
+        } else if owner == me {
+            apply(mut app.sidebar, move ev)
+        }
+    }
+
+    // Account: only the window-wide session request is tracked for now.
+    let account_events = music.Account.poll(PUMP_BATCH)
+    if account_events.len() == PUMP_BATCH { more = true }
+    for ev in move account_events {
+        match ev.request {
+            .Some(req) => {
+                app.background.complete(req.owner)
+                if req.owner == me {
+                    match ev.outcome {
+                        .Ok(session) => app.session = session
+                        .Err(_) => {}
+                    }
+                }
+            }
+            .None => match ev.outcome {
+                .Ok(session) => app.session = session
+                .Err(_) => {}
+            }
+        }
+    }
+
+    // Player: snapshots go to the player bar, queue panel and setup page; command answers go
+    // to the player bar.
+    let player_events = music.Player.poll(PUMP_BATCH)
+    if player_events.len() == PUMP_BATCH { more = true }
+    for ev in move player_events {
+        match ev {
+            .Playback { playback } => {
+                app.background.complete(me)
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.Playback(playback)))
+            }
+            .Queue { queue } => {
+                app.background.complete(me)
+                cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Queue(queue)))
+            }
+            .Setup { setup } => {
+                app.background.complete(me)
+                cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Setup(setup)))
+            }
+            .Command { request, command, outcome } => {
+                app.background.complete(request.owner)
+                if request.owner == me {
+                    cmds.send(desktop.Msg.Player(desktop.player.Msg.Command { command, outcome }))
+                }
+            }
+            .Failed { problem } => {
+                app.background.complete(me)
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.Failed(problem)))
+            }
+        }
+    }
+
+    // Settings: the window-wide preferences.
+    let settings_events = music.Settings.poll(PUMP_BATCH)
+    if settings_events.len() == PUMP_BATCH { more = true }
+    for ev in move settings_events {
+        match ev {
+            .Loaded { request, outcome } => {
+                app.background.complete(request.owner)
+                if request.owner == me {
+                    match outcome {
+                        .Ok(prefs) => app.preferences = prefs
+                        .Err(_) => {}
+                    }
+                }
+            }
+            .Saved { request, settings, outcome } => {
+                app.background.complete(request.owner)
+                let _ = outcome
+                if request.owner == me { app.preferences = settings }
+            }
+        }
+    }
+
+    // Library cache and artwork: drained so their bounded queues never fill; the pages that
+    // use them route their own answers once they exist.
+    let cache_events = music.LibraryCache.poll(PUMP_BATCH)
+    if cache_events.len() == PUMP_BATCH { more = true }
+    for ev in move cache_events {
+        let req = match ev {
+            .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
+        }
+        app.background.complete(req.owner)
+    }
+    let artwork_events = music.ArtworkStore.poll(PUMP_BATCH)
+    if artwork_events.len() == PUMP_BATCH { more = true }
+    for ev in move artwork_events {
+        let req = match ev { .Ready { request, .. } => request }
+        app.background.complete(req.owner)
+    }
+    let _ = music.Desktop.poll_events(PUMP_BATCH)
+    more
+}

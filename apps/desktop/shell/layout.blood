@@ -1,0 +1,34 @@
+/// Layout sizes shared by the shell and the pages, built from `design` tokens.
+namespace desktop.shell
+
+/// Width of the queue panel when it sits beside the content.
+pub const QUEUE_PANEL_W: f32 = 280.0
+
+/// Width of the window's content panel.
+pub fn content_w(window_w: f32) -> f32 {
+    let w = window_w - design.SIDEBAR_W - design.PANEL_MARGIN
+    if w < 0.0 { 0.0 } else { w }
+}
+
+/// Interior height of the content panel.
+pub fn content_h(window_h: f32) -> f32 {
+    let h = window_h - design.PLAYER_BAR_H - design.PANEL_MARGIN * 2.0
+    if h < 0.0 { 0.0 } else { h }
+}
+
+/// Width inside the content panel's page insets, where song rows and empty states live.
+pub fn panel_inner_w(window_w: f32) -> f32 {
+    let w = content_w(window_w) - design.PAGE_EDGE * 2.0
+    if w < 0.0 { 0.0 } else { w }
+}
+
+/// Visible height of a collection page's song list: the panel interior minus the page header.
+pub fn collection_list_h(window_h: f32) -> f32 {
+    let h = content_h(window_h) - design.PAGE_HEADER_H
+    if h < 0.0 { 0.0 } else { h }
+}
+
+/// True when the window is wide enough to show the queue beside the content instead of over it.
+pub fn queue_beside(window_w: f32) -> bool {
+    window_w >= design.QUEUE_BREAKPOINT
+}

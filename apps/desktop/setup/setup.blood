@@ -1,0 +1,39 @@
+/// First-run setup: connect the account, turn on playback, choose this device. An empty state
+/// until those steps are drawn here.
+namespace desktop.setup
+
+/// Setup's state: the latest player setup snapshot.
+@derive(Eq, Show)
+pub struct State {
+    pub player: music.PlayerSetup
+}
+
+/// Setup's messages.
+@derive(Eq, Show)
+pub enum Msg {
+    Page(desktop.shell.PageMsg)
+    Setup(music.PlayerSetup)
+    Reload
+}
+
+pub fn State.new() -> State {
+    State { player: .NotInstalled }
+}
+
+/// Draws the page inside the content panel.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let _ = state
+    desktop.shell.draw_empty_page("setup", desktop.text.nav_setup(), desktop.text.setup_empty_title(), desktop.text.setup_empty_body(), pal, screen, mut v)
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+    let _ = ctx
+    let _ = cmds
+    match msg {
+        .Page(_) => {}
+        .Setup(player) => state.player = player
+        .Reload => {}
+    }
+    desktop.shell.Outcome.none()
+}

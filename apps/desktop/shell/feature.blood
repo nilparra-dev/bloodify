@@ -1,0 +1,49 @@
+/// The small contract every feature speaks with the shell: a context for handling a message,
+/// an outcome that reports work started, and what drawing may read.
+namespace desktop.shell
+
+/// What the shell lends a feature while it handles a message.
+@derive(Copy, Eq, Show)
+pub struct Ctx {
+    /// The owner new requests use. Routed pages get the page's owner; the player bar and queue
+    /// get the long-lived shell owner.
+    pub owner: music.OwnerId
+    pub window_w: f32
+    pub window_h: f32
+}
+
+/// What a feature asks the shell to do after handling a message.
+@derive(Copy, Eq, Show)
+pub struct Outcome {
+    /// Service requests submitted while handling the message; each is answered by an event.
+    pub requests: u64
+}
+
+/// Nothing was started.
+pub fn Outcome.none() -> Outcome {
+    Outcome { requests: 0u64 }
+}
+
+/// `n` requests were submitted.
+pub fn Outcome.requested(n: u64) -> Outcome {
+    Outcome { requests: n }
+}
+
+/// What drawing may read besides the palette: the window size. Drawing never starts work.
+@derive(Copy, Eq, Show)
+pub struct Screen {
+    pub win_w: f32
+    pub win_h: f32
+}
+
+/// Lifecycle notice the shell sends every routed page feature when the route or window changes.
+@derive(Eq, Show)
+pub enum PageMsg {
+    /// The page became the current route. `owner` is the owner its new requests use.
+    Entered { owner: music.OwnerId, route: Route }
+    /// The page is no longer the current route; its requests are already cancelled.
+    Left
+    /// The window changed size. Lists lay themselves out again from `Ctx.window_w` and
+    /// `Ctx.window_h`.
+    Resized
+}

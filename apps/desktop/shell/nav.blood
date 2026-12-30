@@ -1,0 +1,73 @@
+/// The current destination and the history behind and ahead of it.
+namespace desktop.shell
+
+/// A destination in the content panel.
+@derive(Eq, Show)
+pub enum Route {
+    Home
+    Library
+    Search
+    Playlist { uri: music.Uri }
+    Artist { uri: music.Uri }
+    Setup
+    Settings
+}
+
+/// Most entries kept in each history stack.
+pub const MAX_HISTORY: u64 = 64
+
+/// Current route, the owner its requests carry, and the back and forward stacks.
+@derive(Eq, Show)
+pub struct Nav {
+    pub current: Route
+    pub owner: music.OwnerId
+    pub back: Vec<Route> = []
+    pub forward: Vec<Route> = []
+}
+
+/// Starts at Home with a fresh page owner.
+pub fn Nav.new() -> Nav {
+    Nav { current: .Home, owner: music.new_owner() }
+}
+
+/// Moves to `route`, unless it is already current. Pushing drops the oldest back entry past
+/// `MAX_HISTORY` and clears the forward history. Returns true when the route changed.
+pub fn Nav.go(mut nav: Nav, move route: Route) -> bool {
+    if nav.current == route { return false }
+    nav.back.push(nav.current.clone())
+    if nav.back.len() > MAX_HISTORY { drop_oldest(mut nav.back) }
+    nav.forward.clear()
+    nav.current = route
+    true
+}
+
+/// Goes back one step in history; false when there is nowhere to go.
+pub fn Nav.back(mut nav: Nav) -> bool {
+    if nav.back.is_empty() { return false }
+    let target = nav.back[nav.back.len() - 1u64].clone()
+    nav.back.truncate(nav.back.len() - 1u64)
+    nav.forward.push(nav.current.clone())
+    if nav.forward.len() > MAX_HISTORY { drop_oldest(mut nav.forward) }
+    nav.current = target
+    true
+}
+
+/// Goes forward one step in history; false when there is nowhere to go.
+pub fn Nav.forward(mut nav: Nav) -> bool {
+    if nav.forward.is_empty() { return false }
+    let target = nav.forward[nav.forward.len() - 1u64].clone()
+    nav.forward.truncate(nav.forward.len() - 1u64)
+    nav.back.push(nav.current.clone())
+    if nav.back.len() > MAX_HISTORY { drop_oldest(mut nav.back) }
+    nav.current = target
+    true
+}
+
+priv fn drop_oldest(mut stack: Vec<Route>) {
+    let i: u64 = 0
+    while i + 1u64 < stack.len() {
+        stack[i] = stack[i + 1u64].clone()
+        i += 1u64
+    }
+    let _ = (try { stack.pop()? } catch { NotFound { .. } => Route.Home })
+}

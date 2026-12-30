@@ -1,0 +1,19 @@
+/// Reusable pieces for routed pages: the header strip and the centred empty state.
+namespace desktop.shell
+
+/// Draws a page with a header title and a centred empty state until the feature fills it in.
+pub fn draw_empty_page(key: str, title: str, heading: str, body: str, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let _ = screen
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let heading_style = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            v.text("title", title, title_style)
+        }
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2, align: .Center, justify: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            v.text("heading", heading, heading_style)
+            v.text("body", body, body_style)
+        }
+    }
+}

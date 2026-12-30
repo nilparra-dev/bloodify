@@ -1,0 +1,266 @@
+/// The application state and the single update and draw functions. Each feature is one field,
+/// one arm in `update` and one call in `draw_page`; filling a feature folder edits only that
+/// folder.
+namespace desktop.shell
+
+/// Window size on first run, and smallest window the shell opens.
+pub const WINDOW_W: f32 = 1120.0
+pub const WINDOW_H: f32 = 720.0
+
+/// Everything the window holds.
+pub struct App {
+    pub window_w: f32
+    pub window_h: f32
+    pub nav: Nav
+    pub background: Background
+    pub sidebar: Sidebar
+    pub preferences: music.Preferences
+    pub session: music.Session
+    pub windows_dark: bool
+    pub home: desktop.home.State
+    pub library: desktop.library.State
+    pub collection: desktop.collection.State
+    pub artist: desktop.artist.State
+    pub search: desktop.search.State
+    pub player: desktop.player.State
+    pub queue: desktop.queue.State
+    pub palette: desktop.palette.State
+    pub setup: desktop.setup.State
+    pub settings: desktop.settings.State
+}
+
+/// Builds the initial state and starts the window-wide requests: preferences, session, the
+/// sidebar's playlist page, and the player's setup, playback and queue snapshots.
+pub fn App.new() -> App needs { music.Account, music.Catalog, music.Player, music.Settings, music.Desktop } {
+    let background = Background.new()
+    let windows_dark = music.Desktop.system_prefers_dark()
+    let app = App {
+        window_w: WINDOW_W
+        window_h: WINDOW_H
+        nav: Nav.new()
+        background
+        sidebar: Sidebar.new()
+        preferences: music.Preferences.defaults()
+        session: music.Session.SignedOut
+        windows_dark
+        home: desktop.home.State.new()
+        library: desktop.library.State.new()
+        collection: desktop.collection.State.new()
+        artist: desktop.artist.State.new()
+        search: desktop.search.State.new()
+        player: desktop.player.State.new()
+        queue: desktop.queue.State.new()
+        palette: desktop.palette.State.new()
+        setup: desktop.setup.State.new()
+        settings: desktop.settings.State.new()
+    }
+    let owner = app.background.shell_owner
+    let _ = music.Settings.load(owner)
+    let _ = music.Account.session(owner, app.preferences.client_id)
+    let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
+    let _ = music.Player.setup(owner)
+    let _ = music.Player.playback(owner)
+    let _ = music.Player.queue(owner)
+    app.background.expect(owner, 6u64)
+    app
+}
+
+/// Declares the window, its change callback, quit handling and the pump timer. The timer is
+/// declared only while requests are in flight, so an idle window sleeps until input.
+pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
+    let dark = design.is_dark(s.preferences.theme, s.windows_dark)
+    let theme = if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    let spec = ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard {
+            initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }
+            min: .Some(ui.Size { w: design.WINDOW_MIN_W, h: design.WINDOW_MIN_H })
+        }
+        theme
+        motion: .Full
+    }
+    sh.window_with(ui.app.MAIN, desktop.text.window_title(), spec)
+    sh.on_change { info => desktop.Msg.Shell(desktop.ShellMsg.Resized(info)) }
+    sh.on_quit(desktop.Msg.Shell(desktop.ShellMsg.Quit))
+    if s.background.busy() {
+        sh.every("background", std.time.millis(PUMP_INTERVAL_MS), desktop.Msg.Shell(desktop.ShellMsg.Pump))
+    }
+}
+
+/// Handles one message. Each feature gets its own arm; `finish` records the requests it
+/// started and asks for a pump in the same turn.
+pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>) -> ()
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let page_ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h }
+    let shell_ctx = Ctx { owner: s.background.shell_owner, window_w: s.window_w, window_h: s.window_h }
+    match msg {
+        .Shell(m) => shell_message(mut s, move m, mut cmds),
+        .Home(m) => { let o = desktop.home.on(mut s.home, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Library(m) => { let o = desktop.library.on(mut s.library, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Collection(m) => { let o = desktop.collection.on(mut s.collection, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Artist(m) => { let o = desktop.artist.on(mut s.artist, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Search(m) => { let o = desktop.search.on(mut s.search, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Player(m) => { let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
+        .Queue(m) => { let o = desktop.queue.on(mut s.queue, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
+        .Palette(m) => { let o = desktop.palette.on(mut s.palette, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
+        .Setup(m) => { let o = desktop.setup.on(mut s.setup, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Settings(m) => { let o = desktop.settings.on(mut s.settings, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+    }
+}
+
+priv fn finish(mut s: App, owner: music.OwnerId, out: Outcome, mut cmds: ui.Cmds<desktop.Msg>) {
+    if out.requests > 0u64 {
+        s.background.expect(owner, out.requests)
+        cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump))
+    }
+}
+
+priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    match m {
+        .Go(route) => {
+            if s.nav.go(move route) { enter_route(mut s, mut cmds) }
+        }
+        .Back => {
+            if s.nav.back() { enter_route(mut s, mut cmds) }
+        }
+        .Forward => {
+            if s.nav.forward() { enter_route(mut s, mut cmds) }
+        }
+        .Pump => {
+            let more = poll_services(mut s, mut cmds)
+            if more { cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump)) }
+        }
+        .Resized(info) => {
+            let w = info.w
+            let h = info.h
+            if w != s.window_w || h != s.window_h {
+                s.window_w = w
+                s.window_h = h
+                let ctx = Ctx { owner: s.nav.owner, window_w: w, window_h: h }
+                notify_resized(mut s, ctx, mut cmds)
+            }
+        }
+        .OpenPalette => {
+            let owner = s.background.shell_owner
+            let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h }
+            let o = desktop.palette.on(mut s.palette, desktop.palette.Msg.Open, ctx, mut cmds)
+            finish(mut s, owner, o, mut cmds)
+        }
+        .Quit => {
+            music.Player.shutdown()
+            cmds.quit()
+        }
+    }
+}
+
+/// Retires the old page owner, cancels its requests and tells the routed pages they were left.
+pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore } {
+    let old_owner = s.nav.owner
+    let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h }
+    let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.artist.on(mut s.artist, desktop.artist.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+    let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
+
+    s.background.forget(old_owner)
+    music.Catalog.cancel(old_owner)
+    music.Account.cancel(old_owner)
+    music.Player.cancel(old_owner)
+    music.Settings.cancel(old_owner)
+    music.LibraryCache.cancel(old_owner)
+    music.ArtworkStore.cancel(old_owner)
+
+    s.nav.owner = music.new_owner()
+    let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h }
+    let route = s.nav.current.clone()
+    let entered = PageMsg.Entered { owner: ctx.owner, route }
+    let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.artist.on(mut s.artist, desktop.artist.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(entered), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+}
+
+priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog } {
+    let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.artist.on(mut s.artist, desktop.artist.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+}
+
+/// Draws the whole window from the state. Never starts work.
+pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
+    let pal = design.resolve(s.preferences.theme, s.windows_dark)
+    let screen = Screen { win_w: s.window_w, win_h: s.window_h }
+    let root_style = v.style(ui.Style { bg: .Some(pal.backdrop) })
+    let panel_style = v.style(ui.Style { bg: .Some(pal.panel), radius: design.RADIUS_XL, clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
+        v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
+                    v.col("content_margin", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
+                        v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
+                            draw_page(s, pal, screen, mut v)
+                        }
+                    }
+                    if s.queue.open && queue_beside(s.window_w) {
+                        v.col("queue_margin", ui.Box { w: .Fixed { pt: QUEUE_PANEL_W + design.PANEL_MARGIN }, h: .Fill, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
+                            desktop.queue.draw_panel(s.queue, pal, screen, mut v)
+                        }
+                    } else {
+                        v.spacer("right_margin", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
+                    }
+                }
+                if s.queue.open && !queue_beside(s.window_w) {
+                    // Below the breakpoint the queue covers the content instead of sitting beside it.
+                    v.row("queue_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
+                        desktop.queue.draw_panel(s.queue, pal, screen, mut v)
+                        v.spacer("queue_edge", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
+                    }
+                }
+            }
+            desktop.player.draw_bar(s.player, pal, screen, mut v)
+        }
+        desktop.palette.draw(s.palette, pal, screen, mut v)
+    }
+}
+
+/// Draws the routed page inside the content panel: one line per page feature.
+fn draw_page(s: App, pal: design.Palette, screen: Screen, mut v: ui.View<desktop.Msg>) {
+    match s.nav.current {
+        .Home => desktop.home.draw(s.home, pal, screen, mut v),
+        .Library => desktop.library.draw(s.library, pal, screen, mut v),
+        .Search => desktop.search.draw(s.search, pal, screen, mut v),
+        .Playlist { .. } => desktop.collection.draw(s.collection, pal, screen, mut v),
+        .Artist { .. } => desktop.artist.draw(s.artist, pal, screen, mut v),
+        .Setup => desktop.setup.draw(s.setup, pal, screen, mut v),
+        .Settings => desktop.settings.draw(s.settings, pal, screen, mut v),
+    }
+}
+
+/// Runs the desktop window until it closes or quits. Every service comes from the `provide`
+/// block in `main`.
+pub fn launch() -> u8
+    needs { ui.WindowHost, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
+    defer runner.close()
+    let state = App.new()
+    while runner.next(
+        mut state,
+        declare,
+        draw,
+        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+    ) {}
+    if runner.open_error_count() > 0u64 { 2u8 } else { 0u8 }
+}

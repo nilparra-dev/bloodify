@@ -1,0 +1,126 @@
+/// Player bar along the bottom: the song, transport buttons, time and the queue toggle. The
+/// playback snapshot comes from the player service; commands are shown at once and corrected
+/// by the next snapshot.
+namespace desktop.player
+
+/// Player bar's state: the latest playback snapshot.
+@derive(Eq, Show)
+pub struct State {
+    pub playback: music.Playback
+}
+
+/// Player bar's messages.
+@derive(Eq, Show)
+pub enum Msg {
+    PlayPause
+    Prev
+    Next
+    Playback(music.Playback)
+    Command { command: music.PlayerCommand, outcome: Result<(), music.Problem> }
+    Failed(music.Problem)
+}
+
+pub fn State.new() -> State {
+    State { playback: music.Playback {} }
+}
+
+/// Draws the player bar across the bottom of the window.
+pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+    let playing = state.playback.status == .Playing
+    let title_style = v.style(ui.Style { font: title_font, color: .Some(if playing { pal.accent_text } else { pal.text }) })
+    let nothing_style = v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
+    let meta_style = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted) })
+    let time_style = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted) })
+    let button_style = v.style(ui.Style {
+        font: design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+        color: .Some(pal.text)
+        bg: .Some(pal.raised)
+        hover_bg: .Some(pal.raised_strong)
+        pressed_bg: .Some(pal.raised_strong)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_4, design.SPACE_2)
+    })
+    let play_style = v.style(ui.Style {
+        font: design.font(design.TYPE_CONTROL, design.WEIGHT_BOLD)
+        color: .Some(design.on_accent())
+        bg: .Some(pal.accent)
+        hover_bg: .Some(pal.accent)
+        pressed_bg: .Some(pal.accent)
+        radius: design.RADIUS_LG
+        pad: ui.Insets.xy(design.SPACE_5, design.SPACE_2)
+    })
+    let now_w = 280.0
+    let name_w = now_w - design.SPACE_2
+
+    v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+        v.col("now_playing", ui.Box { w: .Fixed { pt: now_w }, h: .Hug, gap: design.SPACE_1 }) { mut v =>
+            match state.playback.item {
+                .Some(track) => {
+                    let title_text = desktop.shell.fit_text(mut v, track.name, title_font, name_w)
+                    v.text("title", title_text, title_style)
+                    let artist_text = desktop.shell.fit_text(mut v, track.artist_names, meta_font, name_w)
+                    v.text("artist", artist_text, meta_style)
+                }
+                .None => {
+                    v.text("title", desktop.text.player_nothing(), nothing_style)
+                }
+            }
+        }
+        v.row("transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
+            v.button_styled("prev", desktop.text.player_prev(), button_style, desktop.Msg.Player(Msg.Prev))
+            let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
+            v.button_styled("play_pause", play_label, play_style, desktop.Msg.Player(Msg.PlayPause))
+            v.button_styled("next", desktop.text.player_next(), button_style, desktop.Msg.Player(Msg.Next))
+            match state.playback.item {
+                .Some(track) => {
+                    let time = "${music.format_duration(state.playback.position_ms)} / ${music.format_duration(track.duration_ms)}"
+                    v.text("time", time, time_style)
+                }
+                .None => {}
+            }
+        }
+        v.space()
+        v.row("right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
+            if playing {
+                v.text("device", desktop.text.player_device(), meta_style)
+            }
+            v.button_styled("queue", desktop.text.player_queue(), button_style, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+        }
+    }
+    let _ = screen
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player } {
+    let _ = cmds
+    match msg {
+        .PlayPause => {
+            if state.playback.status == .Playing {
+                let _ = music.Player.pause(ctx.owner)
+                state.playback.status = .Paused
+                state.playback.speed = 0.0
+            } else {
+                let _ = music.Player.play(ctx.owner, .None)
+                state.playback.status = .Playing
+                state.playback.speed = 1.0
+            }
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .Prev => {
+            let _ = music.Player.skip_prev(ctx.owner)
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .Next => {
+            let _ = music.Player.skip_next(ctx.owner)
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .Playback(playback) => {
+            state.playback = playback
+            desktop.shell.Outcome.none()
+        }
+        .Command { .. } => desktop.shell.Outcome.none()
+        .Failed(_) => desktop.shell.Outcome.none()
+    }
+}

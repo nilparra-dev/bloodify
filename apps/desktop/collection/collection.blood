@@ -1,0 +1,334 @@
+/// The playlist page: loads a playlist summary and pages of its songs ahead of the scroll, and
+/// draws only the visible rows with `v.list`. A playlist of 10,000 songs keeps about twenty-odd
+/// rows in the view tree however far it is scrolled.
+namespace desktop.collection
+
+/// Songs asked for per page.
+pub const PAGE_SIZE: u64 = 200
+
+/// Rows beyond the last loaded song that start the next page request.
+pub const LOAD_AHEAD_ROWS: u64 = 80
+
+/// Extra rows `v.list` realizes above and below the viewport, in points.
+pub const LIST_OVERSCAN: f32 = 96.0
+
+const INDEX_COL_W: f32 = 32.0
+const ARTIST_COL_W: f32 = 220.0
+const DURATION_COL_W: f32 = 52.0
+const ROW_FIXED_W: f32 = INDEX_COL_W + ARTIST_COL_W + DURATION_COL_W + design.SPACE_3 * 3.0
+
+/// The four states of the page.
+@derive(Eq, Show)
+pub enum LoadState {
+    Loading
+    Ready
+    Empty
+    Failed { problem: music.Problem }
+}
+
+/// The playlist page's state.
+pub struct State {
+    pub status: LoadState
+    pub uri: Option<music.Uri>
+    pub owner: music.OwnerId
+    pub playlist: Option<music.Playlist>
+    /// Songs loaded so far, in playlist order from the first page.
+    pub tracks: Vec<music.Track>
+    pub total: u64
+    /// Rows the virtual list was built for and the viewport height it was built with.
+    pub list: ui.VList
+    pub list_total: u64
+    pub contents_unavailable: bool
+    pub meta_pending: bool
+    pub page_pending: bool
+    /// Last row the scroll has shown; pages load ahead of it.
+    pub need_end: u64
+    pub view_h: f32
+}
+
+/// The playlist page's messages.
+@derive(Eq, Show)
+pub enum Msg {
+    Page(desktop.shell.PageMsg)
+    Catalog(music.CatalogEvent)
+    Scrolled(f32)
+}
+
+pub fn State.new() -> State {
+    State {
+        status: .Loading
+        uri: .None
+        owner: music.new_owner()
+        playlist: .None
+        tracks: []
+        total: 0u64
+        list: empty_list(400.0)
+        list_total: 0u64
+        contents_unavailable: false
+        meta_pending: false
+        page_pending: false
+        need_end: 0u64
+        view_h: 400.0
+    }
+}
+
+/// Draws the page inside the content panel.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let meta_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let heading_style = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+
+    let inner_w = desktop.shell.panel_inner_w(screen.win_w)
+    let count_w = 96.0
+    let title_w = if inner_w > count_w + design.SPACE_3 { inner_w - count_w - design.SPACE_3 } else { 80.0 }
+    let title_text = match state.playlist {
+        .Some(info) => info.name.clone()
+        .None => desktop.text.collection_loading()
+    }
+    let count_text = match state.playlist {
+        .Some(info) => {
+            let n = if state.total > 0u64 { state.total } else { info.track_count }
+            if state.contents_unavailable { "" } else { desktop.text.song_count(n) }
+        }
+        .None => ""
+    }
+
+    let track_count = state.tracks.len()
+    let at = state.list.shown()
+    let st_title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let st_artist_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let row_styles = RowStyles {
+        index: v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_faint) }),
+        title: v.style(ui.Style { font: st_title_font, color: .Some(pal.text) }),
+        title_dim: v.style(ui.Style { font: st_title_font, color: .Some(pal.text_faint) }),
+        artist: v.style(ui.Style { font: st_artist_font, color: .Some(pal.text_muted) }),
+        duration: v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) }),
+        title_font: st_title_font,
+        artist_font: st_artist_font,
+        title_w: if inner_w > ROW_FIXED_W { inner_w - ROW_FIXED_W } else { 80.0 },
+    }
+
+    v.col("collection", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            let fitted = desktop.shell.fit_text(mut v, title_text, design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), title_w)
+            v.text_box("title", fitted, .Fixed { pt: title_w }, .Hug, title_style)
+            v.row("count_box", ui.Box { w: .Fixed { pt: count_w }, h: .Hug, align: .Center, justify: .End }) { mut v =>
+                v.text("count", count_text, meta_style)
+            }
+        }
+        match state.status {
+            .Ready => {
+                let rows_open = v.open_list("songs", ui.Box { w: .Fill, h: .Fill }, at)
+                for i in at.first..at.end {
+                    if i < track_count {
+                        draw_track_row(state.tracks[i], i, row_styles, mut v)
+                    } else {
+                        // The page holding this row has not arrived yet.
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_NO_ART_H } }) { mut v => let _ = v }
+                    }
+                }
+                v.end(move rows_open)
+                v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+                    .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Collection(Msg.Scrolled(dy)))
+                    _ => ui.Reply.Pass
+                } })
+            }
+            .Loading => {
+                v.col("state_loading", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.text("loading", desktop.text.collection_loading(), body_style)
+                }
+            }
+            .Empty => {
+                let heading = if state.contents_unavailable { desktop.text.collection_unavailable_title() } else { desktop.text.collection_empty_title() }
+                let body = if state.contents_unavailable { desktop.text.collection_unavailable_body() } else { desktop.text.collection_empty_body() }
+                v.col("state_empty", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2, align: .Center, justify: .Center }) { mut v =>
+                    v.text("heading", heading, heading_style)
+                    v.text("body", body, body_style)
+                }
+            }
+            .Failed { problem } => {
+                v.col("state_failed", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2, align: .Center, justify: .Center }) { mut v =>
+                    v.text("heading", desktop.text.collection_failed_title(), heading_style)
+                    v.text("body", desktop.text.problem_line(problem), body_style)
+                }
+            }
+        }
+    }
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Catalog } {
+    let _ = cmds
+    match msg {
+        .Page(page) => match page {
+            .Entered { owner, route } => match route {
+                .Playlist { uri } => open(mut state, uri, owner, ctx)
+                _ => desktop.shell.Outcome.none()
+            }
+            .Left => {
+                state.meta_pending = false
+                state.page_pending = false
+                desktop.shell.Outcome.none()
+            }
+            .Resized => {
+                resize(mut state, ctx)
+                desktop.shell.Outcome.none()
+            }
+        }
+        .Catalog(ev) => receive(mut state, move ev, ctx)
+        .Scrolled(dy) => {
+            let _ = state.list.scroll_by(dy)
+            let at = state.list.shown()
+            state.need_end = at.end
+            load_more(mut state)
+        }
+    }
+}
+
+priv fn open(mut state: State, uri: music.Uri, owner: music.OwnerId, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
+    state.status = .Loading
+    state.uri = .Some(uri.clone())
+    state.owner = owner
+    state.playlist = .None
+    state.tracks.clear()
+    state.total = 0u64
+    state.list_total = 0u64
+    state.contents_unavailable = false
+    state.meta_pending = true
+    state.page_pending = true
+    state.need_end = 0u64
+    state.view_h = desktop.shell.collection_list_h(ctx.window_h)
+    state.list = empty_list(state.view_h)
+    let _ = music.Catalog.playlist(owner, uri.clone())
+    let _ = music.Catalog.playlist_tracks(owner, uri, music.PageCursor { offset: 0u64, limit: PAGE_SIZE })
+    desktop.shell.Outcome.requested(2u64)
+}
+
+priv fn receive(mut state: State, move ev: music.CatalogEvent, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
+    let _ = ctx
+    match ev {
+        .Playlist { outcome, .. } => {
+            state.meta_pending = false
+            match outcome {
+                .Ok(info) => {
+                    let unavailable = !info.contents_available
+                    let count = info.track_count
+                    state.playlist = .Some(info)
+                    if unavailable {
+                        state.contents_unavailable = true
+                        state.total = 0u64
+                        state.page_pending = false
+                        state.status = .Empty
+                    } else if state.list_total != count && state.tracks.is_empty() {
+                        state.total = count
+                        state.list = build_list(count, state.view_h)
+                        state.list_total = count
+                    }
+                }
+                .Err(problem) => {
+                    state.status = .Failed { problem }
+                    state.page_pending = false
+                }
+            }
+            desktop.shell.Outcome.none()
+        }
+        .PlaylistTracks { outcome, .. } => {
+            state.page_pending = false
+            match outcome {
+                .Ok(page) => {
+                    let total = page.total
+                    let items = page.items
+                    state.total = total
+                    if state.list_total != total {
+                        state.list = build_list(total, state.view_h)
+                        state.list_total = total
+                    }
+                    for track in move items {
+                        state.tracks.push(track)
+                    }
+                    if total == 0u64 {
+                        state.status = .Empty
+                    } else {
+                        state.status = .Ready
+                        return load_more(mut state)
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                .Err(problem) => {
+                    state.status = .Failed { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+        }
+        _ => desktop.shell.Outcome.none()
+    }
+}
+
+/// Requests the next page when the scroll comes within `LOAD_AHEAD_ROWS` of the loaded songs.
+priv fn load_more(mut state: State) -> desktop.shell.Outcome needs { music.Catalog } {
+    if !(state.status is .Ready) { return desktop.shell.Outcome.none() }
+    if state.page_pending { return desktop.shell.Outcome.none() }
+    let loaded = state.tracks.len()
+    if loaded >= state.total { return desktop.shell.Outcome.none() }
+    let visible_end = state.need_end
+    if visible_end <= loaded && visible_end + LOAD_AHEAD_ROWS <= loaded {
+        return desktop.shell.Outcome.none()
+    }
+    let uri = match state.uri {
+        .Some(u) => u.clone()
+        .None => return desktop.shell.Outcome.none()
+    }
+    let _ = music.Catalog.playlist_tracks(state.owner, uri, music.PageCursor { offset: loaded, limit: PAGE_SIZE })
+    state.page_pending = true
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
+    let h = desktop.shell.collection_list_h(ctx.window_h)
+    state.view_h = h
+    if state.list_total > 0u64 {
+        let offset = state.list.offset()
+        state.list = build_list(state.list_total, h)
+        let _ = state.list.scroll_to(offset)
+        let at = state.list.shown()
+        state.need_end = at.end
+    } else {
+        state.list = empty_list(h)
+    }
+}
+
+priv fn build_list(total: u64, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SONG_ROW_NO_ART_H))
+    let heads: Vec<bool> = Vec.filled<bool>(total, false)
+    ui.VList.from(total, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv fn empty_list(view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    ui.VList.from(0u64, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv struct RowStyles {
+    index: ui.StyleId
+    title: ui.StyleId
+    title_dim: ui.StyleId
+    artist: ui.StyleId
+    duration: ui.StyleId
+    title_font: ui.Font
+    artist_font: ui.Font
+    title_w: f32
+}
+
+priv fn draw_track_row(track: music.Track, ix: u64, styles: RowStyles, mut v: ui.View<desktop.Msg>) {
+    let playable = track.is_playable()
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_NO_ART_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+        v.text_box("no", "${ix + 1u64}", .Fixed { pt: INDEX_COL_W }, .Hug, styles.index)
+        let title = desktop.shell.fit_text(mut v, track.name, styles.title_font, styles.title_w)
+        v.text_box("title", title, .Fixed { pt: styles.title_w }, .Hug, if playable { styles.title } else { styles.title_dim })
+        let artist = desktop.shell.fit_text(mut v, track.artist_names, styles.artist_font, ARTIST_COL_W)
+        v.text_box("artist", artist, .Fixed { pt: ARTIST_COL_W }, .Hug, styles.artist)
+        v.text_box("duration", music.format_duration(track.duration_ms), .Fixed { pt: DURATION_COL_W }, .Hug, styles.duration)
+    }
+}

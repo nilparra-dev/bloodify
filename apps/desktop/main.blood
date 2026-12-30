@@ -1,8 +1,22 @@
 /// Bloodify desktop entry point.
 namespace desktop
 
-/// Temporary entry point while the workspace base is put together.
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("Bloodify is not wired yet.")
-    1u8
+/// Runs the app. `--demo` opens the library on the in-memory services; without it the app
+/// stops with a message, because the live services are not connected yet.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    if !has_demo_flag() {
+        std.sys.Stdio.eprintln(desktop.text.need_demo())
+        return 1u8
+    }
+    provide { ui.WindowHost, music.memory.Demo } {
+        desktop.shell.launch()
+    }
+}
+
+priv fn has_demo_flag() -> bool needs { std.sys.Env } {
+    let args = std.os.args()
+    for arg in args {
+        if arg == "--demo" { return true }
+    }
+    false
 }

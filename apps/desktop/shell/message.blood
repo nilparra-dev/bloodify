@@ -1,0 +1,34 @@
+/// Every message the window receives. Features own the messages in their variant; the shell
+/// owns navigation, resizing, the pump and quitting.
+namespace desktop
+
+/// Application-wide message type passed to every `draw` and `on`. `ui.app` requires Clone and
+/// Storable; both are structural for these plain data types.
+pub enum Msg {
+    Shell(ShellMsg)
+    Home(desktop.home.Msg)
+    Library(desktop.library.Msg)
+    Collection(desktop.collection.Msg)
+    Artist(desktop.artist.Msg)
+    Search(desktop.search.Msg)
+    Player(desktop.player.Msg)
+    Queue(desktop.queue.Msg)
+    Palette(desktop.palette.Msg)
+    Setup(desktop.setup.Msg)
+    Settings(desktop.settings.Msg)
+}
+
+/// Messages the shell handles itself.
+@derive(Eq, Show)
+pub enum ShellMsg {
+    /// Navigate to a destination, pushing the current one onto the back history.
+    Go(desktop.shell.Route)
+    Back
+    Forward
+    /// Drain the answers services queued since the last pump.
+    Pump
+    /// The window size, focus or scale changed.
+    Resized(ui.WindowInfo)
+    OpenPalette
+    Quit
+}

@@ -1,0 +1,112 @@
+/// Every piece of interface text, in English. Views read from here; no other file writes user
+/// facing sentences.
+namespace desktop.text
+
+/// Window title: the product name.
+pub fn window_title() -> str {
+    music.product.NAME.clone()
+}
+
+/// Printed on stderr when the app starts without `--demo`.
+pub fn need_demo() -> str {
+    "Bloodify: live services are not connected yet. Run with --demo to open the demo library."
+}
+
+// --- Navigation and sidebar ---
+
+pub fn nav_home() -> str { "Home" }
+pub fn nav_search() -> str { "Search" }
+pub fn nav_library() -> str { "Your Library" }
+pub fn nav_setup() -> str { "Set Up Playback" }
+pub fn nav_settings() -> str { "Settings" }
+pub fn nav_playlists() -> str { "Playlists" }
+pub fn nav_back() -> str { "Back" }
+pub fn nav_forward() -> str { "Forward" }
+
+pub fn playlists_loading() -> str { "Loading playlists…" }
+pub fn playlists_empty() -> str { "No playlists yet" }
+pub fn playlists_failed() -> str { "Playlists could not be loaded" }
+
+// --- Home ---
+
+pub fn home_empty_title() -> str { "Nothing played yet" }
+pub fn home_empty_body() -> str { "Songs you play show up here." }
+
+// --- Library ---
+
+pub fn library_empty_title() -> str { "Your library is empty" }
+pub fn library_empty_body() -> str { "Playlists, albums and artists you save are listed here." }
+
+// --- Collection (playlists, albums, liked songs) ---
+
+pub fn collection_loading() -> str { "Loading songs…" }
+pub fn collection_empty_title() -> str { "This playlist is empty" }
+pub fn collection_empty_body() -> str { "Songs added to it appear here." }
+pub fn collection_unavailable_title() -> str { "Songs are not available" }
+pub fn collection_unavailable_body() -> str { "Spotify does not share the songs of this playlist." }
+pub fn collection_failed_title() -> str { "This playlist could not be loaded" }
+
+/// "1 song" or "10,000 songs".
+pub fn song_count(n: u64) -> str {
+    if n == 1u64 { "1 song" } else { "${music.format_count(n)} songs" }
+}
+
+/// A sentence for a failure, with a next step where there is one.
+pub fn problem_line(p: music.Problem) -> str {
+    match p {
+        .Offline { .. } => "No connection. Check your network and try again."
+        .RateLimited { .. } => "Spotify asked to wait a moment. Try again shortly."
+        .NotAllowed { .. } => "This account is not on the app's allow list."
+        .SessionExpired => "Your session expired. Sign in again from Set Up Playback."
+        .NotFound { .. } => "Spotify does not have this item."
+        .Unexpected { .. } => "Something went wrong. Try again."
+    }
+}
+
+// --- Artist ---
+
+pub fn artist_title() -> str { "Artist" }
+pub fn artist_empty_title() -> str { "Nothing here yet" }
+pub fn artist_empty_body() -> str { "Albums and singles by this artist are listed here." }
+
+// --- Search ---
+
+pub fn search_empty_title() -> str { "Search your music" }
+pub fn search_empty_body() -> str { "Find songs, albums, artists and playlists." }
+
+// --- Player bar ---
+
+pub fn player_nothing() -> str { "Nothing playing" }
+pub fn player_play() -> str { "Play" }
+pub fn player_pause() -> str { "Pause" }
+pub fn player_prev() -> str { "Prev" }
+pub fn player_next() -> str { "Next" }
+pub fn player_queue() -> str { "Queue" }
+pub fn player_queue_hide() -> str { "Hide queue" }
+pub fn player_unknown_artist() -> str { "Unknown artist" }
+pub fn player_device() -> str { "Playing on this device" }
+
+// --- Queue panel ---
+
+pub fn queue_title() -> str { "Queue" }
+pub fn queue_empty_title() -> str { "The queue is empty" }
+pub fn queue_empty_body() -> str { "Songs you add to the queue show up here." }
+pub fn queue_shared_note() -> str { "Spotify shares only the next 10 songs." }
+
+// --- Command palette ---
+
+pub fn close() -> str { "Close" }
+pub fn palette_placeholder() -> str { "Search and commands" }
+pub fn palette_empty_title() -> str { "Type to search and run commands" }
+pub fn palette_empty_body() -> str { "Press Esc to close." }
+
+// --- Setup ---
+
+pub fn setup_empty_title() -> str { "Connect Spotify and turn on playback" }
+pub fn setup_empty_body() -> str { "Sign in, add your Soloist key and choose this device." }
+
+// --- Settings ---
+
+pub fn settings_title() -> str { "Settings" }
+pub fn settings_empty_title() -> str { "Nothing to change yet" }
+pub fn settings_empty_body() -> str { "Theme, account and player settings live here." }

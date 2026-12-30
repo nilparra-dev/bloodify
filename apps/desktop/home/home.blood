@@ -1,0 +1,34 @@
+/// Home: recently played and the user's playlists. An empty state until those are drawn here.
+namespace desktop.home
+
+/// Home's state.
+@derive(Copy, Eq, Show)
+pub struct State {}
+
+/// Home's messages.
+@derive(Eq, Show)
+pub enum Msg {
+    Page(desktop.shell.PageMsg)
+    Reload
+}
+
+pub fn State.new() -> State {
+    State {}
+}
+
+/// Draws the page inside the content panel.
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    let _ = state
+    desktop.shell.draw_empty_page("home", desktop.text.nav_home(), desktop.text.home_empty_title(), desktop.text.home_empty_body(), pal, screen, mut v)
+}
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut _state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+    let _ = ctx
+    let _ = cmds
+    match msg {
+        .Page(_) => {}
+        .Reload => {}
+    }
+    desktop.shell.Outcome.none()
+}
