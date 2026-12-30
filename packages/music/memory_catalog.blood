@@ -425,6 +425,10 @@ pub layer Catalog.Memory: music.Catalog {
         req
     }
 
+    fn known_releases() -> Vec<music.SongRelease> { [] }
+
+    fn remember_releases(releases: Vec<music.SongRelease>) { let _ = releases }
+
     fn cancel(owner: music.OwnerId) {
         events.with { mut q =>
             let keep = std.VecDeque.new<music.CatalogEvent>()

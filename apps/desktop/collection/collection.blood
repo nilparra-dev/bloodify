@@ -216,8 +216,10 @@ pub struct State {
     pub sel_anchor: Option<u64>
     pub menu_open: bool
     pub menu_ix: u64
-    pub saved_yes: Vec<music.Uri>
-    pub saved_no: Vec<music.Uri>
+    /// Whether each song checked so far is in Liked Songs, by address.
+    saved: std.Map<str, bool>
+    /// Every song before this one is in `saved`, so the next check starts here.
+    saved_from: u64
     pub save_pending: Vec<SavePending>
     pub rename_open: bool
     pub rename_text: str
@@ -333,8 +335,8 @@ pub fn State.new() -> State {
         sel_anchor: .None
         menu_open: false
         menu_ix: 0u64
-        saved_yes: []
-        saved_no: []
+        saved: std.Map.new<str, bool>()
+        saved_from: 0u64
         save_pending: []
         rename_open: false
         rename_text: ""
@@ -1252,8 +1254,8 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.sel_anchor = .None
     state.menu_open = false
     state.menu_ix = 0u64
-    state.saved_yes.clear()
-    state.saved_no.clear()
+    state.saved.clear()
+    state.saved_from = 0u64
     state.save_pending.clear()
     state.rename_open = false
     state.rename_text = ""
@@ -2000,44 +2002,32 @@ priv fn toggle_save(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 ne
 }
 
 priv fn is_saved(state: State, uri: music.Uri) -> bool {
-    for u in state.saved_yes { if u == uri { return true } }
-    false
+    state.saved.get_cloned_str(uri.text()) ?? false
 }
 
 priv fn is_known(state: State, uri: music.Uri) -> bool {
-    for u in state.saved_yes { if u == uri { return true } }
-    for u in state.saved_no { if u == uri { return true } }
-    false
+    state.saved.contains_str(uri.text())
 }
 
 priv fn set_saved(mut state: State, uri: music.Uri, value: bool) {
-    remove_uri(mut state.saved_yes, uri)
-    remove_uri(mut state.saved_no, uri)
-    if state.saved_yes.len() + state.saved_no.len() < MAX_SAVED_KNOWN {
-        if value { state.saved_yes.push(uri.clone()) } else { state.saved_no.push(uri.clone()) }
-    }
+    if state.saved.len() < MAX_SAVED_KNOWN || is_known(state, uri) { state.saved.insert(uri.text(), value) }
 }
 
-priv fn remove_uri(mut list: Vec<music.Uri>, uri: music.Uri) {
-    let i: u64 = 0u64
-    while i < list.len() {
-        if list[i] == uri {
-            let _ = list.try_remove(i)
-        } else {
-            i += 1u64
-        }
-    }
+/// Rows from `at` changed place, so the next saved check starts no later than there.
+priv fn recheck_from(mut state: State, at: u64) {
+    if at < state.saved_from { state.saved_from = at }
 }
 
 priv fn refresh_saved(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
     if state.contains_req is .Some(_) { return 0u64 }
-    if state.saved_yes.len() + state.saved_no.len() >= MAX_SAVED_KNOWN { return 0u64 }
+    if state.saved.len() >= MAX_SAVED_KNOWN { return 0u64 }
+    while state.saved_from < state.tracks.len() && is_known(state, state.tracks[state.saved_from].uri) { state.saved_from += 1u64 }
     let batch: Vec<music.Uri> = []
-    let i = 0u64
+    let i = state.saved_from
     while i < state.tracks.len() && batch.len() < SAVE_BATCH {
-        let uri = state.tracks[i].uri.clone()
+        let uri = state.tracks[i].uri
         if !is_known(state, uri) && !in_uris(batch, uri) {
-            batch.push(uri)
+            batch.push(uri.clone())
         }
         i += 1u64
     }
@@ -2067,6 +2057,7 @@ priv fn remove_track(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 n
     state.edit_track = .Some(track.clone())
     state.edit_pos = at
     let _ = state.tracks.try_remove(at)
+    recheck_from(mut state, at)
     let _ = state.row_labels.try_remove(at)
     let _ = state.row_art_urls.try_remove(at)
     let _ = state.row_days.try_remove(at)
@@ -2152,6 +2143,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                 .Add => {
                     if state.edit_pos < state.tracks.len() {
                         let _ = state.tracks.try_remove(state.edit_pos)
+                        recheck_from(mut state, state.edit_pos)
                         let _ = state.row_labels.try_remove(state.edit_pos)
                         let _ = state.row_art_urls.try_remove(state.edit_pos)
                         let _ = state.row_days.try_remove(state.edit_pos)
@@ -2336,6 +2328,7 @@ priv fn push_track(mut state: State, move track: music.Track) {
 /// Adds a song and its prepared texts at `wanted`, or at the end when that is past it.
 priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
     let at = std.num.min<u64>(wanted, state.tracks.len())
+    recheck_from(mut state, at)
     let day = music.format_day(track.added_on)
     if day.len() > 0u64 { state.has_days = true }
     state.row_labels.insert(at, track_label(track)) ?? ()
@@ -2345,6 +2338,7 @@ priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
 }
 
 priv fn swap_rows(mut state: State, a: u64, b: u64) {
+    recheck_from(mut state, std.num.min<u64>(a, b))
     state.row_labels.swap(a, b)
     state.row_art_urls.swap(a, b)
     state.row_days.swap(a, b)

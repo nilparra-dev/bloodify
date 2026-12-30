@@ -343,6 +343,8 @@ pub service Core {
     fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId;
     fn devices(owner: music.OwnerId) -> music.RequestId;
     fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId;
+    fn known_releases() -> Vec<music.SongRelease>;
+    fn remember_releases(releases: Vec<music.SongRelease>);
     fn catalog_cancel(owner: music.OwnerId);
     fn catalog_cancel_request(id: music.RequestId);
     fn catalog_poll(max: u64) -> Vec<music.CatalogEvent>;
@@ -544,6 +546,21 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         for h in ids { music.Http.cancel(h) }
     }
 
+    fn known_releases() -> Vec<music.SongRelease> {
+        std.sync.Shared.with_mutex<CoreState, Vec<music.SongRelease>>(runtime.state, |mut st: CoreState| -> Vec<music.SongRelease> { st.song_releases.clone() })
+    }
+
+    fn remember_releases(releases: Vec<music.SongRelease>) {
+        std.sync.Shared.with_mutex<CoreState, ()>(runtime.state, |mut st: CoreState| {
+            for each in releases {
+                if st.song_releases.len() >= SONG_RELEASES_MAX { break }
+                let known = false
+                for have in st.song_releases { if have.video == each.video { known = true } }
+                if !known { st.song_releases.push(each.clone()) }
+            }
+        })
+    }
+
     fn catalog_poll(max: u64) -> Vec<music.CatalogEvent> {
         pump_host_ops(runtime)
         drain_catalog(runtime, max)
@@ -588,6 +605,8 @@ pub layer Catalog.Live: music.Catalog needs { Core } {
     fn start_playback(owner: music.OwnerId, start: music.PlayStart) -> music.RequestId { Core.start_playback(owner, start) }
     fn devices(owner: music.OwnerId) -> music.RequestId { Core.devices(owner) }
     fn move_playback(owner: music.OwnerId, device: str) -> music.RequestId { Core.move_playback(owner, device) }
+    fn known_releases() -> Vec<music.SongRelease> { Core.known_releases() }
+    fn remember_releases(releases: Vec<music.SongRelease>) { Core.remember_releases(releases) }
     fn cancel(owner: music.OwnerId) { Core.catalog_cancel(owner) }
     fn cancel_request(id: music.RequestId) { Core.catalog_cancel_request(id) }
     fn poll(max: u64) -> Vec<music.CatalogEvent> { Core.catalog_poll(max) }

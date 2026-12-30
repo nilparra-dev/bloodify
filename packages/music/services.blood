@@ -375,6 +375,10 @@ pub service Catalog {
     fn devices(owner: OwnerId) -> RequestId;
     /// Moves playback to the device with this [[Device.id]], playing or paused as it was.
     fn move_playback(owner: OwnerId, device: str) -> RequestId;
+    /// The releases found so far for songs that came as music videos.
+    fn known_releases() -> Vec<SongRelease>;
+    /// Hands back releases found in an earlier run, so they are not searched again.
+    fn remember_releases(releases: Vec<SongRelease>);
     /// Cancels every pending request of `owner`; their answers are dropped.
     fn cancel(owner: OwnerId);
     /// Cancels one pending request; its answer is dropped.

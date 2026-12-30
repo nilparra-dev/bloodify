@@ -309,6 +309,7 @@ priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, s
         finish_account(ctx.state, active_sign_in, .Err(music.Problem.Unexpected { detail: "sign-in was cancelled" }))
     }
     store_tokens(ctx.state, empty_tokens())
+    std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.song_releases.clear() })
     set_session_state(ctx.state, music.Session.SignedOut)
     let deleted = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
     match deleted {

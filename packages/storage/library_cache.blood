@@ -107,6 +107,14 @@ priv struct StoredLastPlayed {
 }
 
 @derive(std.Json)
+priv struct StoredSongRelease {
+    video: str
+    album_name: str
+    album_uri: str
+    artwork: StoredArtwork
+}
+
+@derive(std.Json)
 priv struct StoredLibrary {
     version: u32
     saved_at_ms: u64
@@ -115,6 +123,7 @@ priv struct StoredLibrary {
     followed_artists: Vec<StoredArtist>
     recent_lists: Vec<StoredRecentList> = []
     last_played: Option<StoredLastPlayed> = .None
+    song_releases: Vec<StoredSongRelease> = []
 }
 
 priv fn uri_kind_to_stored(k: music.UriKind) -> StoredUriKind {
@@ -325,6 +334,10 @@ priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> Store
     for a in library.followed_artists {
         followed_artists.push(artist_to_stored(a))
     }
+    let song_releases: Vec<StoredSongRelease> = []
+    for each in library.song_releases {
+        song_releases.push(StoredSongRelease { video: each.video.text(), album_name: each.album_name.clone(), album_uri: uri_text(each.album_uri), artwork: artwork_to_stored(each.artwork) })
+    }
     let recent_lists: Vec<StoredRecentList> = []
     for list in library.recent_lists {
         recent_lists.push(StoredRecentList { uri: uri_text(list.uri), name: list.name.clone(), artwork: artwork_to_stored(list.artwork) })
@@ -337,6 +350,7 @@ priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> Store
         followed_artists
         recent_lists
         last_played: match library.last_played { .Some(last) => .Some(last_to_stored(last)), .None => .None }
+        song_releases
     }
 }
 
@@ -363,12 +377,18 @@ priv fn file_to_library(file: StoredLibrary) -> Option<music.CachedLibrary> {
         if uri is .None && list.uri.len() > 0u64 { continue }
         recent_lists.push(music.RecentList { uri, name: list.name.clone(), artwork: stored_to_artwork(list.artwork) })
     }
+    let song_releases: Vec<music.SongRelease> = []
+    for each in file.song_releases {
+        let .Some(video) = music.Uri.parse(each.video) else { continue }
+        song_releases.push(music.SongRelease { video, album_name: each.album_name.clone(), album_uri: music.Uri.parse(each.album_uri), artwork: stored_to_artwork(each.artwork) })
+    }
     .Some(music.CachedLibrary {
         playlists
         saved_albums
         followed_artists
         recent_lists
         last_played: match file.last_played { .Some(last) => stored_to_last(last), .None => .None }
+        song_releases
         saved_at_ms: file.saved_at_ms
         version: file.version
     })
@@ -411,7 +431,7 @@ priv fn library_load_at(path: str, now: u64) -> Result<Option<music.CachedLibrar
             match file_to_library(file) {
                 .Some(lib) => {
                     if age > LIBRARY_CACHE_MAX_AGE_MS {
-                        return .Ok(.Some(music.CachedLibrary { recent_lists: lib.recent_lists, last_played: lib.last_played, saved_at_ms: saved_at, version }))
+                        return .Ok(.Some(music.CachedLibrary { recent_lists: lib.recent_lists, last_played: lib.last_played, song_releases: lib.song_releases, saved_at_ms: saved_at, version }))
                     }
                     let stamped = music.CachedLibrary { saved_at_ms: saved_at, version, ..lib }
                     .Ok(.Some(stamped))
