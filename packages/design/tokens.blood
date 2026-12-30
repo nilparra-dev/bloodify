@@ -1,6 +1,6 @@
-/// Design tokens for Bloodify: the dark and light palettes, type scale, weights, spacing,
-/// radii, layout sizes and the focus ring. The shell draws from these, never from literal
-/// colours or sizes.
+/// Design tokens for Bloodify: the dark and light palettes, type scale, weights, bundled
+/// fonts, spacing, radii, layout sizes, control sizes and the focus ring. Screens and
+/// components draw from these, never from literal colours, sizes or font names.
 namespace design
 
 /// One theme's colours. `border`, `border_strong` and `hover` are translucent and composite
@@ -33,7 +33,7 @@ pub struct Palette {
     pub accent_text: ui.Color
     /// Keyboard focus ring.
     pub focus: ui.Color
-    /// Overlay scrim behind the command palette: black at 55%.
+    /// Overlay scrim behind dialogs and menus: black at 55%.
     pub scrim: ui.Color
 }
 
@@ -111,12 +111,69 @@ pub const WEIGHT_BOLD: u16 = 670
 /// with Inter; nothing else in the repository names OpenMono.
 pub const font_numbers: str = "OpenMono"
 
-/// Weight to the toolkit's face slot. Until the bundled weight files are registered these map
-/// to the toolkit's regular, semibold and bold faces.
+/// Typeface registered for everything except times and durations.
+pub const FONT_TEXT: str = "Inter"
+
+/// Face slots design registers at startup: Inter Regular, Medium and Bold, then the numbers
+/// face. Register them with [[install_fonts]] before the first frame.
+pub const FACE_INTER_REGULAR: u8 = ui.FACE_USER
+pub const FACE_INTER_MEDIUM: u8 = ui.FACE_USER + 1u8
+pub const FACE_INTER_BOLD: u8 = ui.FACE_USER + 2u8
+pub const FACE_NUMBERS: u8 = ui.FACE_USER + 3u8
+
+/// Folder holding the bundled font files, relative to the folder that contains the executable.
+pub const FONT_DIR: str = "assets\\fonts"
+pub const FONT_FILE_REGULAR: str = "Inter-Regular.ttf"
+pub const FONT_FILE_MEDIUM: str = "Inter-Medium.ttf"
+pub const FONT_FILE_BOLD: str = "Inter-Bold.ttf"
+
+/// One bundled font file and the face slot it fills.
+pub struct FontFile {
+    pub face: u8
+    pub file: str
+    pub weight: u8
+}
+
+/// The four font files the design system registers. The numbers file is built from the
+/// `font_numbers` token, so replacing OpenMono with Inter changes that token and this file
+/// name together.
+pub fn font_files() -> [FontFile; 4] {
+    [
+        FontFile { face: FACE_INTER_REGULAR, file: FONT_FILE_REGULAR, weight: 0u8 },
+        FontFile { face: FACE_INTER_MEDIUM, file: FONT_FILE_MEDIUM, weight: 0u8 },
+        FontFile { face: FACE_INTER_BOLD, file: FONT_FILE_BOLD, weight: 0u8 },
+        FontFile { face: FACE_NUMBERS, file: "${font_numbers}-Regular.ttf", weight: 0u8 },
+    ]
+}
+
+/// Absolute or relative path of a bundled font file under `base_dir`.
+pub fn font_path(base_dir: str, file: str) -> str {
+    std.path.join(std.path.join(base_dir, FONT_DIR), file)
+}
+
+/// Registers the bundled Inter and numbers files on the runner and on every window it opens
+/// later. `base_dir` is the folder that holds `assets\fonts` (next to the executable, or the
+/// repository root when running from a build folder). Requires `ui.WindowHost`.
+pub fn install_fonts<WinId, Msg>(mut runner: ui.app.Runner<WinId, Msg>, base_dir: str) needs { ui.WindowHost } {
+    for f in font_files() {
+        runner.font(f.face, font_path(base_dir, f.file), f.weight)
+    }
+}
+
+/// Registers Windows system families in the same face slots: the fallback when the bundled
+/// files are unavailable. Segoe UI fills Inter's slots and Consolas fills the numbers slot.
+pub fn install_system_fonts<WinId, Msg>(mut runner: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
+    runner.font(FACE_INTER_REGULAR, "Segoe UI", 0u8)
+    runner.font(FACE_INTER_MEDIUM, "Segoe UI", 1u8)
+    runner.font(FACE_INTER_BOLD, "Segoe UI", 3u8)
+    runner.font(FACE_NUMBERS, "Consolas", 0u8)
+}
+
+/// Weight to the toolkit's face slot: the bundled files registered by [[install_fonts]].
 pub fn face(weight: u16) -> u8 {
-    if weight >= WEIGHT_BOLD { ui.FACE_BOLD }
-    else if weight >= WEIGHT_MEDIUM { ui.FACE_SEMIBOLD }
-    else { ui.FACE_REGULAR }
+    if weight >= WEIGHT_BOLD { FACE_INTER_BOLD }
+    else if weight >= WEIGHT_MEDIUM { FACE_INTER_MEDIUM }
+    else { FACE_INTER_REGULAR }
 }
 
 /// A text font from the scale.
@@ -124,11 +181,28 @@ pub fn font(size: f32, weight: u16) -> ui.Font {
     ui.Font.sized(size, face(weight))
 }
 
-/// The font for times and durations. Until the files behind the `font_numbers` token are
-/// bundled, the toolkit's monospace face stands in.
+/// A centered or right-aligned text font from the scale.
+pub fn font_aligned(size: f32, weight: u16, align: ui.TextAlign) -> ui.Font {
+    ui.Font.aligned(size, face(weight), align)
+}
+
+/// The font for times and durations. Only this function and `font_numbers` pick the numbers
+/// face, so replacing OpenMono with Inter is a one-line change here.
 pub fn numbers_font(size: f32) -> ui.Font {
     let _ = font_numbers
-    ui.Font.sized(size, ui.FACE_MONO)
+    ui.Font.sized(size, FACE_NUMBERS)
+}
+
+/// Weight to the toolkit's built-in Windows faces, for callers that skip font registration.
+pub fn system_face(weight: u16) -> u8 {
+    if weight >= WEIGHT_BOLD { ui.FACE_BOLD }
+    else if weight >= WEIGHT_MEDIUM { ui.FACE_SEMIBOLD }
+    else { ui.FACE_REGULAR }
+}
+
+/// A text font on the toolkit's built-in Windows faces.
+pub fn system_font(size: f32, weight: u16) -> ui.Font {
+    ui.Font.sized(size, system_face(weight))
 }
 
 // --- Spacing ---
@@ -162,6 +236,7 @@ pub const RADIUS_XL: f32 = 12.0
 /// Sidebar width and item height.
 pub const SIDEBAR_W: f32 = 240.0
 pub const SIDEBAR_ITEM_H: f32 = 32.0
+pub const SIDEBAR_ITEM_PAD_X: f32 = 12.0
 /// Gap between the window edge and the raised content panel.
 pub const PANEL_MARGIN: f32 = 8.0
 /// Inset from the content panel's edge and the height of a page header.
@@ -193,3 +268,120 @@ pub fn focus_ring(p: Palette, radius: f32) -> ui.Style {
 pub fn on_accent() -> ui.Color {
     ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
 }
+
+// --- Icons ---
+
+/// Icon sizes in points.
+pub const ICON_SM: f32 = 16.0
+pub const ICON_LG: f32 = 20.0
+/// Stroke widths for the canvas icons at 16 and 20 px.
+pub const ICON_STROKE_SM: f32 = 1.5
+pub const ICON_STROKE_LG: f32 = 1.75
+
+// --- Artwork ---
+
+/// Artwork corner radii: 4 px on small artwork and 8 px on large.
+pub const ARTWORK_RADIUS_SM: f32 = 4.0
+pub const ARTWORK_RADIUS_LG: f32 = 8.0
+/// Artwork inside a 48 px song row and at the top of a collection header.
+pub const ARTWORK_ROW_SIZE: f32 = 36.0
+pub const ARTWORK_HEADER_SIZE: f32 = 160.0
+
+// --- Controls ---
+
+/// Edge width of controls and dividers.
+pub const BORDER_W: f32 = 1.0
+/// Whole-control opacity while disabled.
+pub const DISABLED_OPACITY: f32 = 0.45
+/// How far a hover or press shifts a solid fill toward white or black.
+pub const HOVER_ALPHA: f32 = 0.10
+pub const PRESSED_ALPHA: f32 = 0.18
+
+/// Button heights and horizontal padding by size.
+pub const BUTTON_H_SM: f32 = 28.0
+pub const BUTTON_H_MD: f32 = 32.0
+pub const BUTTON_H_LG: f32 = 36.0
+pub const BUTTON_PAD_X: f32 = 12.0
+/// Square icon button sides by size.
+pub const ICON_BUTTON_SM: f32 = 28.0
+pub const ICON_BUTTON_MD: f32 = 32.0
+pub const ICON_BUTTON_LG: f32 = 36.0
+
+/// Height of a single-line text field and its horizontal padding.
+pub const FIELD_H: f32 = 34.0
+pub const FIELD_PAD_X: f32 = 10.0
+
+/// Switch track, thumb, inset and the height of the row holding the switch and its label.
+pub const SWITCH_W: f32 = 36.0
+pub const SWITCH_H: f32 = 20.0
+pub const SWITCH_THUMB: f32 = 16.0
+pub const SWITCH_INSET: f32 = 2.0
+pub const SWITCH_ROW_H: f32 = 40.0
+
+/// Segmented control height and inner padding.
+pub const SEGMENT_H: f32 = 30.0
+pub const SEGMENT_PAD: f32 = 2.0
+
+/// Menu panel width, row height, padding and shadow.
+pub const MENU_W: f32 = 240.0
+pub const MENU_ITEM_H: f32 = 32.0
+pub const MENU_PAD: f32 = 4.0
+pub const MENU_ITEM_PAD_X: f32 = 12.0
+
+/// Dialog panel width and padding.
+pub const DIALOG_W: f32 = 420.0
+pub const DIALOG_PAD: f32 = 20.0
+
+/// Tooltip padding.
+pub const TOOLTIP_PAD_X: f32 = 8.0
+pub const TOOLTIP_PAD_Y: f32 = 4.0
+
+/// Toast maximum width and padding.
+pub const TOAST_W: f32 = 380.0
+pub const TOAST_PAD_X: f32 = 14.0
+pub const TOAST_PAD_Y: f32 = 10.0
+
+/// Divider thickness.
+pub const DIVIDER_H: f32 = 1.0
+
+/// Skeleton line height and corner radius.
+pub const SKELETON_LINE_H: f32 = 12.0
+pub const SKELETON_RADIUS: f32 = 4.0
+
+/// Icon size in empty and error states.
+pub const STATE_ICON: f32 = 28.0
+
+/// Shadow used by floating surfaces (menus, dialogs, toasts).
+pub const SHADOW_BLUR: f32 = 12.0
+pub const SHADOW_DY: f32 = 4.0
+pub const SHADOW_ALPHA: f32 = 0.25
+
+// --- Music ---
+
+/// Song row horizontal inset, gap between columns and fixed column widths.
+pub const SONG_ROW_PAD_X: f32 = 16.0
+pub const SONG_ROW_GAP: f32 = 12.0
+pub const SONG_INDEX_W: f32 = 24.0
+pub const SONG_DURATION_W: f32 = 44.0
+
+/// Playing indicator bars.
+pub const PLAYING_BAR_W: f32 = 2.0
+pub const PLAYING_BAR_GAP: f32 = 2.0
+
+/// Seek bar and volume slider heights, track and thumb sizes, and keyboard steps.
+pub const SEEK_BAR_H: f32 = 20.0
+pub const SEEK_TRACK_H: f32 = 4.0
+pub const SEEK_THUMB: f32 = 10.0
+pub const SEEK_DEFAULT_W: f32 = 240.0
+pub const SEEK_STEP_MS: u64 = 5000u64
+pub const SEEK_PAGE_MS: u64 = 30000u64
+
+pub const VOLUME_H: f32 = 20.0
+pub const VOLUME_TRACK_H: f32 = 4.0
+pub const VOLUME_THUMB: f32 = 10.0
+pub const VOLUME_DEFAULT_W: f32 = 120.0
+pub const VOLUME_STEP: f32 = 0.05
+pub const VOLUME_PAGE_STEP: f32 = 0.10
+
+/// Collection header gap between artwork and text.
+pub const COLLECTION_HEADER_GAP: f32 = 20.0
