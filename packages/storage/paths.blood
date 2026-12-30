@@ -1,0 +1,115 @@
+/// Where storage keeps its files under the user's app data directory, plus the small filesystem
+/// and time helpers the other storage files use.
+namespace storage
+
+/// Root folder under the user's local app data: `%LOCALAPPDATA%\Bloodify` on Windows.
+pub fn app_data_dir() -> str needs { std.sys.Env } {
+    let base = std.sys.state_dir() ?? "."
+    std.path.join(base, music.product.DATA_DIR_NAME)
+}
+
+/// Path of the saved preferences file.
+pub fn settings_path() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), music.product.SETTINGS_FILE)
+}
+
+/// Path of the file a damaged settings file is renamed to before defaults replace it.
+pub fn settings_bad_path() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), "${music.product.SETTINGS_FILE}.bad")
+}
+
+/// Path of the library snapshot file.
+pub fn library_cache_path() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), music.product.LIBRARY_CACHE_FILE)
+}
+
+/// Folder holding cached artwork files.
+pub fn artwork_dir() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), music.product.ARTWORK_DIR)
+}
+
+/// Path of the diagnostic log file.
+pub fn log_path() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), LOG_FILE)
+}
+
+/// Wall-clock milliseconds since the Unix epoch, or 0 when the clock is before it.
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
+}
+
+/// Wall-clock timestamp for file times, clamped to the epoch.
+priv fn timestamp_from_ns(ns: i64) -> std.time.Timestamp {
+    if ns < 0i64 { std.time.Timestamp { ns: 0i64 } } else { std.time.Timestamp { ns } }
+}
+
+/// FNV-1a 64-bit hash, used for bounded artwork file names and cache checksums.
+@overflow(wrap)
+priv fn fnv1a64(bytes: [u8]) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325u64
+    for b in bytes {
+        hash ^= b.to_u64()
+        hash = hash * 0x100000001b3u64
+    }
+    hash
+}
+
+/// Bounded regular-file read result.
+priv enum FileRead {
+    Missing
+    Data(std.bytes.Bytes)
+    /// The file is larger than the caller's bound.
+    TooLarge
+    Failed
+}
+
+/// Reads a regular file of at most `max_bytes` bytes. A missing file and an oversized file are
+/// reported separately; every other filesystem failure becomes `Failed`.
+priv fn read_bounded(path: str, max_bytes: u64) -> FileRead needs { std.sys.Fs } {
+    match try std.sys.Fs.read_regular_bounded(path, max_bytes) {
+        .Ok(bytes) => .Data(move bytes)
+        .Err(err) => match err.kind {
+            .NotFound => .Missing
+            .Invalid => .TooLarge
+            _ => .Failed
+        }
+    }
+}
+
+/// Creates `path`'s parent folders when needed.
+priv fn ensure_parent(path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match std.path.parent_view(path) {
+        .Some(parent) => {
+            let owned = parent.to_owned()
+            match try std.sys.Fs.make_dir_all(owned) {
+                .Ok(()) => .Ok(())
+                .Err(_) => .Err(music.Problem.Unexpected { detail: "could not create the app data folder" })
+            }
+        }
+        .None => .Ok(())
+    }
+}
+
+/// Replaces `path` atomically with `bytes`, creating the parent folder first.
+priv fn write_atomic(path: str, bytes: [u8]) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match ensure_parent(path) {
+        .Ok(()) => ()
+        .Err(problem) => return .Err(problem)
+    }
+    match try std.sys.Fs.write_atomic(path, bytes) {
+        .Ok(()) => .Ok(())
+        .Err(_) => .Err(music.Problem.Unexpected { detail: "could not write a file in the app data folder" })
+    }
+}
+
+/// Removes a file, treating an already-missing file as success.
+priv fn remove_if_present(path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match try std.sys.Fs.remove(path) {
+        .Ok(()) => .Ok(())
+        .Err(err) => match err.kind {
+            .NotFound => .Ok(())
+            _ => .Err(music.Problem.Unexpected { detail: "could not remove a file in the app data folder" })
+        }
+    }
+}

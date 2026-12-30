@@ -1,0 +1,179 @@
+/// A small diagnostic log file under the app data folder, capped in size and scrubbed before
+/// anything is written. Storage never logs tokens, keys, emails, client secrets or listening
+/// history; callers pass short event messages and `redact` removes credential-shaped text anyway.
+namespace storage
+
+/// Name of the diagnostic log file inside the app data folder.
+pub const LOG_FILE: str = "bloodify.log"
+
+/// Default size limit of the log file, 256 KiB.
+pub const LOG_LIMIT_BYTES: u64 = 256u64 * 1024u64
+
+/// Longest scrubbed message kept on one log line, in ASCII bytes.
+pub const LOG_MESSAGE_MAX_BYTES: u64 = 400u64
+
+/// Severity written at the start of a log line.
+@derive(Copy, Eq, Show)
+pub enum LogLevel {
+    Info
+    Warn
+    Error
+}
+
+priv fn level_text(level: LogLevel) -> str {
+    match level {
+        .Info => "INFO"
+        .Warn => "WARN"
+        .Error => "ERROR"
+    }
+}
+
+/// A size-limited diagnostic log file. `Logger.at` names any path and limit (tests use a temp
+/// file); `Logger.app` writes `%LOCALAPPDATA%\Bloodify\bloodify.log`.
+@derive(Eq, Show)
+pub struct Logger {
+    path: str
+    limit_bytes: u64
+}
+
+pub fn Logger.at(path: str, limit_bytes: u64) -> Logger {
+    Logger { path: path.clone(), limit_bytes }
+}
+
+pub fn Logger.app() -> Logger needs { std.sys.Env } {
+    Logger { path: log_path(), limit_bytes: LOG_LIMIT_BYTES }
+}
+
+/// Scrubs a message before it reaches the log file. It keeps printable ASCII, collapses
+/// whitespace, bounds the length and replaces credential-shaped tokens:
+/// - anything containing an `@` and a dot (an email address),
+/// - URLs,
+/// - tokens containing a sensitive word (`token`, `secret`, `password`, `authorization`,
+///   `bearer`, `api_key`, `client_id`, `refresh`, `access_key`, `key`),
+/// - long unbroken alphanumeric/hex/base64-like runs (24+ bytes).
+/// The word after a redacted sensitive token is redacted as well, so `Bearer x`, `token x` and
+/// `Authorization: x` do not leak the value.
+pub fn redact(text: str) -> str {
+    let normalized = text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    let out = std.bytes.Bytes.new()
+    let redact_next = false
+    for raw in normalized.split(" ") {
+        if raw.len() == 0u64 { continue }
+        let token = clean_token(raw)
+        if token.len() == 0u64 { continue }
+        if redact_next {
+            out.push_str("<redacted>")
+            out.push_byte(' ')
+            redact_next = false
+            continue
+        }
+        let lower = std.text.ascii_lower_str(token)
+        let sensitive = lower.contains("token")
+            || lower.contains("secret")
+            || lower.contains("password")
+            || lower.contains("passwd")
+            || lower.contains("authorization")
+            || lower.contains("bearer")
+            || lower.contains("api_key")
+            || lower.contains("apikey")
+            || lower.contains("client_id")
+            || lower.contains("refresh")
+            || lower.contains("access_key")
+            || lower.contains("key")
+        let email = token.contains("@") && token.contains(".")
+        let url = lower.contains("://")
+        let looks_secret = long_secret(token)
+        if sensitive || email || url || looks_secret {
+            out.push_str("<redacted>")
+            out.push_byte(' ')
+            if sensitive { redact_next = true }
+        } else {
+            out.push_str(token)
+            out.push_byte(' ')
+        }
+    }
+    let raw_out = out.to_str_ascii() ?? ""
+    let trimmed = raw_out.trim()
+    let n = std.num.min<u64>(trimmed.len(), LOG_MESSAGE_MAX_BYTES)
+    let clipped = std.bytes.Bytes.new()
+    for i in 0..n {
+        clipped.push_byte(trimmed.byte(i))
+    }
+    clipped.to_str_ascii() ?? ""
+}
+
+priv fn clean_token(token: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if b >= 32u8 && b < 127u8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte('?')
+        }
+    }
+    out.to_str_ascii() ?? ""
+}
+
+priv fn long_secret(token: str) -> bool {
+    if token.len() < 24u64 { return false }
+    let dots = 0u64
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        let digit = b >= '0' && b <= '9'
+        let upper = b >= 'A' && b <= 'Z'
+        let lower = b >= 'a' && b <= 'z'
+        if b == '.' {
+            dots += 1u64
+        } else if !(digit || upper || lower || b == '_' || b == '-' || b == '+' || b == '=') {
+            return false
+        }
+    }
+    dots <= 4u64
+}
+
+/// Appends one scrubbed line. When the file would pass `limit_bytes`, the oldest whole lines are
+/// dropped so the file never grows past the limit; a single line longer than the limit is
+/// truncated to the limit. Filesystem failures are ignored: logging never fails its caller.
+pub fn Logger.write(l: Logger, level: LogLevel, message: str) -> () needs { std.sys.Fs, std.sys.Clock } {
+    if l.limit_bytes == 0u64 { return }
+    let safe = redact(message)
+    let text = "${now_ms()} ${level_text(level)} ${safe}\n"
+    let line: Vec<u8> = std.bytes.of_str(text)
+    let content = std.bytes.Bytes.new()
+    match try std.sys.Fs.read_regular_bounded(l.path, l.limit_bytes) {
+        .Ok(old) => {
+            let old_vec = std.bytes.Bytes.into_vec(move old)
+            content.push_bytes(old_vec.view_of())
+        }
+        .Err(_) => ()
+    }
+    content.push_bytes(line.view_of())
+    if line.len() > l.limit_bytes {
+        content.consume(content.len() - l.limit_bytes)
+    }
+    while content.len() > l.limit_bytes {
+        let view = content.view_of()
+        let cut = 0u64
+        let found = for i in 0..view.len() {
+            if view[i] == '\n' {
+                cut = i + 1u64
+                break true
+            }
+        } else {
+            false
+        }
+        if found && cut > 0u64 {
+            content.consume(cut)
+        } else {
+            content.consume(content.len() - l.limit_bytes)
+        }
+    }
+    let bytes = content.view_of()
+    let _ = write_atomic(l.path, bytes)
+}
+
+/// Writes one scrubbed line to the app log file.
+pub fn log(level: LogLevel, message: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    Logger.app().write(level, message)
+}
