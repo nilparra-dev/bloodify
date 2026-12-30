@@ -379,11 +379,11 @@ uint64_t wh_desktop_monitor_work_areas(int64_t *out, uint64_t max_monitors) {
 }
 
 /// Writes the outer window rectangle (left, top, width, height) in physical pixels. Returns 1
-/// for a live window, 0 for an invalid handle.
+/// for a live window, 0 for an invalid handle or a minimized window, which Windows parks at -32000.
 uint64_t wh_desktop_window_geometry(uint64_t window, int64_t *out) {
     if (out == NULL || window == 0u) return 0u;
     HWND hwnd = (HWND)(uintptr_t)window;
-    if (!IsWindow(hwnd)) return 0u;
+    if (!IsWindow(hwnd) || IsIconic(hwnd)) return 0u;
     RECT rc;
     if (!GetWindowRect(hwnd, &rc)) return 0u;
     out[0] = (int64_t)rc.left;

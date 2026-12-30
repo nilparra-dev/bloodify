@@ -8,6 +8,10 @@
 - Settings, the cover preview card and the now playing screen show the stream quality Soloist reports, such as Lossless · 24-bit, and point to the device's quality setting in the Spotify app when the tier is lower. The pairing step mentions choosing Lossless or Very high.
 - Covers are decoded for high-DPI screens: rows at 192 px, cards and headers at 512 px and the large cover at 1024 px. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 32 MiB.
 
+### Fixed
+
+- Closing Bloodify while it is minimized no longer makes it forget where the window was.
+
 ## [0.1.0] - 2026-12-30
 
 The first release of Bloodify, a native Windows desktop player for Spotify Premium written in Blood 0.0.26. This release is ready for supervised testing on a real Windows PC and Spotify account. Live sign-in, playback, the installer and the signed update path have not been exercised end to end yet, as noted below.
