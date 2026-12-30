@@ -509,7 +509,7 @@ priv fn draw_menu_item<Msg>(mut v: ui.View<Msg>, index: u64, item: MenuItem, pal
         })
         return
     }
-    let id = v.scope_id().child(item_label)
+    let id = v.scope_id().child(item_label).child("action")
     let st = v.style(ui.Style {
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)

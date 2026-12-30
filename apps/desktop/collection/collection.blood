@@ -32,6 +32,42 @@ const DURATION_COL_W: f32 = 44.0
 const PICKER_ROW_H: f32 = 36.0
 const PICKER_VIEW_H: f32 = 240.0
 
+priv fn content_id() -> ui.Id {
+    ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+}
+
+priv fn collection_root_id() -> ui.Id {
+    content_id().child("collection_root")
+}
+
+priv fn song_row_id(ix: u64) -> ui.Id {
+    collection_root_id().child("collection").child("collection_body").child("songs").index(ix)
+}
+
+priv fn rename_trigger_id() -> ui.Id {
+    collection_root_id().child("collection").child("actions").child("rename")
+}
+
+priv fn play_trigger_id() -> ui.Id {
+    collection_root_id().child("collection").child("actions").child("play").child("action")
+}
+
+priv fn rename_field_id() -> ui.Id {
+    collection_root_id().child("rename_dialog").child("center").child("middle").child("panel").child("rename_text")
+}
+
+priv fn menu_item_id(index: u64) -> ui.Id {
+    collection_root_id().child("song_menu").child("layer").child("panel").child("item_${index}").child("action")
+}
+
+priv fn picker_row_id(ix: u64) -> ui.Id {
+    collection_root_id().child("picker_dialog").child("center").child("middle").child("panel").child("picker_list").index(ix)
+}
+
+priv fn picker_cancel_id() -> ui.Id {
+    collection_root_id().child("picker_dialog").child("center").child("middle").child("panel").child("actions").child("cancel")
+}
+
 /// The four states of the page.
 @derive(Eq, Show)
 pub enum LoadState {
@@ -629,13 +665,6 @@ priv fn draw_rename_dialog(state: State, pal: design.Palette, mut v: ui.View<des
 priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     if !state.picker_open { return }
     let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let row_st = v.style(ui.Style {
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(pal.hover)
-        pressed_bg: .Some(pal.raised_strong)
-        radius: design.RADIUS_SM
-        pad: ui.Insets.xy(design.SPACE_2, 0.0)
-    })
     let row_title = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     design.dialog(mut v, "picker_dialog", true, desktop.text.collection_picker_title(), pal, desktop.Msg.Collection(Msg.DismissPicker), |mut v| {
@@ -652,8 +681,21 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
             for i in at.first..at.end {
                 if i < state.picker_playlists.len() {
                     let item = state.picker_playlists[i]
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICKER_ROW_H }, align: .Center, style: row_st }, |mut v| {
+                    let row_id = v.scope_id().index(i)
+                    let row_style = v.style(ui.Style {
+                        bg: .Some(ui.Color.clear())
+                        hover_bg: .Some(pal.hover)
+                        pressed_bg: .Some(pal.raised_strong)
+                        border_w: design.BORDER_W
+                        border: .Some(ui.Color.clear())
+                        pressed_border: .Some(pal.focus)
+                        radius: design.RADIUS_SM
+                        pad: ui.Insets.xy(design.SPACE_2, 0.0)
+                        focus_for: row_id
+                    })
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICKER_ROW_H }, align: .Center, style: row_style }, |mut v| {
                         v.on_click(desktop.Msg.Collection(Msg.PickerPick(i)))
+                        v.describe(ui.SELECTABLE, "")
                         v.describe_label(item.name)
                         design.fitted_text_box(mut v, "name", item.name, title_font, 340.0, .Fill, row_title)
                     })
@@ -689,9 +731,61 @@ priv fn draw_toast(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { music.Catalog, music.Player, music.ArtworkStore, music.Desktop } {
+    let was_menu = state.menu_open
+    let was_rename = state.rename_open
+    let was_picker = state.picker_open
+    let was_picker_rows = state.picker_playlists.len()
     let out = on_impl(mut state, move msg, ctx, mut cmds)
+    resolve_modals(was_menu, was_rename, was_picker, was_picker_rows, state, mut cmds)
     if state.header_dirty { refresh_header(mut state) }
     out
+}
+
+/// Keeps the player bar's window shortcuts quiet while a collection dialog or menu is open,
+/// moves focus into a newly opened dialog and returns it to the row or button that opened it.
+priv fn resolve_modals(
+    was_menu: bool,
+    was_rename: bool,
+    was_picker: bool,
+    was_picker_rows: u64,
+    state: State,
+    mut cmds: ui.Cmds<desktop.Msg>,
+) {
+    let was_modal = was_menu || was_rename || was_picker
+    let now_modal = state.menu_open || state.rename_open || state.picker_open
+    if now_modal != was_modal {
+        cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(now_modal)))
+    }
+    if !was_picker && state.picker_open {
+        cmds.focus(picker_cancel_id())
+    } else if state.picker_open && was_picker && was_picker_rows == 0u64 && state.picker_playlists.len() > 0u64 {
+        cmds.focus(picker_row_id(0u64))
+    } else if was_picker && !state.picker_open {
+        cmds.focus(song_row_id(state.menu_ix))
+    } else if !was_menu && state.menu_open {
+        cmds.focus(menu_item_id(first_enabled_menu_item(state)))
+    } else if was_menu && !state.menu_open {
+        cmds.focus(song_row_id(state.menu_ix))
+    }
+    if !was_rename && state.rename_open {
+        cmds.focus(rename_field_id())
+    } else if was_rename && !state.rename_open {
+        if state.edit_req is .Some(_) {
+            cmds.focus(play_trigger_id())
+        } else {
+            cmds.focus(rename_trigger_id())
+        }
+    }
+}
+
+priv fn first_enabled_menu_item(state: State) -> u64 {
+    let model = build_menu(state)
+    let i = 0u64
+    while i < model.items.len() {
+        if !model.items[i].disabled { return i }
+        i += 1u64
+    }
+    0u64
 }
 
 priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
@@ -707,6 +801,13 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             .Left => {
                 remember_scroll(mut state)
                 clear_pending(mut state)
+                state.menu_open = false
+                state.rename_open = false
+                state.rename_error = ""
+                state.picker_open = false
+                state.picker_pending = false
+                state.picker_req = .None
+                state.picker_playlists.clear()
                 desktop.shell.Outcome.none()
             }
             .Resized => {

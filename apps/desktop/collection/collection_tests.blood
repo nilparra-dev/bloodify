@@ -106,6 +106,78 @@ test "owned playlist edits undo removals, refuse edits on others and roll back a
     }
 }
 
+priv struct ModalEffects {
+    sends: Vec<desktop.Msg> = []
+    focus: Option<ui.Id> = .None
+}
+
+priv fn collect_modal_effects(mut cmds: ui.Cmds<desktop.Msg>) -> ModalEffects {
+    let out = ModalEffects {}
+    cmds.drain { move eff => match eff {
+        .Send { msg } => out.sends.push(msg)
+        .Focus { key } => out.focus = .Some(key)
+        _ => {}
+    } }
+    out
+}
+
+priv fn sent_modal(sends: Vec<desktop.Msg>, open: bool) -> bool {
+    for msg in sends {
+        match msg {
+            desktop.Msg.Player(desktop.player.Msg.ModalChanged(value)) => if value == open { return true },
+            _ => {}
+        }
+    }
+    false
+}
+
+test "collection menus and dialogs mark the player modal and move focus" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let owned = music.Uri.trusted(.Playlist, "pl16")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: owned })))
+        assert app.collection.status is .Ready
+        let ctx = desktop.shell.Ctx { owner: app.nav.owner, window_w: app.window_w, window_h: app.window_h, live: false }
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.MenuOpen(0u64), ctx, mut cmds)
+        let open_effects = collect_modal_effects(mut cmds)
+        assert sent_modal(open_effects.sends, true)
+        assert open_effects.focus == .Some(menu_item_id(first_enabled_menu_item(app.collection)))
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.MenuClose, ctx, mut cmds)
+        let close_effects = collect_modal_effects(mut cmds)
+        assert sent_modal(close_effects.sends, false)
+        assert close_effects.focus == .Some(song_row_id(0u64))
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.RenameOpen, ctx, mut cmds)
+        let rename_open = collect_modal_effects(mut cmds)
+        assert rename_open.focus == .Some(rename_field_id())
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.DismissRename, ctx, mut cmds)
+        let rename_close = collect_modal_effects(mut cmds)
+        assert rename_close.focus == .Some(rename_trigger_id())
+        assert sent_modal(rename_close.sends, false)
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.MenuOpen(0u64), ctx, mut cmds)
+        let _ = collect_modal_effects(mut cmds)
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.MenuPick(3u64), ctx, mut cmds)
+        let picker_open = collect_modal_effects(mut cmds)
+        assert app.collection.picker_open
+        assert picker_open.focus == .Some(picker_cancel_id())
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.collection.on(mut app.collection, Msg.DismissPicker, ctx, mut cmds)
+        let picker_close = collect_modal_effects(mut cmds)
+        assert sent_modal(picker_close.sends, false)
+        assert picker_close.focus == .Some(song_row_id(0u64))
+    }
+}
+
 test "Ctrl and Shift select ranges and Enter or double-click plays from that song" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
