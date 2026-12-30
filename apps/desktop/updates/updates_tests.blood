@@ -191,30 +191,30 @@ test "manifest parsing, semver ordering and release URL allowlist" {
     assert compare_versions("1.0.0-alpha.2", "1.0.0-alpha.10") is .Some(c) && c < 0i32
     assert compare_versions("1.0.0+build.1", "1.0.0+build.2") is .Some(c) && c == 0i32
     assert compare_versions("1.2", "1.2.0") is .None
-    assert is_newer_version("0.2.0", "0.1.0")
-    assert !is_newer_version("0.1.0", music.product.VERSION)
+    assert is_newer_version("1.1.0", "1.0.0")
+    assert !is_newer_version("1.0.0", music.product.VERSION)
 
     assert release_download_prefix() == "https://github.com/nilparra-dev/bloodify/releases/download/"
-    let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/Bloodify-Setup-0.2.0.exe"
+    let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/Bloodify-Setup-1.1.0.exe"
     assert url_allowed(base)
-    assert !url_allowed("http://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/x.exe")
-    assert !url_allowed("https://github.com/other/bloodify/releases/download/v0.2.0/x.exe")
-    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/../evil.exe")
-    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/x.exe?token=1")
-    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/")
+    assert !url_allowed("http://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/x.exe")
+    assert !url_allowed("https://github.com/other/bloodify/releases/download/v1.1.0/x.exe")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/../evil.exe")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/x.exe?token=1")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/")
     assert !url_allowed("")
 
     let sha = all_sha(0xa5u8)
-    let good = manifest_json("0.2.0", base, sha, 2048u64, "0.1.0")
+    let good = manifest_json("1.1.0", base, sha, 2048u64, "1.0.0")
     match parse_manifest(std.bytes.of_str(good).view_of()) {
         .Ok(m) => {
-            assert m.version == "0.2.0" && m.installer_url == base && m.sha256 == sha && m.size_bytes == 2048u64 && m.min_version == "0.1.0"
+            assert m.version == "1.1.0" && m.installer_url == base && m.sha256 == sha && m.size_bytes == 2048u64 && m.min_version == "1.0.0"
         }
         .Err(_) => assert false
     }
-    let bad_url = manifest_json("0.2.0", "https://example.invalid/setup.exe", sha, 2048u64, "")
+    let bad_url = manifest_json("1.1.0", "https://example.invalid/setup.exe", sha, 2048u64, "")
     assert parse_manifest(std.bytes.of_str(bad_url).view_of()) is .Err(_)
-    let bad_sha = manifest_json("0.2.0", base, "abc", 2048u64, "")
+    let bad_sha = manifest_json("1.1.0", base, "abc", 2048u64, "")
     assert parse_manifest(std.bytes.of_str(bad_sha).view_of()) is .Err(_)
     assert parse_manifest(std.bytes.of_str("not json").view_of()) is .Err(_)
 
@@ -244,11 +244,11 @@ test "signature policy rejects an unsigned or tampered manifest before staging" 
     } {
         set_root("C:\\updates-sig-test")
         std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
-        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
-        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let installer_url = "${base}/Bloodify-Setup-1.1.0.exe"
         let sha = all_sha(0xa5u8)
-        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
-        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let manifest = manifest_json("1.1.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)
         let responses: Vec<ScriptedResponse> = []
         responses.push(text_response(feed))
         responses.push(text_response(manifest))
@@ -272,7 +272,7 @@ test "signature policy rejects an unsigned or tampered manifest before staging" 
                 assert get_calls(transport) == 3u64
                 let paths = paths_from_env()
                 assert read_pending(paths) is .None
-                assert !std.sys.Fs.exists(staged_installer_for(paths, "0.2.0"))?
+                assert !std.sys.Fs.exists(staged_installer_for(paths, "1.1.0"))?
                 assert take_settled_impl(mut state) == 3u64
             }
         }
@@ -288,11 +288,11 @@ test "checksum mismatch is rejected and never staged" {
     } {
         set_root("C:\\updates-sha-test")
         std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
-        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
-        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let installer_url = "${base}/Bloodify-Setup-1.1.0.exe"
         // The installer hashes to 0xa5 bytes but the manifest claims 0x11.
-        let manifest = manifest_json("0.2.0", installer_url, all_sha(0x11u8), 4u64, "")
-        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let manifest = manifest_json("1.1.0", installer_url, all_sha(0x11u8), 4u64, "")
+        let feed = release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)
         let responses: Vec<ScriptedResponse> = []
         responses.push(text_response(feed))
         responses.push(text_response(manifest))
@@ -317,7 +317,7 @@ test "checksum mismatch is rejected and never staged" {
                 assert state.phase is .Rejected { detail } && detail.contains("checksum")
                 let paths = paths_from_env()
                 assert read_pending(paths) is .None
-                assert !std.sys.Fs.exists(staged_installer_for(paths, "0.2.0"))?
+                assert !std.sys.Fs.exists(staged_installer_for(paths, "1.1.0"))?
                 assert take_settled_impl(mut state) == 4u64
             }
         }
@@ -333,11 +333,11 @@ test "verified update downloads in the background and writes a staged marker" {
     } {
         set_root("C:\\updates-stage-test")
         std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
-        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
-        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let installer_url = "${base}/Bloodify-Setup-1.1.0.exe"
         let sha = all_sha(0xa5u8)
-        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
-        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let manifest = manifest_json("1.1.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)
         let responses: Vec<ScriptedResponse> = []
         responses.push(text_response(feed))
         responses.push(text_response(manifest))
@@ -361,22 +361,22 @@ test "verified update downloads in the background and writes a staged marker" {
                 pump_tick(mut state, ctx)
                 pump_tick(mut state, ctx)
                 pump_tick(mut state, ctx)
-                assert state.phase is .Staged { version } && version == "0.2.0"
-                assert state.staged is .Some(s) && s.version == "0.2.0" && s.size_bytes == 4u64 && s.sha256 == sha
+                assert state.phase is .Staged { version } && version == "1.1.0"
+                assert state.staged is .Some(s) && s.version == "1.1.0" && s.size_bytes == 4u64 && s.sha256 == sha
                 assert take_settled_impl(mut state) == 4u64
 
                 let paths = paths_from_env()
-                let staged_path = staged_installer_for(paths, "0.2.0")
+                let staged_path = staged_installer_for(paths, "1.1.0")
                 let staged_bytes = std.sys.Fs.read_regular_bounded(staged_path, 16u64)?
                 assert staged_bytes.to_str()? == "exe!"
                 let marker = match read_pending(paths) {
                     .Some(m) => m
                     .None => { assert false; PendingMarker {} }
                 }
-                assert marker.version == "0.2.0" && marker.previous_version == music.product.VERSION
+                assert marker.version == "1.1.0" && marker.previous_version == music.product.VERSION
                 assert marker.sha256 == sha && marker.size_bytes == 4u64 && marker.installer_path == staged_path
                 let saved = read_state_file(paths.state_file)
-                assert saved.last_status == "staged" && saved.staged_version == "0.2.0"
+                assert saved.last_status == "staged" && saved.staged_version == "1.1.0"
                 assert saved.last_checked_ms == 1_700_000_000_000u64
 
                 std.sync.Shared.with_mutex(transport, |mut st: ScriptedTransportState| {
@@ -457,11 +457,11 @@ test "apply waits while playing and defers until the next launch" {
     } {
         set_root("C:\\updates-play-test")
         std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
-        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
-        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let installer_url = "${base}/Bloodify-Setup-1.1.0.exe"
         let sha = all_sha(0xa5u8)
-        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
-        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let manifest = manifest_json("1.1.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)
         let responses: Vec<ScriptedResponse> = []
         responses.push(text_response(feed))
         responses.push(text_response(manifest))
@@ -492,7 +492,7 @@ test "apply waits while playing and defers until the next launch" {
                 assert state.playing
 
                 let _ = on_impl(mut state, Msg.ApplyNow, ctx, mut cmds)
-                assert state.phase is .Deferred { version } && version == "0.2.0"
+                assert state.phase is .Deferred { version } && version == "1.1.0"
                 let paths = paths_from_env()
                 assert read_pending(paths) is .Some(_)
 
@@ -514,20 +514,20 @@ test "helper script carries paths, probe flag and installer hash" {
     assert !script.contains("$$probe.ExitCode -eq 0")
     assert (script.contains("-LiteralPath $$StagedInstaller") || script.contains("Run-Installer $$StagedInstaller")) && script.contains("$$WaitPid")
 
-    let paths = make_paths("C:\\Users\\test\\AppData\\Local\\Bloodify")
+    let paths = make_paths("C:\\test\\Bloodify")
     let marker = PendingMarker {
-        version: "0.2.0"
-        previous_version: "0.1.0"
-        installer_path: staged_installer_for(paths, "0.2.0")
+        version: "1.1.0"
+        previous_version: "1.0.0"
+        installer_path: staged_installer_for(paths, "1.1.0")
         sha256: all_sha(0xa5u8)
         size_bytes: 4u64
         staged_ms: 1u64
     }
     assert pending_valid(marker, paths)
     let bad_path = PendingMarker {
-        version: "0.2.0"
-        previous_version: "0.1.0"
-        installer_path: "C:\\Users\\test\\AppData\\Local\\Bloodify\\updates\\staging\\..\\evil.exe"
+        version: "1.1.0"
+        previous_version: "1.0.0"
+        installer_path: "C:\\test\\Bloodify\\updates\\staging\\..\\evil.exe"
         sha256: all_sha(0xa5u8)
         size_bytes: 4u64
         staged_ms: 1u64
