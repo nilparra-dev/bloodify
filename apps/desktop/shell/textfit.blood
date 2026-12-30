@@ -5,21 +5,8 @@ namespace desktop.shell
 /// when it had to be cut. Texts of 28 bytes or fewer are returned unchanged: they fit every
 /// place this is used without measuring.
 pub fn fit_text<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, max_w: f32) -> str {
-    if text.len() <= 28u64 { return text.clone() }
-    if max_w <= 0.0 { return "" }
-    if v.measure_text(text, font) <= max_w { return text.clone() }
-    let budget = max_w - v.measure_text("…", font)
-    if budget <= 0.0 { return "" }
-    let lo: u64 = 0
-    let hi: u64 = text.len()
-    while lo < hi {
-        let mid = lo + (hi - lo + 1u64) / 2u64
-        let b = text.floor_char_boundary(mid)
-        if b <= lo || v.measure_text(text[0..b], font) > budget {
-            if b <= lo { hi = lo } else { hi = mid - 1u64 }
-        } else {
-            lo = b
-        }
-    }
-    "${text[0..lo]}…"
+    let n = design.fit_bytes(mut v, text, font, max_w)
+    if n == design.FIT_NONE { return "" }
+    if n >= text.len() { return text.clone() }
+    "${text[0..n]}…"
 }

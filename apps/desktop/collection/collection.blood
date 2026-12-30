@@ -95,6 +95,17 @@ pub struct State {
     pub kind: Kind
     /// Songs loaded so far, in collection order from the first page.
     pub tracks: Vec<music.Track>
+    /// Screen-reader label and 64 px cover URL for each loaded song, built once when the song
+    /// arrives instead of on every frame.
+    row_labels: Vec<str>
+    row_art_urls: Vec<str>
+    /// Header strings built when the collection metadata or count changes.
+    hd_title: str
+    hd_kind: str
+    hd_meta: str
+    hd_desc: str
+    hd_art: str
+    header_dirty: bool
     pub total: u64
     /// Rows the virtual list was built for and the viewport height it was built with.
     pub list: ui.VList
@@ -189,6 +200,14 @@ pub fn State.new() -> State {
         album: .None
         kind: .Playlist
         tracks: []
+        row_labels: []
+        row_art_urls: []
+        hd_title: ""
+        hd_kind: ""
+        hd_meta: ""
+        hd_desc: ""
+        hd_art: ""
+        header_dirty: false
         total: 0u64
         list: empty_list(400.0)
         list_total: 0u64
@@ -260,9 +279,7 @@ pub fn is_owned(state: State) -> bool {
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let inner_w = desktop.shell.panel_inner_w(screen.win_w)
     let row_w = desktop.shell.content_w(screen.win_w) - design.SONG_ROW_PAD_X * 2.0
-    let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
 
     v.stack("collection_root", ui.Box.fill(), |mut v| {
         v.key(.Up, ui.Mods {}, desktop.Msg.Collection(Msg.KeyUp))
@@ -288,7 +305,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 draw_header(state, pal, mut v)
                 draw_actions(state, pal, mut v)
                 v.col("collection_body", ui.Box.fill(), |mut v| {
-                    draw_body(state, pal, inner_w, row_w, body_style, mut v)
+                    draw_body(state, pal, row_w, mut v)
                 })
             }
         })
@@ -297,6 +314,33 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         draw_picker_dialog(state, pal, mut v)
         draw_toast(state, pal, mut v)
     })
+}
+
+/// Row text styles shared by every visible row, built once per frame.
+@derive(Copy)
+priv struct RowStyles {
+    title: ui.StyleId
+    title_current: ui.StyleId
+    title_faint: ui.StyleId
+    sub: ui.StyleId
+    sub_faint: ui.StyleId
+    number: ui.StyleId
+    number_faint: ui.StyleId
+}
+
+priv fn row_styles(mut v: ui.View<desktop.Msg>, pal: design.Palette) -> RowStyles {
+    let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let num_font = design.numbers_font(design.TYPE_XS)
+    RowStyles {
+        title: v.style(ui.Style { font: title_font, color: .Some(pal.text) })
+        title_current: v.style(ui.Style { font: title_font, color: .Some(pal.accent_text) })
+        title_faint: v.style(ui.Style { font: title_font, color: .Some(pal.text_faint) })
+        sub: v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
+        sub_faint: v.style(ui.Style { font: sub_font, color: .Some(pal.text_faint) })
+        number: v.style(ui.Style { font: num_font, color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
+        number_faint: v.style(ui.Style { font: num_font, color: .Some(pal.text_faint), text_align: .Some(ui.TextAlign.Right) })
+    }
 }
 
 priv fn has_metadata(state: State) -> bool {
@@ -332,6 +376,26 @@ priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
 }
 
 priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let image = state.art.image_for_url(state.hd_art)
+    v.col("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
+        design.collection_header(mut v, "header_row", design.CollectionHeaderSpec {
+            title: state.hd_title
+            kind: state.hd_kind
+            meta: state.hd_meta
+            description: state.hd_desc
+            image
+        }, pal)
+    })
+}
+
+/// Builds the header strings that depend on collection metadata, its count or kind. Called at
+/// the end of `on` only when one of those changed.
+priv fn refresh_header(mut state: State) {
+    let kind_label = match state.kind {
+        .Playlist => desktop.text.collection_kind_playlist()
+        .Album => desktop.text.collection_kind_album()
+        .Liked => desktop.text.collection_kind_liked()
+    }
     let title = match state.kind {
         .Playlist => match state.playlist {
             .Some(info) => info.name.clone()
@@ -342,11 +406,6 @@ priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
             .None => desktop.text.collection_kind_album()
         }
         .Liked => desktop.text.library_liked_title()
-    }
-    let kind_label = match state.kind {
-        .Playlist => desktop.text.collection_kind_playlist()
-        .Album => desktop.text.collection_kind_album()
-        .Liked => desktop.text.collection_kind_liked()
     }
     let count = if state.total > 0u64 {
         state.total
@@ -379,17 +438,12 @@ priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
         .Playlist => match state.playlist { .Some(info) => info.description.clone(), .None => "" },
         _ => ""
     }
-    let art_url = header_art_url(state)
-    let image = state.art.image_for_url(art_url)
-    v.col("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
-        design.collection_header(mut v, "header_row", design.CollectionHeaderSpec {
-            title
-            kind: kind_label
-            meta
-            description
-            image
-        }, pal)
-    })
+    state.hd_title = title
+    state.hd_kind = kind_label
+    state.hd_meta = meta
+    state.hd_desc = description
+    state.hd_art = header_art_url(state)
+    state.header_dirty = false
 }
 
 priv fn draw_actions(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
@@ -404,8 +458,7 @@ priv fn draw_actions(state: State, pal: design.Palette, mut v: ui.View<desktop.M
     })
 }
 
-priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, row_w: f32, body_style: ui.StyleId, mut v: ui.View<desktop.Msg>) {
-    let _ = inner_w
+priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<desktop.Msg>) {
     match state.status {
         .Loading => {
             design.skeleton_lines(mut v, "loading_lines", 6, design.SKELETON_LINE_H, design.SPACE_4, pal)
@@ -446,10 +499,11 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, row_w: f32, b
         .Ready => {
             let track_count = state.tracks.len()
             let at = state.list.shown()
+            let styles = row_styles(mut v, pal)
             let rows_open = v.open_list("songs", ui.Box.fill(), at)
             for i in at.first..at.end {
                 if i < track_count {
-                    draw_track_row(state, i, pal, row_w, mut v)
+                    draw_track_row(state, i, pal, row_w, styles, mut v)
                 } else {
                     // The page holding this row has not arrived yet.
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_NO_ART_H } }, |mut _v| {})
@@ -474,7 +528,6 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, row_w: f32, b
                 }
                 _ => ui.Reply.Pass
             } })
-            let _ = body_style
         }
     }
 }
@@ -488,13 +541,12 @@ priv fn is_selected(state: State, ix: u64) -> bool {
     false
 }
 
-priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, styles: RowStyles, mut v: ui.View<desktop.Msg>) {
     let track = state.tracks[ix]
     let playable = track.is_playable()
     let height = track_row_h(track)
     let has_art = !track.artwork.images.is_empty()
-    let art_url = artwork_url(track.artwork, 64u64)
-    let art_image = state.art.image_for_url(art_url)
+    let art_image = state.art.image_for_url(state.row_art_urls[ix])
     let saved = is_saved(state, track.uri)
     let selected = is_selected(state, ix)
     let current = match state.playback.item {
@@ -516,28 +568,14 @@ priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, m
     let heart_w = if saved { design.ICON_SM + gap } else { 0.0 }
     let fixed = design.SONG_INDEX_W + DURATION_COL_W + art_w + heart_w + gap * 2.0
     let text_w = if row_w > fixed + 60.0 { row_w - fixed } else { 60.0 }
+    let title_style = if current { styles.title_current } else if !playable { styles.title_faint } else { styles.title }
+    let sub_style = if playable { styles.sub } else { styles.sub_faint }
+    let number_st = if playable { styles.number } else { styles.number_faint }
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
-    let title_style = v.style(ui.Style {
-        font: title_font
-        color: .Some(if current { pal.accent_text } else if !playable { pal.text_faint } else { pal.text })
-    })
-    let sub_style = v.style(ui.Style { font: sub_font, color: .Some(if playable { pal.text_muted } else { pal.text_faint }) })
-    let index_style = v.style(ui.Style {
-        font: design.numbers_font(design.TYPE_XS)
-        color: .Some(pal.text_muted)
-        text_align: .Some(ui.TextAlign.Right)
-    })
-    let duration_style = v.style(ui.Style {
-        font: design.numbers_font(design.TYPE_XS)
-        color: .Some(if playable { pal.text_muted } else { pal.text_faint })
-        text_align: .Some(ui.TextAlign.Right)
-    })
 
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap, style: row_st }, |mut v| {
-        let base_label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-        let label = if playable { base_label } else { "${base_label}, ${desktop.text.collection_unavailable_tag()}" }
-        v.describe_label(label)
+        v.describe_label(state.row_labels[ix])
         let sel_flag: u8 = if selected { ui.SELECTED } else { 0u8 }
         let flags: u8 = ui.SELECTABLE | sel_flag
         v.describe(flags, "")
@@ -548,27 +586,19 @@ priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, m
             if current {
                 design.playing_indicator(mut v, "bars", playing, if current { pal.accent_text } else { pal.text_muted }, design.ICON_SM, "")
             } else {
-                let number_st = v.style(ui.Style {
-                    font: design.numbers_font(design.TYPE_XS)
-                    color: .Some(if playable { pal.text_muted } else { pal.text_faint })
-                    text_align: .Some(ui.TextAlign.Right)
-                })
                 v.text_box("no", "${ix + 1u64}", .Fill, .Hug, number_st)
             }
         })
-        let title = if text_w > 0.0 { design.fit_text(mut v, track.name, title_font, text_w) } else { track.name.clone() }
-        let artist = if text_w > 0.0 { design.fit_text(mut v, track.artist_names, sub_font, text_w) } else { track.artist_names.clone() }
         v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-            v.text_box("title", title, .Fill, .Hug, title_style)
-            if artist.len() > 0u64 {
-                v.text_box("artist", artist, .Fill, .Hug, sub_style)
+            design.fitted_text_box(mut v, "title", track.name, title_font, text_w, .Fill, title_style)
+            if track.artist_names.len() > 0u64 {
+                design.fitted_text_box(mut v, "artist", track.artist_names, sub_font, text_w, .Fill, sub_style)
             }
         })
         if saved {
             design.icon(mut v, "saved", .HeartFilled, design.IconSpec { size: design.ICON_SM, color: pal.accent_text })
         }
-        v.text_box("duration", music.format_duration(track.duration_ms), .Fixed { pt: DURATION_COL_W }, .Hug, duration_style)
-        let _ = index_style
+        v.text_box("duration", music.format_duration(track.duration_ms), .Fixed { pt: DURATION_COL_W }, .Hug, number_st)
     })
 }
 
@@ -622,11 +652,10 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
             for i in at.first..at.end {
                 if i < state.picker_playlists.len() {
                     let item = state.picker_playlists[i]
-                    let fitted = design.fit_text(mut v, item.name, title_font, 340.0)
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICKER_ROW_H }, align: .Center, style: row_st }, |mut v| {
                         v.on_click(desktop.Msg.Collection(Msg.PickerPick(i)))
                         v.describe_label(item.name)
-                        v.text_box("name", fitted, .Fill, .Hug, row_title)
+                        design.fitted_text_box(mut v, "name", item.name, title_font, 340.0, .Fill, row_title)
                     })
                 } else {
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICKER_ROW_H } }, |mut _v| {})
@@ -659,6 +688,13 @@ priv fn draw_toast(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Catalog, music.Player, music.ArtworkStore, music.Desktop } {
+    let out = on_impl(mut state, move msg, ctx, mut cmds)
+    if state.header_dirty { refresh_header(mut state) }
+    out
+}
+
+priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { music.Catalog, music.Player, music.ArtworkStore, music.Desktop } {
     match msg {
         .Page(page) => match page {
@@ -703,7 +739,6 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let _ = state.list.scroll_by(dy)
             let at = state.list.shown()
             state.need_end = at.end
-            remember_scroll(mut state)
             let n1 = ensure_visible_art(mut state, ctx)
             let n2 = load_more(mut state, ctx)
             desktop.shell.Outcome.requested(n1 + n2)
@@ -842,6 +877,9 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.album = .None
     state.uri = .None
     state.tracks.clear()
+    state.row_labels.clear()
+    state.row_art_urls.clear()
+    state.header_dirty = true
     state.total = 0u64
     state.list_total = 0u64
     state.contents_unavailable = false
@@ -1019,10 +1057,13 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     let url = artwork_url(info.artwork, 320u64)
                     state.contents_unavailable = unavailable
                     state.playlist = .Some(info)
+                    state.header_dirty = true
                     let art_n = request_art(mut state, ctx, url, 320u64)
                     if unavailable {
                         state.total = 0u64
                         state.tracks.clear()
+                        state.row_labels.clear()
+                        state.row_art_urls.clear()
                         state.page_req = .None
                         state.page_pending = false
                         state.status = .Empty
@@ -1047,6 +1088,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                 .Ok(info) => {
                     let url = artwork_url(info.artwork, 320u64)
                     state.album = .Some(info)
+                    state.header_dirty = true
                     request_art(mut state, ctx, url, 320u64)
                 }
                 .Err(problem) => {
@@ -1144,10 +1186,24 @@ priv fn handle_page_answer(mut state: State, request: music.RequestId, move outc
         .Ok(page) => {
             if state.contents_unavailable { return 0u64 }
             let total = page.total
-            for item in move page.items { state.tracks.push(item) }
+            let old_len = state.tracks.len()
+            for item in move page.items { push_track(mut state, move item) }
             state.total = total
+            state.header_dirty = true
             state.status = if total == 0u64 { .Empty } else { .Ready }
-            rebuild_list(mut state, true)
+            if state.list_total != total {
+                rebuild_list(mut state, true)
+            } else {
+                // Rows already exist for the whole collection; only the newly loaded ones can
+                // change from the default no-artwork height.
+                let i = old_len
+                while i < state.tracks.len() {
+                    if !state.tracks[i].artwork.images.is_empty() {
+                        let _ = state.list.resize(i, design.SONG_ROW_H)
+                    }
+                    i += 1u64
+                }
+            }
             if state.restore_offset is .Some(saved) {
                 let _ = state.list.scroll_to(saved)
                 state.restore_offset = .None
@@ -1317,7 +1373,6 @@ priv fn scroll_row_into_view(mut state: State, ix: u64) {
     }
     let at2 = state.list.shown()
     state.need_end = at2.end
-    remember_scroll(mut state)
 }
 
 priv fn play_track(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 needs { music.Player } {
@@ -1547,7 +1602,10 @@ priv fn remove_track(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 n
     state.edit_track = .Some(track.clone())
     state.edit_pos = at
     let _ = state.tracks.try_remove(at)
+    let _ = state.row_labels.try_remove(at)
+    let _ = state.row_art_urls.try_remove(at)
     state.total = state.total.saturating_sub(1u64)
+    state.header_dirty = true
     state.selected.clear()
     state.sel_anchor = .None
     rebuild_list(mut state, true)
@@ -1574,6 +1632,7 @@ priv fn move_track(mut state: State, from: u64, to: u64, ctx: desktop.shell.Ctx)
     let b = state.tracks[to].clone()
     state.tracks[from] = b
     state.tracks[to] = a
+    swap_rows(mut state, from, to)
     rebuild_list(mut state, true)
     state.selected.clear()
     state.selected.push(to)
@@ -1616,9 +1675,10 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
             match kind {
                 .Remove => {
                     if state.edit_track is .Some(track) {
-                        insert_track(mut state.tracks, state.edit_pos, track.clone())
+                        insert_row(mut state, state.edit_pos, track.clone())
                         state.total += 1u64
                     }
+                    state.header_dirty = true
                     rebuild_list(mut state, true)
                     state.undo_track = .None
                     state.undo_playlist = .None
@@ -1626,8 +1686,11 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                 .Add => {
                     if state.edit_pos < state.tracks.len() {
                         let _ = state.tracks.try_remove(state.edit_pos)
+                        let _ = state.row_labels.try_remove(state.edit_pos)
+                        let _ = state.row_art_urls.try_remove(state.edit_pos)
                         state.total = state.total.saturating_sub(1u64)
                     }
+                    state.header_dirty = true
                     rebuild_list(mut state, true)
                 }
                 .Move => {
@@ -1636,6 +1699,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                         let b = state.tracks[state.edit_to].clone()
                         state.tracks[state.edit_from] = b
                         state.tracks[state.edit_to] = a
+                        swap_rows(mut state, state.edit_from, state.edit_to)
                     }
                     rebuild_list(mut state, true)
                     state.sel_anchor = .Some(state.edit_from)
@@ -1648,6 +1712,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                             let updated = info.clone()
                             updated.name = state.edit_old_name.clone()
                             state.playlist = .Some(updated)
+                            state.header_dirty = true
                         }
                     }
                 }
@@ -1676,8 +1741,9 @@ priv fn apply_add_answer(mut state: State, playlist: music.Uri, move outcome: Re
                 let new_total = if info.track_count > old_total { info.track_count } else { old_total + 1u64 }
                 let all_loaded = state.tracks.len() == old_total
                 state.playlist = .Some(info.clone())
+                state.header_dirty = true
                 if all_loaded {
-                    if track is .Some(t) { state.tracks.push(t) }
+                    if track is .Some(t) { push_track(mut state, move t) }
                 }
                 state.total = new_total
                 rebuild_list(mut state, true)
@@ -1716,6 +1782,7 @@ priv fn rename_confirm(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { 
         updated.name = name.clone()
         state.playlist = .Some(updated)
     }
+    state.header_dirty = true
     state.rename_open = false
     state.rename_error = ""
     1u64
@@ -1773,8 +1840,9 @@ priv fn toast_undo(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
     let pos = state.undo_pos
     let req = music.Catalog.add_to_playlist(ctx.owner, uri, track.uri, .Some(pos))
     let at = if pos <= state.tracks.len() { pos } else { state.tracks.len() }
-    insert_track(mut state.tracks, at, track.clone())
+    insert_row(mut state, at, track.clone())
     state.total += 1u64
+    state.header_dirty = true
     rebuild_list(mut state, true)
     state.edit_req = .Some(req)
     state.edit_kind = .Add
@@ -1787,15 +1855,53 @@ priv fn toast_undo(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
     1u64
 }
 
-priv fn insert_track(mut v: Vec<music.Track>, at: u64, track: music.Track) {
-    let copy = track.clone()
-    v.push(track.clone())
-    let i = v.len() - 1u64
+/// Screen-reader label for one row, built once when the track enters the page.
+priv fn track_label(track: music.Track) -> str {
+    let base = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+    if track.is_playable() { base } else { "${base}, ${desktop.text.collection_unavailable_tag()}" }
+}
+
+priv fn push_track(mut state: State, move track: music.Track) {
+    let label = track_label(track)
+    let art = artwork_url(track.artwork, 64u64)
+    state.tracks.push(move track)
+    state.row_labels.push(label)
+    state.row_art_urls.push(art)
+}
+
+priv fn insert_row(mut state: State, at: u64, move track: music.Track) {
+    let label = track_label(track)
+    let art = artwork_url(track.artwork, 64u64)
+    state.tracks.push(move track)
+    state.row_labels.push(label)
+    state.row_art_urls.push(art)
+    let last = state.tracks.len() - 1u64
+    let pushed = state.tracks[last].clone()
+    let pushed_label = state.row_labels[last].clone()
+    let pushed_art = state.row_art_urls[last].clone()
+    let i = last
     while i > at {
-        v[i] = v[i - 1u64].clone()
+        state.tracks[i] = state.tracks[i - 1u64].clone()
+        state.row_labels[i] = state.row_labels[i - 1u64].clone()
+        state.row_art_urls[i] = state.row_art_urls[i - 1u64].clone()
         i -= 1u64
     }
-    if at < v.len() { v[at] = copy }
+    if at < last {
+        state.tracks[at] = pushed
+        state.row_labels[at] = pushed_label
+        state.row_art_urls[at] = pushed_art
+    }
+}
+
+priv fn swap_rows(mut state: State, a: u64, b: u64) {
+    let la = state.row_labels[a].clone()
+    let lb = state.row_labels[b].clone()
+    state.row_labels[a] = lb
+    state.row_labels[b] = la
+    let ua = state.row_art_urls[a].clone()
+    let ub = state.row_art_urls[b].clone()
+    state.row_art_urls[a] = ub
+    state.row_art_urls[b] = ua
 }
 
 priv fn current_is(state: State, uri: music.Uri) -> bool {
@@ -1909,7 +2015,7 @@ priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 need
     let n: u64 = 0u64
     let i = at.first
     while i < at.end && i < state.tracks.len() {
-        let url = artwork_url(state.tracks[i].artwork, 64u64)
+        let url = state.row_art_urls[i]
         if url.len() > 0u64 {
             if state.art.request(owner, url, 64u64) { n += 1u64 }
         }
@@ -1966,30 +2072,37 @@ pub fn CoverCache.image_for_url(c: CoverCache, url: str) -> Option<ui.ImageId> {
 }
 
 pub fn CoverCache.reject(mut c: CoverCache, request: music.RequestId, url: str) -> bool {
-    let found = for i in 0..c.pending_req.len() {
+    let _ = url
+    let removed: Option<str> = for i in 0..c.pending_req.len() {
         if c.pending_req[i] == request {
             let _ = c.pending_req.try_remove(i)
-            let _ = c.pending_url.try_remove(i)
-            break true
+            break c.pending_url.try_remove(i)
         }
-    } else { false }
-    if found && c.failed.len() < MAX_ART && url.len() > 0u64 {
-        let seen = false
-        for u in c.failed { if u == url { seen = true } }
-        if !seen { c.failed.push(url.clone()) }
+    } else { .None }
+    match move removed {
+        .Some(u) => {
+            if c.failed.len() < MAX_ART && u.len() > 0u64 {
+                let seen = false
+                for f in c.failed { if f == u { seen = true } }
+                if !seen { c.failed.push(u) }
+            }
+            true
+        }
+        .None => false
     }
-    found
 }
 
 pub fn CoverCache.receive_image(mut c: CoverCache, request: music.RequestId, image: ui.ImageId) -> bool {
     for i in 0..c.pending_req.len() {
         if c.pending_req[i] == request {
-            let url = c.pending_url[i].clone()
             let _ = c.pending_req.try_remove(i)
-            let _ = c.pending_url.try_remove(i)
-            if c.urls.len() < MAX_ART {
-                c.urls.push(url)
-                c.images.push(image)
+            let url = c.pending_url.try_remove(i)
+            match url {
+                .Some(u) => if c.urls.len() < MAX_ART {
+                    c.urls.push(u)
+                    c.images.push(image)
+                },
+                .None => {}
             }
             return true
         }

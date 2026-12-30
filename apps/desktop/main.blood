@@ -3,16 +3,23 @@ namespace desktop
 
 /// Runs the app. `--demo` opens the library on the in-memory services; without it the app runs
 /// on the live Spotify, Soloist, storage and Windows services.
-pub fn main() -> u8 needs { std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let started_ns = std.perf.now_ns()
     if desktop.updates.is_update_probe() {
         provide { std.sys.Host } {
             let _ = desktop.updates.mark_healthy()
         }
         return 0u8
     }
-    if has_demo_flag() {
+    let flags = app_flags()
+    let demo = flags.0
+    let timings = flags.1
+    if timings {
+        desktop.shell.print_timing("args", desktop.shell.elapsed_ms(started_ns, std.perf.now_ns()))
+    }
+    if demo {
         provide { ui.WindowHost, std.sys.Host, windows_host.NativeSys, desktop.updates.Transport.Live, music.memory.Demo } {
-            desktop.shell.launch(false)
+            desktop.shell.launch_with_timings(false, timings, started_ns)
         }
     } else {
         provide {
@@ -33,16 +40,19 @@ pub fn main() -> u8 needs { std.sys.Env } {
         } {
             match desktop.updates.apply_pending_on_startup() {
                 .Some(code) => code
-                .None => desktop.shell.launch(true)
+                .None => desktop.shell.launch_with_timings(true, timings, started_ns)
             }
         }
     }
 }
 
-priv fn has_demo_flag() -> bool needs { std.sys.Env } {
-    let args = std.os.args()
-    for arg in args {
-        if arg == "--demo" { return true }
+/// Reads `--demo` and `--timings` in one pass over the command line.
+priv fn app_flags() -> (bool, bool) needs { std.sys.Env } {
+    let demo = false
+    let timings = false
+    for arg in std.os.args() {
+        if arg == "--demo" { demo = true }
+        else if arg == "--timings" { timings = true }
     }
-    false
+    (demo, timings)
 }
