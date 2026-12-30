@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Soloist installs. Every install stopped after the download, because the app asked for a larger file limit than its own unzip step accepts.
 - Inter and OpenMono now load wherever the app is started from. Before, they loaded only from the repository folder, and an installed copy fell back to Segoe UI and Consolas.
 - The update helper receives the path of the running app instead of an empty one.
 - Clicking a button, slider or field no longer draws a blue or white outline around it. The outline shows only when moving with Tab.

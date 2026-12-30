@@ -15,8 +15,9 @@ pub const EVENT_LIMIT: u64 = 256u64
 /// Pending worker jobs before the layer refuses work as busy.
 pub const JOB_LIMIT: u64 = 256u64
 
-/// Largest accepted download body and extracted executable.
-pub const MAX_SOLOIST_BYTES: u64 = 128u64 * 1024u64 * 1024u64
+/// Largest accepted download body and extracted executable. `Archives.Zip` refuses a request above
+/// its own 64 MiB entry limit, so a larger value here makes every install fail.
+pub const MAX_SOLOIST_BYTES: u64 = 64u64 * 1024u64 * 1024u64
 
 /// Soloist's `-z` cache bound in MB. Matches `Preferences.cache_limit_mb`'s default.
 pub const CACHE_SIZE_MB: str = "512"

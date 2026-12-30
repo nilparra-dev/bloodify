@@ -840,6 +840,15 @@ priv fn send_failed_command(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>
     .Lost
 }
 
+/// Completes a request that has nothing to do because Soloist is already connected. The snapshot
+/// goes first: a caller that shows "starting" while it waits needs a state to move on to.
+priv fn answer_with_setup(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, request: music.RequestId, command: music.PlayerCommand) {
+    runtime.with_mutex { mut s =>
+        layer_push(mut s, music.PlayerEvent.Setup { setup: s.setup.clone() })
+    }
+    complete_command(runtime, request, command, .Ok(()))
+}
+
 priv fn online_job(
     mut w: Worker,
     runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
@@ -967,15 +976,15 @@ priv fn online_job(
             }
         },
         .Install { request } => {
-            complete_command(runtime, request, .Install, .Ok(()))
+            answer_with_setup(runtime, request, .Install)
             .Ok
         },
         .Retry { request } => {
-            complete_command(runtime, request, .Retry, .Ok(()))
+            answer_with_setup(runtime, request, .Retry)
             .Ok
         },
         .Start { request } => {
-            complete_command(runtime, request, .Start, .Ok(()))
+            answer_with_setup(runtime, request, .Start)
             .Ok
         },
         .SubmitKey { request, key } => .KeyNeeded { request, key: key.clone() },
@@ -994,10 +1003,7 @@ priv fn online_job(
                 complete_command(runtime, request, .Setup, .Err(busy_problem("cancelled")))
             } else {
                 // Answer immediately while connected: the state is live and pushed as snapshots.
-                runtime.with_mutex { mut s =>
-                    layer_push(mut s, music.PlayerEvent.Setup { setup: s.setup.clone() })
-                }
-                complete_command(runtime, request, .Setup, .Ok(()))
+                answer_with_setup(runtime, request, .Setup)
             }
             .Ok
         },
