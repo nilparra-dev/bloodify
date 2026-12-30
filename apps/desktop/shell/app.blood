@@ -27,6 +27,9 @@ pub struct App {
     pub live: bool
     pub windows_dark: bool
     pub theme_ticks: u64
+    pub media: MediaSync
+    pub tray: TraySync
+    pub placement: WindowSync
     pub home: desktop.home.State
     pub library: desktop.library.State
     pub collection: desktop.collection.State
@@ -74,6 +77,9 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         live
         windows_dark
         theme_ticks: 0u64
+        media: MediaSync.new()
+        tray: TraySync.new()
+        placement: WindowSync.new()
         home: desktop.home.State.new()
         library: desktop.library.State.new()
         collection: desktop.collection.State.new()
@@ -100,7 +106,10 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
 /// the sign-in callback or 429 gate needs polling.
 pub fn pump_interval_ms(s: App) -> Option<i64> {
     if s.background.busy() { return .Some(PUMP_INTERVAL_MS) }
-    if s.live && live_polling(s) { return .Some(LIVE_PUMP_INTERVAL_MS) }
+    if s.live {
+        if !s.placement.visible { return .Some(HIDDEN_PUMP_INTERVAL_MS) }
+        if live_polling(s) { return .Some(LIVE_PUMP_INTERVAL_MS) }
+    }
     .None
 }
 
@@ -151,15 +160,21 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
         kind: ui.app.WindowKind.Standard {
             initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }
             min: .Some(ui.Size { w: design.WINDOW_MIN_W, h: design.WINDOW_MIN_H })
+            close: ui.app.ClosePolicy.Ask
+            visible: s.placement.visible
         }
         theme
         motion: .Full
     }
     sh.window_with(ui.app.MAIN, desktop.text.window_title(), spec)
+    sh.on_close(desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
     sh.on_change { info => desktop.Msg.Shell(desktop.ShellMsg.Resized(info)) }
     sh.on_quit(desktop.Msg.Shell(desktop.ShellMsg.Quit))
     if pump_interval_ms(s) is .Some(ms) {
         sh.every("background", std.time.millis(ms), desktop.Msg.Shell(desktop.ShellMsg.Pump))
+    }
+    if s.placement.visible {
+        sh.every("geometry", std.time.millis(GEOMETRY_POLL_MS), desktop.Msg.Shell(desktop.ShellMsg.GeometryTick))
     }
 }
 
@@ -209,7 +224,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             }
             let more = poll_services(mut s, mut cmds)
             if more { cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump)) }
-            if s.live {
+            if s.live && s.placement.visible {
                 s.theme_ticks += 1u64
                 if s.theme_ticks >= 80u64 {
                     s.theme_ticks = 0u64
@@ -221,12 +236,62 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         .Resized(info) => {
             let w = info.w
             let h = info.h
-            if w != s.window_w || h != s.window_h {
+            let size_changed = w != s.window_w || h != s.window_h
+            let scale_changed = info.scale != s.placement.scale && info.scale > 0.0
+            if size_changed {
                 s.window_w = w
                 s.window_h = h
+            }
+            if scale_changed {
+                s.placement.scale = info.scale
+                s.placement.reclamp_pending = true
+            }
+            if size_changed || scale_changed {
                 let ctx = Ctx { owner: s.nav.owner, window_w: w, window_h: h, live: s.live }
                 notify_resized(mut s, ctx, mut cmds)
             }
+        }
+        .CloseRequested => {
+            if should_hide_on_close(s) {
+                save_observed_geometry(mut s)
+                s.placement.visible = false
+                s.placement.restore_requested = false
+            } else {
+                quit_app(mut s, mut cmds)
+            }
+        }
+        .DesktopEvent(ev) => {
+            apply_desktop_event(mut s, move ev, mut cmds)
+        }
+        .GeometryTick => {}
+        .GeometryObserved(geometry) => {
+            if s.placement.observed != .Some(geometry) {
+                s.placement.observed = .Some(geometry)
+                s.placement.pending = .Some(geometry)
+                s.placement.geometry_token += 1u64
+                let token = s.placement.geometry_token
+                cmds.after(std.time.millis(GEOMETRY_SAVE_DELAY_MS), desktop.Msg.Shell(desktop.ShellMsg.SaveGeometry(token)))
+            }
+        }
+        .SaveGeometry(token) => {
+            if token == s.placement.geometry_token {
+                if s.placement.pending is .Some(geometry) {
+                    s.placement.pending = .None
+                    if !geometry_matches_prefs(s.preferences, geometry) {
+                        s.preferences.window_x = geometry.x
+                        s.preferences.window_y = geometry.y
+                        s.preferences.window_w = geometry.w
+                        s.preferences.window_h = geometry.h
+                        s.preferences.window_placed = true
+                        let me = s.background.shell_owner
+                        let _ = music.Settings.save(me, s.preferences.clone())
+                        shell_started(mut s, 1u64, mut cmds)
+                    }
+                }
+            }
+        }
+        .Resumed => {
+            resume_sync(mut s, mut cmds)
         }
         .OpenPalette => {
             let owner = s.background.shell_owner
@@ -248,9 +313,153 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             apply_session(mut s, session, mut cmds)
         }
         .Quit => {
-            music.Player.shutdown()
-            cmds.quit()
+            quit_app(mut s, mut cmds)
         }
+    }
+}
+
+/// Applies a saved placement once the preferences arrive and keeps the Windows startup entry in
+/// step once per launch.
+pub fn apply_startup_preferences(mut app: App) needs { music.Desktop } {
+    if app.placement.startup_applied { return }
+    app.placement.startup_applied = true
+    app.placement.placement_pending = true
+    let enabled = app.preferences.start_with_windows
+    let startup_state = StartupState {
+        live: app.live
+        synced: app.placement.startup_entry_synced
+        enabled
+    }
+    if startup_entry_action(startup_state) is .Some(flag) {
+        app.placement.startup_entry_synced = true
+        let _ = music.Desktop.set_start_with_windows(flag)
+    }
+}
+
+/// Stores the last observed rectangle in preferences and saves it best-effort for close, quit
+/// and hide-to-tray.
+pub fn save_observed_geometry(mut app: App) needs { music.Settings } {
+    let geometry: Option<WindowGeometry> = match app.placement.pending {
+        .Some(g) => Option<WindowGeometry>.Some(g),
+        .None => app.placement.observed
+    }
+    match geometry {
+        .Some(g) => {
+            if !geometry_matches_prefs(app.preferences, g) {
+                app.preferences.window_x = g.x
+                app.preferences.window_y = g.y
+                app.preferences.window_w = g.w
+                app.preferences.window_h = g.h
+                app.preferences.window_placed = true
+                let me = app.background.shell_owner
+                let _ = music.Settings.save(me, app.preferences)
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Applies one desktop event with the shared mapping.
+pub fn apply_desktop_event(mut app: App, move event: music.DesktopEvent, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Player, music.Settings, music.Desktop } {
+    let action = desktop_event_action(event, app.media.playback)
+    match action {
+        .Some(SystemAction.Player(intent)) => send_player_intent(mut app, intent, mut cmds),
+        .Some(SystemAction.OpenWindow) => show_window(mut app),
+        .Some(SystemAction.Quit) => quit_app(mut app, mut cmds),
+        .None => {}
+    }
+}
+
+/// Sends the player command for one intent and tracks its answer.
+pub fn send_player_intent(mut app: App, intent: PlayerIntent, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Player } {
+    let me = app.background.shell_owner
+    match intent {
+        .Play => { let _ = music.Player.play(me, .None) }
+        .Pause => { let _ = music.Player.pause(me) }
+        .SkipNext => { let _ = music.Player.skip_next(me) }
+        .SkipPrev => { let _ = music.Player.skip_prev(me) }
+    }
+    app.background.expect(me, 1u64)
+    cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump))
+}
+
+/// Shows, restores and focuses the main window.
+pub fn show_window(mut app: App) {
+    app.placement.visible = true
+    app.placement.restore_requested = true
+}
+
+/// Shuts the player down, hides the tray icon and media controls, saves the window rectangle and
+/// quits the loop.
+pub fn quit_app(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Player, music.Settings, music.Desktop } {
+    save_observed_geometry(mut app)
+    music.Desktop.hide_tray()
+    music.Desktop.clear_media()
+    music.Player.shutdown()
+    cmds.quit()
+}
+
+/// Re-polls the services and republishes media state after a long clock jump, such as resume
+/// from sleep.
+pub fn resume_sync(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.Player, music.Account } {
+    let me = app.background.shell_owner
+    let _ = music.Player.setup(me)
+    let _ = music.Player.playback(me)
+    let _ = music.Player.queue(me)
+    let client_id = app.preferences.client_id.clone()
+    let _ = music.Account.session(me, client_id)
+    app.media.force_publish = true
+    shell_started(mut app, 4u64, mut cmds)
+}
+
+/// Recomputes the tray menu and media controls from the latest player state, requests cover art
+/// when the track changes and publishes changes to the desktop host.
+pub fn sync_integration(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
+    needs { music.ArtworkStore, music.Desktop } {
+    let ready = app.player_setup.is_ready() && !app.media.failed
+    let effective = if ready { app.media.playback.clone() } else { music.Playback {} }
+
+    let menu = tray_menu(effective, app.player_setup)
+    if app.tray.menu != menu {
+        app.tray.menu = menu
+        app.tray.generation += 1u64
+    }
+    let tooltip = desktop.text.window_title()
+    if app.tray.tooltip != tooltip {
+        app.tray.tooltip = tooltip
+        app.tray.generation += 1u64
+    }
+
+    let wanted_url = media_artwork_url(effective, app.player_setup)
+    if app.live && wanted_url != app.media.artwork_url {
+        app.media.artwork_request = .None
+        app.media.artwork_url = wanted_url.clone()
+        app.media.artwork = .None
+        if wanted_url.len() > 0u64 {
+            let me = app.background.shell_owner
+            let request = music.ArtworkStore.get(me, wanted_url, MEDIA_ARTWORK_PX)
+            app.media.artwork_request = .Some(request)
+            shell_started(mut app, 1u64, mut cmds)
+        }
+    }
+
+    let desired = media_state_for(effective, app.player_setup, app.media.artwork.clone())
+    if app.live && (app.media.force_publish || app.media.published != desired) {
+        match desired.clone() {
+            .Some(state) => {
+                let _ = music.Desktop.update_media(state)
+                app.media.published = .Some(state)
+            }
+            .None => {
+                music.Desktop.clear_media()
+                app.media.published = .None
+            }
+        }
+        app.media.force_publish = false
     }
 }
 
@@ -512,15 +721,62 @@ priv fn fonts_under(base: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+/// Reads the native window's physical outer rectangle and logical content size.
+priv fn observe_window(runner: ui.app.Runner<ui.app.Main, desktop.Msg>) -> Option<WindowGeometry>
+    needs { ui.WindowHost, windows_host.NativeSys } {
+    let handle = runner.window_handle(ui.app.MAIN)
+    if handle == 0u64 { return .None }
+    let info = match runner.window(ui.app.MAIN) {
+        .Some(value) => value
+        .None => return .None
+    }
+    match windows_host.window_rect(handle) {
+        .Some(rect) => {
+            let w = std.f32.round(info.w).to_u32()
+            let h = std.f32.round(info.h).to_u32()
+            if w == 0u32 || h == 0u32 { return .None }
+            .Some(WindowGeometry { x: rect.x, y: rect.y, w, h })
+        }
+        .None => .None
+    }
+}
+
+priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, placement: WindowPlacement)
+    needs { ui.WindowHost } {
+    let _ = runner.with_window(ui.app.MAIN, |mut sh| {
+        sh.set_logical_size(placement.w, placement.h)
+        let _ = sh.set_panel_origin(placement.x, placement.y)
+    })
+}
+
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
 pub fn launch(live: bool) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let claimed = false
+    if live {
+        match music.Desktop.claim_single_instance(music.product.NAME) {
+            .Ok(acquired) => {
+                if !acquired { return 0u8 }
+                claimed = true
+            }
+            .Err(_) => {}
+        }
+    }
     let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
     defer runner.close()
     install_app_fonts(mut runner)
     let state = if live { App.new_live() } else { App.new() }
+    let tray_ch = std.sync.Channel.new<music.DesktopEvent>(TRAY_EVENT_QUEUE)
+    defer std.sync.Channel.release(move tray_ch)
+    let tray_generation: u64 = 0u64
+    let last_wall_ns: i64 = std.time.wall_ns()
     let registry = ImageRegistry.new()
+    if live {
+        let shown = music.Desktop.show_tray(state.tray.tooltip, state.tray.menu, tray_ch.sink())
+        tray_generation = state.tray.generation
+        state.placement.tray_available = shown.is_ok()
+    }
     while runner.next(
         mut state,
         declare,
@@ -551,6 +807,114 @@ pub fn launch(live: bool) -> u8
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
         }
+
+        if live {
+            let desktop_events = music.Desktop.poll_events(PUMP_BATCH)
+            for ev in move desktop_events {
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(ev)),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
+            }
+        }
+
+        let drained = false
+        while !drained {
+            match std.sync.Channel.try_recv(tray_ch) {
+                .Ok(ev) => {
+                    let _ = runner.send(
+                        mut state,
+                        ui.app.MAIN,
+                        desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(ev)),
+                        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                    )
+                }
+                .Err(_) => drained = true
+            }
+        }
+
+        if live && state.tray.generation != tray_generation {
+            let shown = music.Desktop.show_tray(state.tray.tooltip, state.tray.menu, tray_ch.sink())
+            tray_generation = state.tray.generation
+            state.placement.tray_available = shown.is_ok()
+        }
+
+        if state.placement.restore_requested {
+            state.placement.restore_requested = false
+            let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.set_visible(true) })
+        }
+
+        if state.placement.placement_pending {
+            state.placement.placement_pending = false
+            let monitors = windows_host.monitor_work_areas()
+            if place_window(state.preferences, monitor_areas(monitors)) is .Some(placement) {
+                apply_placement(mut runner, placement)
+                state.window_w = placement.w.to_f32()
+                state.window_h = placement.h.to_f32()
+                state.placement.reclamp_pending = false
+            }
+        }
+
+        if state.placement.reclamp_pending {
+            state.placement.reclamp_pending = false
+            if observe_window(runner) is .Some(geometry) {
+                let monitors = windows_host.monitor_work_areas()
+                let current = music.Preferences {
+                    window_x: geometry.x
+                    window_y: geometry.y
+                    window_w: geometry.w
+                    window_h: geometry.h
+                    window_placed: true
+                    ..state.preferences.clone()
+                }
+                if place_window(current, monitor_areas(monitors)) is .Some(placement) {
+                    apply_placement(mut runner, placement)
+                    state.window_w = placement.w.to_f32()
+                    state.window_h = placement.h.to_f32()
+                }
+            }
+        }
+
+        if observe_window(runner) is .Some(geometry) {
+            if state.placement.observed != .Some(geometry) {
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Shell(desktop.ShellMsg.GeometryObserved(geometry)),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
+            }
+        }
+
+        let now_wall_ns = std.time.wall_ns()
+        if live && is_resume_gap(last_wall_ns, now_wall_ns) {
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Shell(desktop.ShellMsg.Resumed),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
+        }
+        last_wall_ns = now_wall_ns
+    }
+
+    if observe_window(runner) is .Some(geometry) {
+        if !geometry_matches_prefs(state.preferences, geometry) {
+            state.preferences.window_x = geometry.x
+            state.preferences.window_y = geometry.y
+            state.preferences.window_w = geometry.w
+            state.preferences.window_h = geometry.h
+            state.preferences.window_placed = true
+            let me = state.background.shell_owner
+            let _ = music.Settings.save(me, state.preferences)
+        }
+    }
+    if live {
+        music.Desktop.hide_tray()
+        music.Desktop.clear_media()
+        if claimed { music.Desktop.release_single_instance() }
     }
     let ids = registry.take_all()
     for id in move ids {

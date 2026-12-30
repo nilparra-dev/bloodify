@@ -5,7 +5,7 @@ namespace desktop
 /// on the live Spotify, Soloist, storage and Windows services.
 pub fn main() -> u8 needs { std.sys.Env } {
     if has_demo_flag() {
-        provide { ui.WindowHost, std.sys.Host, music.memory.Demo } {
+        provide { ui.WindowHost, std.sys.Host, windows_host.NativeSys, music.memory.Demo } {
             desktop.shell.launch(false)
         }
     } else {

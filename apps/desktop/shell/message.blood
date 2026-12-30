@@ -38,5 +38,17 @@ pub enum ShellMsg {
     PreferencesChanged(music.Preferences)
     /// The Settings page changed the account session; the shell follows the new state.
     SessionChanged(music.Session)
+    /// The window's close button was pressed.
+    CloseRequested
+    /// A tray command, media key or second-instance signal from the desktop host.
+    DesktopEvent(music.DesktopEvent)
+    /// Periodic wake so the launcher can notice a window move while it is visible.
+    GeometryTick
+    /// The launcher measured the window rectangle.
+    GeometryObserved(desktop.shell.WindowGeometry)
+    /// Debounced write of the observed window rectangle.
+    SaveGeometry(u64)
+    /// The wall clock jumped, so the PC slept or the clock changed: re-poll services.
+    Resumed
     Quit
 }

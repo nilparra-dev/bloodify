@@ -137,6 +137,9 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
 
     let desktop_events = music.Desktop.poll_events(PUMP_BATCH)
     if desktop_events.len() == PUMP_BATCH { more = true }
+    for ev in move desktop_events {
+        apply_desktop_event(mut app, move ev, mut cmds)
+    }
     more
 }
 
@@ -175,10 +178,18 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
             .Setup { setup } => {
                 app.player_setup = setup.clone()
                 app.notices.player_setup(setup)
+                app.media.failed = false
             }
-            .Failed { problem } => app.notices.player_failed(problem)
+            .Failed { problem } => {
+                app.notices.player_failed(problem)
+                app.media.failed = true
+            }
             .Command { outcome, .. } => observe_outcome(mut app, outcome)
-            .Playback { .. } | .Queue { .. } => {}
+            .Playback { playback } => {
+                app.media.playback = playback.clone()
+                app.media.failed = false
+            }
+            .Queue { .. } => {}
         }
         .Settings(ev) => match ev {
             .Loaded { outcome, .. } => observe_outcome(mut app, outcome)
@@ -212,11 +223,14 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
     observe_answer(mut app, answer.clone())
     let page_owner = app.nav.owner
     let me = app.background.shell_owner
+    let media_request = app.media.artwork_request
     match ServiceAnswer.request(answer) {
         .Some(request) => {
             app.background.complete(request)
             if request.owner == me {
-                queue_artwork_upload(mut app, answer.clone())
+                if media_request != .Some(request) {
+                    queue_artwork_upload(mut app, answer.clone())
+                }
                 apply_shell_answer(mut app, answer.clone(), mut cmds)
                 send_chrome(mut cmds, answer)
             } else if request.owner == page_owner {
@@ -238,6 +252,7 @@ priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desk
             _ => {}
         }
     }
+    sync_integration(mut app, mut cmds)
 }
 
 /// Copies a decoded artwork bitmap into the bounded upload queue. The shell uploads it after the
@@ -301,6 +316,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                     .Err(_) => {}
                 }
                 app.windows_dark = music.Desktop.system_prefers_dark()
+                apply_startup_preferences(mut app)
                 if !app.session_requested {
                     app.session_requested = true
                     let cid = app.preferences.client_id.clone()
@@ -324,6 +340,18 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                     .None => {}
                 }
                 .Err(_) => {}
+            }
+            _ => {}
+        }
+        .ArtworkStore(ev) => match move ev {
+            .Ready { request, outcome, .. } => {
+                if app.media.artwork_request == .Some(request) {
+                    app.media.artwork_request = .None
+                    app.media.artwork = match move outcome {
+                        .Ok(bitmap) => media_artwork_from_bitmap(move bitmap),
+                        .Err(_) => .None
+                    }
+                }
             }
             _ => {}
         }

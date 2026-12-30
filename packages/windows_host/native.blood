@@ -53,4 +53,6 @@ pub shareable extern service NativeSys {
     fn wh_desktop_next_event(mut kind: u32, mut id: [u8], mut id_len: u64) -> u32 = "wh_desktop_next_event"
     fn wh_desktop_update_media(title: [u8], artist: [u8], album: [u8], playing: u32, can_next: u32, can_previous: u32, has_art: u32, art_w: u32, art_h: u32, art: [u8]) -> u32 = "wh_desktop_update_media"
     fn wh_desktop_clear_media() = "wh_desktop_clear_media"
+    fn wh_desktop_monitor_work_areas(mut out: [i64], max_monitors: u64) -> u64 = "wh_desktop_monitor_work_areas"
+    fn wh_desktop_window_geometry(handle: u64, mut out: [i64]) -> u64 = "wh_desktop_window_geometry"
 }

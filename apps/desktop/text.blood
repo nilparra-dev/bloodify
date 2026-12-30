@@ -86,6 +86,16 @@ pub fn player_queue_hide() -> str { "Hide queue" }
 pub fn player_unknown_artist() -> str { "Unknown artist" }
 pub fn player_device() -> str { "Playing on this device" }
 
+// --- Tray ---
+
+pub fn tray_open() -> str { "Open" }
+pub fn tray_quit() -> str { "Quit" }
+pub fn tray_now_playing(title: str, artist: str) -> str {
+    if title.len() == 0u64 { artist.clone() }
+    else if artist.len() == 0u64 { title.clone() }
+    else { "${title} — ${artist}" }
+}
+
 // --- Queue panel ---
 
 pub fn queue_title() -> str { "Queue" }
