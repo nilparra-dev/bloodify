@@ -63,6 +63,7 @@ pub shareable extern service NativeSys {
     fn wh_desktop_set_titlebar_controls(window: u64, x: f32, y: f32, w: f32, h: f32) -> u32 = "wh_desktop_set_titlebar_controls"
     fn wh_desktop_input_state(mut presses: u32) -> u32 = "wh_desktop_input_state"
     fn wh_desktop_app_window() -> u64 = "wh_desktop_app_window"
+    fn wh_prewarm() = "wh_prewarm"
     fn wh_desktop_wake() = "wh_desktop_wake"
     fn wh_desktop_take_wake() -> u32 = "wh_desktop_take_wake"
     fn wh_desktop_window_out_of_sight(window: u64) -> u32 = "wh_desktop_window_out_of_sight"

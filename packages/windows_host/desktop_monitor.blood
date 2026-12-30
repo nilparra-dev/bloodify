@@ -78,6 +78,12 @@ pub fn release_memory() needs { NativeSys } {
     NativeSys.wh_desktop_release_memory()
 }
 
+/// Starts loading the graphics driver and the font system on other threads. Call it first thing in
+/// a run that opens a window.
+pub fn prewarm() needs { NativeSys } {
+    NativeSys.wh_prewarm()
+}
+
 /// Draws text without ClearType, whose colour glyph buffers take about 50 MB of memory. Call it
 /// before the window opens.
 pub fn use_plain_text() needs { NativeSys } {

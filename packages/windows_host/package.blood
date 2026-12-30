@@ -63,6 +63,7 @@ Package {
             "wh_desktop_set_titlebar_controls",
             "wh_desktop_input_state",
             "wh_desktop_app_window",
+            "wh_prewarm",
             "wh_desktop_wake",
             "wh_desktop_take_wake",
             "wh_desktop_window_out_of_sight",
@@ -81,7 +82,8 @@ Package {
                 "c/wh_desktop.c",
                 "c/wh_taskbar.c",
                 "c/wh_media.c",
-                "c/wh_announce.c"
+                "c/wh_announce.c",
+                "c/wh_prewarm.c"
             ]
             include_dirs: ["c"]
             c_flags: [
@@ -112,7 +114,9 @@ Package {
                 "ole32",
                 "advapi32",
                 "windowsapp",
-                "runtimeobject"
+                "runtimeobject",
+                "d3d12",
+                "dxgi"
             ]
         }
     } }
