@@ -1,0 +1,222 @@
+/// Tests for the design tokens, controls and the seek bar.
+namespace design.tests
+
+/// WCAG contrast ratio of two opaque colours. `ui.Color` stores linear sRGB channels.
+priv fn contrast(a: ui.Color, b: ui.Color) -> f64 {
+    let la = 0.2126 * a.r.to_f64() + 0.7152 * a.g.to_f64() + 0.0722 * a.b.to_f64()
+    let lb = 0.2126 * b.r.to_f64() + 0.7152 * b.g.to_f64() + 0.0722 * b.b.to_f64()
+    let hi = if la >= lb { la } else { lb }
+    let lo = if la >= lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "token contrast keeps red text off low-contrast surfaces" {
+    let palettes: [design.Palette; 2] = [design.dark(), design.light()]
+    for p in palettes {
+        assert contrast(design.on_accent(), p.accent) >= 4.5
+        assert contrast(p.accent_text, p.panel) >= 4.5
+        assert contrast(p.accent_text, p.raised) >= 4.5
+        assert contrast(p.text, p.panel) >= 12.0
+        assert contrast(p.text, p.backdrop) >= 12.0
+    }
+    let dark = design.dark()
+    assert contrast(dark.accent, dark.panel) < 4.5
+    assert contrast(dark.accent_text, dark.raised_strong) < 4.5
+    assert design.is_dark(.FollowWindows, true)
+    assert !design.is_dark(.FollowWindows, false)
+    assert design.is_dark(.Dark, false) && !design.is_dark(.Light, true)
+}
+
+// --- Icon ---
+
+@derive(Copy, Eq, Show)
+priv enum IconMsg { None }
+
+@derive(Copy)
+priv struct IconApp {}
+
+priv fn icon_app_draw(_s: IconApp, mut v: ui.View<IconMsg>) {
+    let pal = design.dark()
+    v.col("root", ui.Box.fill(), |mut v| {
+        design.icon(mut v, "named", .Play, design.IconSpec { size: design.ICON_SM, color: pal.text, label: "Play" })
+        design.icon(mut v, "deco", .Pause, design.IconSpec { size: design.ICON_LG, color: pal.text_muted })
+    })
+}
+
+priv fn icon_app_on(mut _s: IconApp, move _msg: IconMsg, move cmds: ui.Cmds<IconMsg>) -> ui.Cmds<IconMsg> { cmds }
+
+test "icon with a label is an image and an unlabeled icon is decorative" {
+    let app = IconApp {}
+    let w = ui.Scene.open<IconMsg>(32, 200.0, 100.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, icon_app_draw)
+    assert w.a11y.speak(ui.key("root").child("named")) == "Play, image"
+    assert w.a11y.node(ui.key("root").child("deco")) is .None
+}
+
+// --- Button ---
+
+@derive(Copy, Eq, Show)
+priv enum ButtonMsg { Hit, Off }
+
+@derive(Copy)
+priv struct ButtonApp {
+    hits: u64 = 0
+    off_hits: u64 = 0
+}
+
+priv fn button_app_draw(s: ButtonApp, mut v: ui.View<ButtonMsg>) {
+    let pal = design.dark()
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(design.SPACE_4), gap: design.SPACE_2 }, |mut v| {
+        let play = design.ButtonSpec { kind: .Primary, icon: .Some(.Play) }
+        design.button(mut v, "go", "Play", play, pal, .Hit)
+        design.button(mut v, "off", "Locked", design.ButtonSpec { disabled: true }, pal, .Off)
+    })
+}
+
+priv fn button_app_on(mut s: ButtonApp, move msg: ButtonMsg, move cmds: ui.Cmds<ButtonMsg>) -> ui.Cmds<ButtonMsg> {
+    match msg {
+        .Hit => s.hits += 1
+        .Off => s.off_hits += 1
+    }
+    cmds
+}
+
+test "button activates from the keyboard and disabled buttons stay inert" {
+    let app = ButtonApp {}
+    let w = ui.Scene.open<ButtonMsg>(64, 320.0, 160.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, button_app_draw)
+    let root = ui.key("root")
+    let go = root.child("go").child("action")
+    let off = root.child("off")
+    assert w.a11y.speak(go) == "Play, button"
+    let .Some(off_sem) = w.a11y.node(off) else { assert false; return }
+    assert (off_sem.flags & ui.DISABLED) != 0u8
+
+    w.input_with(mut app, .Activate { id: off }, button_app_draw, button_app_on)
+    assert app.off_hits == 0u64 && app.hits == 0u64
+
+    w.input_with(mut app, .Focus { id: go }, button_app_draw, button_app_on)
+    w.input_with(mut app, .Key { key: .Space }, button_app_draw, button_app_on)
+    assert app.hits == 1u64
+    w.input_with(mut app, .Key { key: .Enter }, button_app_draw, button_app_on)
+    assert app.hits == 2u64
+}
+
+// --- Switch ---
+
+@derive(Copy, Eq, Show)
+priv enum SwitchMsg { Toggle }
+
+@derive(Copy)
+priv struct SwitchApp { checked: bool = false }
+
+priv fn switch_app_draw(s: SwitchApp, mut v: ui.View<SwitchMsg>) {
+    let pal = design.light()
+    v.col("root", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(design.SPACE_4) }, |mut v| {
+        design.switch(mut v, "dark", "Dark mode", design.SwitchSpec { checked: s.checked }, pal, .Toggle)
+    })
+}
+
+priv fn switch_app_on(mut s: SwitchApp, move msg: SwitchMsg, move cmds: ui.Cmds<SwitchMsg>) -> ui.Cmds<SwitchMsg> {
+    match msg {
+        .Toggle => s.checked = !s.checked
+    }
+    cmds
+}
+
+test "switch toggles by keyboard and exposes its role and checked state" {
+    let app = SwitchApp {}
+    let w = ui.Scene.open<SwitchMsg>(64, 320.0, 120.0)
+    let sh = ui.Window.headless(.Light)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, switch_app_draw)
+    let action = ui.key("root").child("dark").child("action")
+    let .Some(off) = w.a11y.node(action) else { assert false; return }
+    assert off.role is .Switch && (off.flags & ui.CHECKED) == 0u8 && off.label_len == 9u32
+
+    w.input_with(mut app, .Focus { id: action }, switch_app_draw, switch_app_on)
+    w.input_with(mut app, .Key { key: .Space }, switch_app_draw, switch_app_on)
+    let _ = w.step_with(app, mut sh, text, switch_app_draw)
+    assert app.checked
+    let .Some(on) = w.a11y.node(action) else { assert false; return }
+    assert on.role is .Switch && (on.flags & ui.CHECKED) != 0u8
+
+    w.input_with(mut app, .Activate { id: action }, switch_app_draw, switch_app_on)
+    assert !app.checked
+}
+
+// --- Seek bar ---
+
+@derive(Copy, Eq, Show)
+priv enum SeekMsg { Seek(design.SeekEvent) }
+
+@derive(Copy)
+priv struct SeekApp {
+    position_ms: u64 = 0
+    preview: Option<u64> = .None
+    previews: u64 = 0
+    commits: u64 = 0
+    last_commit: u64 = 0
+}
+
+priv fn seek_app_draw(s: SeekApp, mut v: ui.View<SeekMsg>) {
+    let pal = design.dark()
+    let shown = match s.preview {
+        .Some(ms) => ms
+        .None => s.position_ms
+    }
+    v.col("root", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+        let spec = design.SeekSpec { position_ms: shown, duration_ms: 100_000u64, width: 200.0 }
+        design.seek_bar(mut v, "seek", "Seek", spec, pal, |ev| .Seek(ev))
+    })
+}
+
+priv fn seek_app_on(mut s: SeekApp, move msg: SeekMsg, move cmds: ui.Cmds<SeekMsg>) -> ui.Cmds<SeekMsg> {
+    match msg {
+        .Seek(ev) => match ev {
+            design.SeekEvent.Preview(ms) => {
+                s.preview = .Some(ms)
+                s.previews += 1
+            }
+            design.SeekEvent.Commit(ms) => {
+                s.preview = .None
+                s.position_ms = ms
+                s.last_commit = ms
+                s.commits += 1
+            }
+            design.SeekEvent.Cancel => s.preview = .None
+        }
+    }
+    cmds
+}
+
+test "seek bar follows the pointer and commits once on release" {
+    let app = SeekApp {}
+    let w = ui.Scene.open<SeekMsg>(64, 320.0, 120.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, seek_app_draw)
+    let action = ui.key("root").child("seek").child("action")
+
+    w.input_with(mut app, .Focus { id: action }, seek_app_draw, seek_app_on)
+    w.input_with(mut app, .Key { key: .Right }, seek_app_draw, seek_app_on)
+    assert app.commits == 1u64 && app.last_commit == design.SEEK_STEP_MS
+
+    w.input_with(mut app, .Down { x: 20.0, y: 10.0 }, seek_app_draw, seek_app_on)
+    w.input_with(mut app, .Move { x: 60.0, y: 10.0 }, seek_app_draw, seek_app_on)
+    w.input_with(mut app, .Move { x: 150.0, y: 10.0 }, seek_app_draw, seek_app_on)
+    assert app.commits == 1u64
+    assert app.previews >= 2u64
+    assert app.last_commit == design.SEEK_STEP_MS
+    let .Some(preview_ms) = app.preview else { assert false; return }
+    assert preview_ms == 75_000u64
+
+    w.input_with(mut app, .Up { x: 150.0, y: 10.0 }, seek_app_draw, seek_app_on)
+    assert app.commits == 2u64 && app.last_commit == 75_000u64
+    assert app.preview is .None
+    let _ = w.step_with(app, mut sh, text, seek_app_draw)
+    assert w.a11y.speak(action) == "Seek, button, 75"
+}
