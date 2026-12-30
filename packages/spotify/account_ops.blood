@@ -146,6 +146,17 @@ priv fn close_listener(mut ctx: WorkerCtx) needs { std.sys.Net } {
     ctx.listener_ticket = 0u64
 }
 
+/// Drops the active sign-in if it is still `ticket`. A newer sign-in keeps its own state.
+priv fn finish_cancelled_sign_in(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        let same = match st.active_sign_in { .Some(t) => t == ticket, .None => false }
+        if same {
+            st.active_sign_in = .None
+            st.session = music.Session.SignedOut
+        }
+    })
+}
+
 priv fn sign_in_fail(mut ctx: WorkerCtx, ticket: u64, problem: music.Problem) needs { std.sys.Net } {
     close_listener(mut ctx)
     let was_active = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
@@ -467,6 +478,7 @@ priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std
         .Err(.Problem(p)) => sign_in_fail(mut ctx, ticket, p)
         .Err(.Cancelled) => {
             close_listener(mut ctx)
+            finish_cancelled_sign_in(ctx.state, ticket)
         }
     }
 }

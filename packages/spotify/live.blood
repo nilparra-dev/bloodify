@@ -355,7 +355,6 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         let cid_owned = cid.clone()
         std.sync.Shared.with_mutex<CoreState, ()>(runtime.state, |mut st: CoreState| {
             st.client_id = cid_owned.clone()
-            st.active_sign_in = .None
         })
         let started = begin_account(runtime, owner)
         let req = started.0

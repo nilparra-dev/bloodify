@@ -427,6 +427,24 @@ test "duplicate pending requests join, cancel drops waiters and queued answers, 
         assert until == 7000u64
     }
     std.sync.Shared.release_mutex(move state)
+
+    // Cancelling a sign-in clears only that attempt and leaves the newer attempt alone.
+    let sign_in_state = std.sync.Shared.new_mutex<CoreState>(new_core_state())
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        st.active_sign_in = .Some(7u64)
+        st.session = music.Session.SigningIn { url: "https://example.invalid/authorize" }
+    })
+    finish_cancelled_sign_in(sign_in_state, 7u64)
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        assert st.active_sign_in is .None && (st.session is .SignedOut)
+        st.active_sign_in = .Some(8u64)
+        st.session = music.Session.SigningIn { url: "https://example.invalid/retry" }
+    })
+    finish_cancelled_sign_in(sign_in_state, 7u64)
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        assert st.active_sign_in is .Some(8u64) && (st.session is .SigningIn { .. })
+    })
+    std.sync.Shared.release_mutex(move sign_in_state)
 }
 
 test "live layer joins duplicate pages and loads and clears the stored session" {
