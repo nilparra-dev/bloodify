@@ -1,0 +1,410 @@
+/// Headless tests for the player bar: seek drags, optimistic rollback, disabled controls,
+/// global shortcuts, text-field priority and the one-second progress tick.
+namespace desktop.player.tests
+
+priv fn test_ctx() -> desktop.shell.Ctx {
+    desktop.shell.Ctx { owner: music.OwnerId { raw: 7u64 }, window_w: 1120.0, window_h: 720.0 }
+}
+
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+priv fn ready_playback(track: music.Track) -> music.Playback {
+    music.Playback {
+        status: .Paused
+        item: .Some(track.clone())
+        position_ms: 10_000u64
+        synced_at_ms: 0u64
+        speed: 0.0f32
+        volume: 70u8
+        shuffle: false
+        repeat: .Off
+        actions: music.AvailableActions {}
+        device_name: "Test device"
+    }
+}
+
+priv struct Harness {
+    player: desktop.player.State
+}
+
+priv fn harness_draw(s: Harness, mut v: ui.View<desktop.Msg>) {
+    let pal = design.dark()
+    let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        desktop.player.draw_bar(s.player, pal, screen, mut v)
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, desktop.Msg.Player(desktop.player.Msg.Tick))
+    }
+}
+
+priv fn harness_on(mut s: Harness, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg> needs { music.Player, music.Catalog, music.ArtworkStore } {
+    match msg {
+        .Player(m) => {
+            let _ = desktop.player.on(mut s.player, m, test_ctx(), mut cmds)
+        }
+        _ => {}
+    }
+    cmds
+}
+
+// --- Scripted failing Player for optimistic rollback ---
+
+priv struct RefuseState {
+    events: std.VecDeque<music.PlayerEvent>
+}
+
+priv layer RefusingPlayer(shared: std.sync.Shared<std.sync.Mutex<RefuseState>>): music.Player {
+    fn setup(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn install(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn submit_key(owner: music.OwnerId, key: str) -> music.RequestId { let _ = key; music.new_request(owner) }
+    fn start(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn retry(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn shutdown() {}
+    fn playback(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn queue(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn play(owner: music.OwnerId, uri: Option<music.Uri>) -> music.RequestId { let _ = uri; music.new_request(owner) }
+    fn pause(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn skip_next(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn skip_prev(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn seek(owner: music.OwnerId, position_ms: u64) -> music.RequestId { let _ = position_ms; music.new_request(owner) }
+    fn set_volume(owner: music.OwnerId, volume: u8) -> music.RequestId { let _ = volume; music.new_request(owner) }
+    fn set_shuffle(owner: music.OwnerId, shuffle: bool) -> music.RequestId {
+        let _ = shuffle
+        let req = music.new_request(owner)
+        std.sync.Shared.with_mutex<RefuseState, ()>(shared, |mut st: RefuseState| {
+            let outcome: Result<(), music.Problem> = .Err(music.Problem.Unexpected { detail: "shuffle refused" })
+            st.events.push_back(music.PlayerEvent.Command { request: req, command: .SetShuffle, outcome })
+        })
+        req
+    }
+    fn set_repeat(owner: music.OwnerId, mode: music.RepeatMode) -> music.RequestId { let _ = mode; music.new_request(owner) }
+    fn add_to_queue(owner: music.OwnerId, uri: music.Uri) -> music.RequestId { let _ = uri; music.new_request(owner) }
+    fn activate(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn deactivate(owner: music.OwnerId) -> music.RequestId { music.new_request(owner) }
+    fn cancel(owner: music.OwnerId) { let _ = owner }
+    fn cancel_request(id: music.RequestId) { let _ = id }
+    fn poll(max: u64) -> Vec<music.PlayerEvent> {
+        std.sync.Shared.with_mutex<RefuseState, Vec<music.PlayerEvent>>(shared, |mut st: RefuseState| -> Vec<music.PlayerEvent> {
+            let out: Vec<music.PlayerEvent> = []
+            let n = 0u64
+            while n < max {
+                match st.events.pop_front() {
+                    .Some(ev) => {
+                        out.push(move ev)
+                        n += 1u64
+                    }
+                    .None => break
+                }
+            }
+            out
+        })
+    }
+}
+
+test "seek drag previews locally and sends one seek command on release" {
+    provide { music.memory.Demo } {
+        let track = music.demo.track(0u64)
+        let state = desktop.player.State.new()
+        state.setup = .Ready
+        state.playback = ready_playback(track)
+        state.playback.actions = music.AvailableActions { seek: true }
+        let app = Harness { player: state }
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
+
+        let action = ui.key("root").child("player_bar").child("center").child("seek").child("action")
+        let .Some(rect) = scene.rect_of(action) else { assert false; return }
+        let y = rect.y + rect.h * 0.5
+        let x1 = rect.x + rect.w * 0.25
+        let x2 = rect.x + rect.w * 0.75
+
+        scene.input_with(mut app, ui.Input.Down { x: x1, y }, harness_draw, harness_on)
+        scene.input_with(mut app, ui.Input.Move { x: x2, y }, harness_draw, harness_on)
+        let .Some(preview_ms) = app.player.seek_preview else { assert false; return }
+        assert preview_ms > track.duration_ms / 2u64
+        assert preview_ms < track.duration_ms
+        // Preview alone sends nothing.
+        assert music.Player.poll(16u64).is_empty()
+
+        scene.input_with(mut app, ui.Input.Up { x: x2, y }, harness_draw, harness_on)
+        assert app.player.seek_preview is .None
+        assert app.player.playback.position_ms == preview_ms
+        let seeks = 0u64
+        for ev in music.Player.poll(64u64) {
+            match ev {
+                .Command { command, outcome, .. } => {
+                    if command is .Seek {
+                        assert outcome is .Ok(())
+                        seeks += 1u64
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert seeks == 1u64
+    }
+}
+
+test "refused shuffle rolls back the optimistic toggle" {
+    let refuse_state = std.sync.Shared.new_mutex<RefuseState>(RefuseState { events: std.VecDeque.new<music.PlayerEvent>() })
+    let handle = refuse_state.share()
+    provide { RefusingPlayer(handle), music.memory.Catalog.Memory, music.memory.ArtworkStore.Memory } {
+        let track = music.demo.track(0u64)
+        let state = desktop.player.State.new()
+        state.setup = .Ready
+        state.playback = ready_playback(track)
+        state.playback.actions = music.AvailableActions { set_shuffle: true }
+        let ctx = test_ctx()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let out = desktop.player.on(mut state, desktop.player.Msg.ToggleShuffle, ctx, mut cmds)
+        assert out.requests == 1u64
+        assert state.playback.shuffle
+
+        let events = music.Player.poll(8u64)
+        assert events.len() == 1u64
+        for ev in move events {
+            let answer_cmds = ui.Cmds.new<desktop.Msg>()
+            let answer = desktop.player.on(mut state, desktop.player.Msg.Service(desktop.shell.ServiceAnswer.Player(ev)), ctx, mut answer_cmds)
+            assert answer.requests == 0u64
+        }
+        assert !state.playback.shuffle
+        assert state.notice is .Some(_)
+    }
+    std.sync.Shared.release_mutex(move handle)
+    std.sync.Shared.release_mutex(move refuse_state)
+}
+
+test "unavailable actions disable controls and missing setup offers a way out" {
+    provide { music.memory.Demo } {
+        let track = music.demo.track(0u64)
+        let state = desktop.player.State.new()
+        state.setup = .Ready
+        state.playback = ready_playback(track)
+        let app = Harness { player: state }
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
+        let bar = ui.key("root").child("player_bar")
+        let prev = bar.child("center").child("transport").child("prev")
+        let play = bar.child("center").child("transport").child("play_pause")
+        let next = bar.child("center").child("transport").child("next")
+        let seek = bar.child("center").child("seek").child("action")
+        let shuffle = bar.child("right").child("extras").child("shuffle")
+        let repeat = bar.child("right").child("extras").child("repeat")
+        let volume = bar.child("right").child("volume_row").child("volume").child("action")
+        for id in [prev, play, next, seek, shuffle, repeat, volume] {
+            let .Some(sem) = scene.a11y.node(id) else { assert false; return }
+            assert (sem.flags & ui.DISABLED) != 0u8
+        }
+        let save = bar.child("now_playing").child("save").child("action")
+        let .Some(save_sem) = scene.a11y.node(save) else { assert false; return }
+        assert (save_sem.flags & ui.DISABLED) == 0u8
+
+        // Sending a disabled action starts no service request and changes nothing.
+        let ctx = test_ctx()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let out = desktop.player.on(mut app.player, desktop.player.Msg.PlayPause, ctx, mut cmds)
+        assert out.requests == 0u64
+        assert app.player.playback.status == .Paused
+        let next_cmds = ui.Cmds.new<desktop.Msg>()
+        let next_out = desktop.player.on(mut app.player, desktop.player.Msg.Next, ctx, mut next_cmds)
+        assert next_out.requests == 0u64
+
+        // Setup that is not ready replaces the controls with a message and a Setup action.
+        let waiting = desktop.player.State.new()
+        waiting.setup = .NeedsKey
+        waiting.playback = ready_playback(track)
+        let waiting_app = Harness { player: waiting }
+        let waiting_scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let waiting_shell = ui.FakeShell {}
+        let _ = waiting_scene.step_with(waiting_app, mut waiting_shell, ui.OutlineText {}, harness_draw)
+        let center = ui.key("root").child("player_bar").child("center")
+        let message_id = center.child("setup_message")
+        assert waiting_scene.a11y.speak(message_id).contains(desktop.text.player_setup_needs_key())
+        let action_id = center.child("setup_action")
+        assert waiting_scene.a11y.speak(action_id).contains(desktop.text.nav_setup())
+        let transport = center.child("transport")
+        assert waiting_scene.a11y.node(transport) is .None
+        let title = ui.key("root").child("player_bar").child("now_playing").child("meta").child("title")
+        assert waiting_scene.a11y.speak(title).contains(track.name)
+    }
+}
+
+test "global shortcuts drive playback on the page and yield to a focused text field" {
+    provide { music.memory.Demo } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.player.playback.status == .Paused
+        let first_uri = app.player.playback.item.clone()
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == .Playing
+        scene.input_with(mut app, ui.Input.Key { key: .Right, mods: ui.Mods { cmd: true } }, shell_draw, shell_on)
+        let second = app.player.playback.item
+        assert app.player.playback.status == .Playing
+        match first_uri {
+            .Some(first) => match second {
+                .Some(next) => assert first.uri != next.uri
+                .None => assert false
+            }
+            .None => assert false
+        }
+        scene.input_with(mut app, ui.Input.Key { key: .Left, mods: ui.Mods { cmd: true } }, shell_draw, shell_on)
+        match app.player.playback.item {
+            .Some(back) => match first_uri {
+                .Some(first) => assert back.uri == first.uri
+                .None => assert false
+            }
+            .None => assert false
+        }
+        assert app.player.playback.volume == 70u8
+        scene.input_with(mut app, ui.Input.Key { key: .Up, mods: ui.Mods { cmd: true } }, shell_draw, shell_on)
+        assert app.player.playback.volume == 75u8
+        scene.input_with(mut app, ui.Input.Key { key: .Down, mods: ui.Mods { cmd: true } }, shell_draw, shell_on)
+        assert app.player.playback.volume == 70u8
+
+        let player_state = desktop.player.State.new()
+        player_state.setup = .Ready
+        player_state.playback = ready_playback(music.demo.track(0u64))
+        player_state.playback.actions = music.AvailableActions { play: true, pause: true, skip_next: true, skip_prev: true, set_volume: true }
+        let kb_app = KbHarness { player: player_state, text: "" }
+        let kb_scene = ui.Scene.open<KbMsg>(256u64, 1120.0, 720.0)
+        let kb_shell = ui.FakeShell {}
+        let _ = kb_scene.step_with(kb_app, mut kb_shell, ui.OutlineText {}, kb_draw)
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, kb_draw, kb_on)
+        assert kb_app.player.playback.status == .Playing
+        let _ = music.Player.poll(16u64)
+
+        let field = ui.key("root").child("field")
+        kb_scene.input_with(mut kb_app, ui.Input.Focus { id: field }, kb_draw, kb_on)
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, kb_draw, kb_on)
+        assert kb_app.text == " "
+        assert kb_app.player.playback.status == .Playing
+        assert music.Player.poll(16u64).is_empty()
+
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Right, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        assert music.Player.poll(16u64).is_empty()
+
+        kb_scene.input_with(mut kb_app, ui.Input.Focus { id: ui.Id.none() }, kb_draw, kb_on)
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Right, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        let skipped = false
+        for ev in music.Player.poll(16u64) {
+            match ev {
+                .Command { command, outcome, .. } => match command {
+                    .SkipNext => {
+                        assert outcome is .Ok(())
+                        skipped = true
+                    }
+                    _ => {}
+                }
+                _ => {}
+            }
+        }
+        assert skipped
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Up, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        assert kb_app.player.playback.volume == 75u8
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Down, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        assert kb_app.player.playback.volume == 70u8
+    }
+}
+
+test "one-second tick advances the displayed position while playing" {
+    provide { music.memory.Demo } {
+        let track = music.demo.track(0u64)
+        let player_state = desktop.player.State.new()
+        player_state.setup = .Ready
+        let playing = ready_playback(track)
+        playing.status = .Playing
+        playing.position_ms = 10_000u64
+        playing.synced_at_ms = 50_000u64
+        playing.speed = 1.0f32
+        player_state.playback = playing
+        player_state.now_ms = 50_000u64
+        let app = Harness { player: player_state }
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
+
+        // 't' delivers a tick through the player message and arms the next timer.
+        scene.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Char { ch: 116u32 }, mods: ui.Mods {} }, harness_draw, harness_on)
+        assert app.player.now_ms == 51_000u64
+        assert app.player.playback.position_at(app.player.now_ms) == 11_000u64
+
+        // The queued one-second timer fires on a later scene tick.
+        scene.input_with(mut app, ui.Input.Tick { now_ns: 1_000_000_000u64 }, harness_draw, harness_on)
+        assert app.player.now_ms == 52_000u64
+        assert app.player.playback.position_at(app.player.now_ms) == 12_000u64
+        let time_id = ui.key("root").child("player_bar").child("center").child("transport").child("time")
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
+        assert scene.a11y.speak(time_id).contains("0:12")
+    }
+}
+
+// --- Focused text field harness ---
+
+priv enum KbMsg {
+    Player(desktop.Msg)
+    Typed(str)
+}
+
+priv struct KbHarness {
+    player: desktop.player.State
+    text: str
+}
+
+priv fn kb_draw(s: KbHarness, mut v: ui.View<KbMsg>) {
+    let pal = design.dark()
+    let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_3 }) { mut v =>
+        design.text_field(mut v, "field", "Note", s.text, pal, false, |move t| KbMsg.Typed(t))
+        v.scope("player_scope", |move m: desktop.Msg| -> KbMsg { KbMsg.Player(move m) }, |mut v| {
+            desktop.player.draw_bar(s.player, pal, screen, mut v)
+        })
+    }
+}
+
+priv fn kb_on(mut s: KbHarness, move msg: KbMsg, move cmds: ui.Cmds<KbMsg>) -> ui.Cmds<KbMsg> needs { music.Player, music.Catalog, music.ArtworkStore } {
+    match msg {
+        .Player(m) => match m {
+            .Player(pm) => {
+                let child = ui.Cmds.new<desktop.Msg>()
+                let _ = desktop.player.on(mut s.player, pm, test_ctx(), mut child)
+                while child.pop() is .Some(eff) {
+                    match eff {
+                        .Send { msg: inner } => cmds.send(KbMsg.Player(inner))
+                        .After { delay_ns, msg: inner } => cmds.push(ui.Effect.After { delay_ns, msg: KbMsg.Player(inner) })
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        .Typed(t) => {
+            s.text = t
+        }
+    }
+    cmds
+}
+
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    desktop.shell.draw(ui.app.MAIN, s, mut v)
+}
+
+priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg> needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    desktop.shell.update(mut s, move msg, mut cmds)
+    cmds
+}

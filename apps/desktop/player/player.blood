@@ -1,12 +1,106 @@
-/// Player bar along the bottom: the song, transport buttons, time and the queue toggle. The
-/// playback snapshot comes from the player service; commands are shown at once and corrected
-/// by the next snapshot.
+/// Player bar along the bottom: the song, save toggle, transport controls, seek bar, volume,
+/// shuffle, repeat, queue toggle and the device name. The playback snapshot comes from the
+/// player service; commands are shown at once and corrected by the next snapshot or a refused
+/// command answer.
 namespace desktop.player
 
-/// Player bar's state: the latest playback snapshot.
+/// Most command requests tracked at once for optimistic rollback.
+pub const MAX_PENDING_COMMANDS: u64 = 16
+
+/// Most liked-song requests tracked at once for optimistic rollback.
+pub const MAX_PENDING_SAVES: u64 = 8
+
+/// Width the artwork is decoded at for the bar.
+const ART_PX: u64 = 64u64
+
+/// Left and right sections of the bar; the transport takes the rest of the width.
+const NOW_W: f32 = 280.0
+const RIGHT_W: f32 = 280.0
+
+/// Volume slider width inside the right section.
+const VOLUME_W: f32 = 100.0
+
+/// One progress tick each second while playback advances.
+const TICK_MS: i64 = 1000i64
+const TICK_MS_U64: u64 = 1000u64
+
+/// Volume step for the keyboard shortcut, in whole percent (5%).
+const VOLUME_KEY_STEP: u8 = 5u8
+
+/// What an optimistic command changed, so a refusal can put the old value back.
+@derive(Copy, Eq, Show)
+priv enum CommandKind {
+    PlayPause {
+        before_status: music.PlaybackStatus
+        before_speed: f32
+        before_position_ms: u64
+        before_synced_at_ms: u64
+        after_status: music.PlaybackStatus
+    }
+    Seek {
+        before_position_ms: u64
+        before_synced_at_ms: u64
+        after_position_ms: u64
+    }
+    Shuffle {
+        before: bool
+        after: bool
+    }
+    Repeat {
+        before: music.RepeatMode
+        after: music.RepeatMode
+    }
+    Skip
+}
+
+/// One command request still waiting for its `PlayerEvent.Command` answer.
+@derive(Copy, Eq, Show)
+priv struct PendingCommand {
+    request: music.RequestId
+    kind: CommandKind
+}
+
+/// One volume request in flight and the latest value queued behind it.
+@derive(Copy, Eq, Show)
+priv struct PendingVolume {
+    request: music.RequestId
+    sent: u8
+    previous: u8
+}
+
+/// One liked-song request waiting for its `CatalogEvent.TrackSaved` answer.
+@derive(Eq, Show)
+priv struct PendingSave {
+    request: music.RequestId
+    uri: music.Uri
+    wanted: bool
+    previous: bool
+}
+
+/// Player bar's state: the latest playback and setup snapshots, optimistic control state,
+/// artwork and pending request ids.
 @derive(Eq, Show)
 pub struct State {
     pub playback: music.Playback
+    pub setup: music.PlayerSetup
+    /// Local playback clock anchored to each snapshot's `synced_at_ms`; ticks advance it by 1 s.
+    pub now_ms: u64
+    /// Position under the pointer while the seek bar is dragged.
+    pub seek_preview: Option<u64>
+    /// Latest command failure shown beside the controls until the next action succeeds.
+    pub notice: Option<music.Problem>
+    /// Whether the current track is in liked songs, and the track that flag belongs to.
+    pub saved: bool
+    saved_track: Option<music.Uri>
+    save_request: Option<music.RequestId>
+    pending_saves: Vec<PendingSave>
+    pending: Vec<PendingCommand>
+    volume_pending: Option<PendingVolume>
+    volume_queued: Option<u8>
+    art_url: str
+    art_request: Option<music.RequestId>
+    pub art_image: Option<ui.ImageId>
+    tick_armed: bool
 }
 
 /// Player bar's messages.
@@ -15,116 +109,757 @@ pub enum Msg {
     PlayPause
     Prev
     Next
+    Seek(design.SeekEvent)
+    Volume(u8)
+    ToggleShuffle
+    CycleRepeat
+    ToggleSave
+    VolumeUp
+    VolumeDown
+    Tick
     Service(desktop.shell.ServiceAnswer)
     Image(desktop.shell.ImageReady)
 }
 
 pub fn State.new() -> State {
-    State { playback: music.Playback {} }
+    State {
+        playback: music.Playback {}
+        setup: .Starting
+        now_ms: 0u64
+        seek_preview: .None
+        notice: .None
+        saved: false
+        saved_track: .None
+        save_request: .None
+        pending_saves: []
+        pending: []
+        volume_pending: .None
+        volume_queued: .None
+        art_url: ""
+        art_request: .None
+        art_image: .None
+        tick_armed: false
+    }
 }
 
-/// Draws the player bar across the bottom of the window.
+// --- Drawing ---
+
+/// Draws the player bar across the bottom of the window. Its shortcuts are registered here
+/// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    v.key(ui.KeyIn.Space, ui.Mods {}, desktop.Msg.Player(Msg.PlayPause))
+    v.key(ui.KeyIn.Left, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Prev))
+    v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
+    v.key(ui.KeyIn.Up, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeUp))
+    v.key(ui.KeyIn.Down, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeDown))
+
+    let gap = design.SPACE_4
+    let inner_w = screen.win_w - design.PAGE_EDGE * 2.0
+    let center_raw = inner_w - NOW_W - RIGHT_W - gap * 2.0
+    let center_w = if center_raw < 160.0 { 160.0 } else { center_raw }
+
+    v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, gap, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+        draw_now_playing(state, pal, NOW_W, mut v)
+        draw_center(state, pal, center_w, mut v)
+        draw_right(state, pal, RIGHT_W, mut v)
+    }
+}
+
+priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: ui.View<desktop.Msg>) {
+    let art_side = design.PLAYER_BAR_H - design.SPACE_6
+    let meta_w = now_w - art_side - design.BUTTON_H_MD - design.SPACE_3 * 2.0
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
     let playing = state.playback.status == .Playing
     let title_style = v.style(ui.Style { font: title_font, color: .Some(if playing { pal.accent_text } else { pal.text }) })
     let nothing_style = v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
     let meta_style = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted) })
-    let time_style = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted) })
-    let button_style = v.style(ui.Style {
-        font: design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
-        color: .Some(pal.text)
-        bg: .Some(pal.raised)
-        hover_bg: .Some(pal.raised_strong)
-        pressed_bg: .Some(pal.raised_strong)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_4, design.SPACE_2)
-    })
-    let play_style = v.style(ui.Style {
-        font: design.font(design.TYPE_CONTROL, design.WEIGHT_BOLD)
-        color: .Some(design.on_accent())
-        bg: .Some(pal.accent)
-        hover_bg: .Some(pal.accent)
-        pressed_bg: .Some(pal.accent)
-        radius: design.RADIUS_LG
-        pad: ui.Insets.xy(design.SPACE_5, design.SPACE_2)
-    })
-    let now_w = 280.0
-    let name_w = now_w - design.SPACE_2
+    let has_track = state.playback.item is .Some(_)
+    let save_label = if state.saved { desktop.text.player_saved() } else { desktop.text.player_save() }
+    let save_icon: design.Icon = if state.saved { .HeartFilled } else { .Heart }
 
-    v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-        v.col("now_playing", ui.Box { w: .Fixed { pt: now_w }, h: .Hug, gap: design.SPACE_1 }) { mut v =>
+    v.row("now_playing", ui.Box { w: .Fixed { pt: now_w }, h: .Hug, align: .Center, gap: design.SPACE_3 }) { mut v =>
+        let art_spec = design.ArtworkSpec {
+            size: art_side
+            large: false
+            image: state.art_image
+            label: desktop.text.player_artwork()
+        }
+        design.artwork(mut v, "art", art_spec, pal)
+        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
             match state.playback.item {
                 .Some(track) => {
-                    let title_text = desktop.shell.fit_text(mut v, track.name, title_font, name_w)
-                    v.text("title", title_text, title_style)
-                    let artist_text = desktop.shell.fit_text(mut v, track.artist_names, meta_font, name_w)
-                    v.text("artist", artist_text, meta_style)
+                    let title_text = desktop.shell.fit_text(mut v, track.name, title_font, meta_w)
+                    v.text_box("title", title_text, .Fill, .Hug, title_style)
+                    v.describe_label(track.name)
+                    let artist = if track.artist_names.len() > 0u64 { track.artist_names.clone() } else { desktop.text.player_unknown_artist() }
+                    let artist_text = desktop.shell.fit_text(mut v, artist, meta_font, meta_w)
+                    v.text_box("artist", artist_text, .Fill, .Hug, meta_style)
+                    v.describe_label(artist)
                 }
                 .None => {
                     v.text("title", desktop.text.player_nothing(), nothing_style)
                 }
             }
         }
-        v.row("transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
-            v.button_styled("prev", desktop.text.player_prev(), button_style, desktop.Msg.Player(Msg.Prev))
-            let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
-            v.button_styled("play_pause", play_label, play_style, desktop.Msg.Player(Msg.PlayPause))
-            v.button_styled("next", desktop.text.player_next(), button_style, desktop.Msg.Player(Msg.Next))
-            match state.playback.item {
-                .Some(track) => {
-                    let time = "${music.format_duration(state.playback.position_ms)} / ${music.format_duration(track.duration_ms)}"
-                    v.text("time", time, time_style)
-                }
-                .None => {}
-            }
-        }
-        v.space()
-        v.row("right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
-            if playing {
-                v.text("device", desktop.text.player_device(), meta_style)
-            }
-            v.button_styled("queue", desktop.text.player_queue(), button_style, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
-        }
+        design.icon_button(mut v, "save", save_label, save_icon, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !has_track }, pal, desktop.Msg.Player(Msg.ToggleSave))
     }
-    let _ = screen
 }
 
-/// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player } {
-    let _ = cmds
-    match msg {
-        .PlayPause => {
-            if state.playback.status == .Playing {
-                let _ = music.Player.pause(ctx.owner)
-                state.playback.status = .Paused
-                state.playback.speed = 0.0
-            } else {
-                let _ = music.Player.play(ctx.owner, .None)
-                state.playback.status = .Playing
-                state.playback.speed = 1.0
-            }
-            desktop.shell.Outcome.requested(1u64)
+priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.View<desktop.Msg>) {
+    v.col("center", ui.Box { w: .Fixed { pt: center_w }, h: .Fill, align: .Center, justify: .Center, gap: design.SPACE_1 }) { mut v =>
+        if state.setup.is_ready() {
+            draw_transport(state, pal, mut v)
+            draw_seek(state, pal, center_w, mut v)
+        } else {
+            let message = setup_message(state.setup)
+            let fitted = desktop.shell.fit_text(mut v, message, design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), center_w)
+            let msg_style = v.style(ui.Style {
+                font: design.font_aligned(design.TYPE_CONTROL, design.WEIGHT_REGULAR, .Center)
+                color: .Some(pal.text_muted)
+            })
+            v.text_box("setup_message", fitted, .Fixed { pt: center_w }, .Hug, msg_style)
+            v.describe_label(message)
+            design.button(mut v, "setup_action", desktop.text.nav_setup(), design.ButtonSpec { kind: .Primary, size: .Sm }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
         }
-        .Prev => {
-            let _ = music.Player.skip_prev(ctx.owner)
-            desktop.shell.Outcome.requested(1u64)
+    }
+}
+
+priv fn draw_transport(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let playing = state.playback.status == .Playing
+    let can_play = if playing { state.playback.actions.pause } else { state.playback.actions.play }
+    let play_icon: design.Icon = if playing { .Pause } else { .Play }
+    let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
+    let time_style = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted) })
+    let time_text = match state.playback.item {
+        .Some(track) => "${music.format_duration(shown_position(state))} / ${music.format_duration(track.duration_ms)}"
+        .None => ""
+    }
+    v.row("transport", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: design.SPACE_2 }) { mut v =>
+        design.icon_button(mut v, "prev", desktop.text.player_prev(), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
+        design.icon_button(mut v, "play_pause", play_label, play_icon, design.IconButtonSpec { kind: .Primary, size: .Lg, disabled: !can_play }, pal, desktop.Msg.Player(Msg.PlayPause))
+        design.icon_button(mut v, "next", desktop.text.player_next(), .Next, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
+        if time_text.len() > 0u64 {
+            v.text("time", time_text, time_style)
         }
-        .Next => {
-            let _ = music.Player.skip_next(ctx.owner)
-            desktop.shell.Outcome.requested(1u64)
-        }
-        .Service(answer) => {
-            match answer {
-                .Player(ev) => match ev {
-                    .Playback { playback } => state.playback = playback
-                    _ => {}
+    }
+}
+
+priv fn draw_seek(state: State, pal: design.Palette, center_w: f32, mut v: ui.View<desktop.Msg>) {
+    let duration = match state.playback.item {
+        .Some(track) => track.duration_ms
+        .None => 0u64
+    }
+    let seek_w = if center_w > design.SEEK_THUMB { center_w } else { design.SEEK_DEFAULT_W }
+    let can_seek = state.setup.is_ready() && state.playback.actions.seek && duration > 0u64
+    let spec = design.SeekSpec {
+        position_ms: shown_position(state)
+        duration_ms: duration
+        width: seek_w
+        disabled: !can_seek
+    }
+    design.seek_bar(mut v, "seek", desktop.text.player_seek(), spec, pal, |ev| desktop.Msg.Player(Msg.Seek(ev)))
+}
+
+priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.View<desktop.Msg>) {
+    let meta_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let device = if state.playback.device_name.len() > 0u64 {
+        desktop.text.player_device_named(state.playback.device_name)
+    } else {
+        desktop.text.player_device()
+    }
+    let icon_gap = design.SPACE_1
+    let device_w = right_w - design.BUTTON_H_MD * 3.0 - icon_gap * 3.0 - design.SPACE_2
+    let device_shown = desktop.shell.fit_text(mut v, device, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), device_w)
+
+    v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, align: .End, justify: .Center, gap: design.SPACE_1 }) { mut v =>
+        v.row("extras", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center, gap: icon_gap }) { mut v =>
+            if state.setup.is_ready() {
+                let shuffle_on = state.playback.shuffle
+                let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on() } else { desktop.text.player_shuffle_off() }
+                let shuffle_kind: design.ButtonKind = if shuffle_on { .Secondary } else { .Ghost }
+                design.icon_button(mut v, "shuffle", shuffle_label, .Shuffle, design.IconButtonSpec { kind: shuffle_kind, size: .Md, disabled: !state.playback.actions.set_shuffle }, pal, desktop.Msg.Player(Msg.ToggleShuffle))
+                let repeat_label = match state.playback.repeat {
+                    .Off => desktop.text.player_repeat_off()
+                    .Context => desktop.text.player_repeat_context()
+                    .Track => desktop.text.player_repeat_track()
                 }
-                _ => {}
+                let repeat_icon: design.Icon = if state.playback.repeat is .Track { .RepeatOne } else { .Repeat }
+                let repeat_kind: design.ButtonKind = if state.playback.repeat is .Off { .Ghost } else { .Secondary }
+                design.icon_button(mut v, "repeat", repeat_label, repeat_icon, design.IconButtonSpec { kind: repeat_kind, size: .Md, disabled: !state.playback.actions.set_repeat }, pal, desktop.Msg.Player(Msg.CycleRepeat))
+            }
+            design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+            v.space()
+            v.text_box("device", device_shown, .Fixed { pt: device_w }, .Hug, meta_style)
+            v.describe_label(device)
+        }
+        if state.setup.is_ready() {
+            draw_volume_row(state, pal, right_w, mut v)
+        } else if state.notice is .Some(_) {
+            v.row("notice_idle", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                draw_notice(state, pal, right_w, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_volume_row(state: State, pal: design.Palette, right_w: f32, mut v: ui.View<desktop.Msg>) {
+    let volume_pct = state.playback.volume
+    let can_volume = state.setup.is_ready() && state.playback.actions.set_volume
+    let icon_kind: design.Icon = if volume_pct == 0u8 { .Muted } else { .Volume }
+    let notice_w = right_w - design.ICON_SM - design.SPACE_2 - VOLUME_W - design.SPACE_2
+    v.row("volume_row", ui.Box { w: .Fill, h: .Fixed { pt: design.VOLUME_H }, align: .Center, gap: design.SPACE_2 }) { mut v =>
+        design.icon(mut v, "volume_icon", icon_kind, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
+        let value = volume_pct.to_f32() / 100.0
+        design.volume_slider(mut v, "volume", desktop.text.player_volume(), design.VolumeSpec { value, width: VOLUME_W, disabled: !can_volume }, pal, |changed| {
+            let clamped = design.volume_clamped(changed)
+            let pct = std.f32.round(clamped * 100.0).to_u64()
+            desktop.Msg.Player(Msg.Volume(if pct > 100u64 { 100u8 } else { pct.to_u8() }))
+        })
+        if state.notice is .Some(_) {
+            draw_notice(state, pal, if notice_w > 0.0 { notice_w } else { 0.0 }, mut v)
+        }
+    }
+}
+
+priv fn draw_notice(state: State, pal: design.Palette, width: f32, mut v: ui.View<desktop.Msg>) {
+    let text = match state.notice {
+        .Some(problem) => desktop.text.problem_line(problem)
+        .None => ""
+    }
+    if text.len() == 0u64 || width <= 0.0 { return }
+    let font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+    let shown = desktop.shell.fit_text(mut v, text, font, width)
+    let st = v.style(ui.Style { font, color: .Some(pal.text_muted) })
+    v.text_box("notice", shown, .Fixed { pt: width }, .Hug, st)
+    v.describe_label(text)
+}
+
+priv fn shown_position(state: State) -> u64 {
+    let duration = match state.playback.item {
+        .Some(track) => track.duration_ms
+        .None => 0u64
+    }
+    let ms = match state.seek_preview {
+        .Some(preview) => preview
+        .None => state.playback.position_at(state.now_ms)
+    }
+    if duration > 0u64 && ms > duration { duration } else { ms }
+}
+
+priv fn setup_message(setup: music.PlayerSetup) -> str {
+    match setup {
+        .NotInstalled => desktop.text.player_setup_not_installed()
+        .Downloading { .. } => desktop.text.player_setup_downloading()
+        .NeedsKey => desktop.text.player_setup_needs_key()
+        .NeedsPairing { .. } => desktop.text.player_setup_needs_pairing()
+        .Starting => desktop.text.player_setup_starting()
+        .Ready => ""
+        .BuildExpired => desktop.text.player_setup_build_expired()
+        .Failed { problem } => desktop.text.problem_line(problem)
+    }
+}
+
+// --- Handling messages ---
+
+/// Handles a message; `Outcome.requests` counts the service requests submitted.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {
+    let outcome = match msg {
+        .PlayPause => handle_play_pause(mut state, ctx)
+        .Prev => handle_skip(mut state, ctx, false)
+        .Next => handle_skip(mut state, ctx, true)
+        .Seek(ev) => match ev {
+            design.SeekEvent.Preview(ms) => {
+                if state.setup.is_ready() && state.playback.actions.seek {
+                    state.seek_preview = .Some(ms)
+                }
+                desktop.shell.Outcome.none()
+            }
+            design.SeekEvent.Commit(ms) => {
+                state.seek_preview = .None
+                handle_seek(mut state, ms, ctx)
+            }
+            design.SeekEvent.Cancel => {
+                state.seek_preview = .None
+                desktop.shell.Outcome.none()
+            }
+        }
+        .Volume(pct) => handle_volume(mut state, pct, ctx)
+        .ToggleShuffle => handle_shuffle(mut state, ctx)
+        .CycleRepeat => handle_repeat(mut state, ctx)
+        .ToggleSave => handle_save(mut state, ctx)
+        .VolumeUp => {
+            let up = state.playback.volume.to_u64() + VOLUME_KEY_STEP.to_u64()
+            handle_volume(mut state, if up > 100u64 { 100u8 } else { up.to_u8() }, ctx)
+        }
+        .VolumeDown => {
+            let down = if state.playback.volume > VOLUME_KEY_STEP { state.playback.volume - VOLUME_KEY_STEP } else { 0u8 }
+            handle_volume(mut state, down, ctx)
+        }
+        .Tick => {
+            state.tick_armed = false
+            if state.setup.is_ready() && state.playback.is_advancing() {
+                state.now_ms = state.now_ms.saturating_add(TICK_MS_U64)
             }
             desktop.shell.Outcome.none()
         }
-        .Image(_ready) => desktop.shell.Outcome.none()
+        .Service(answer) => match answer {
+            .Player(ev) => handle_player_event(mut state, move ev, ctx),
+            .Catalog(ev) => handle_catalog_event(mut state, move ev),
+            .ArtworkStore(ev) => handle_artwork_event(mut state, move ev),
+            _ => desktop.shell.Outcome.none()
+        }
+        .Image(ready) => {
+            if state.art_request == .Some(ready.request) {
+                state.art_image = .Some(ready.image)
+                state.art_request = .None
+            }
+            desktop.shell.Outcome.none()
+        }
     }
+    arm_tick(mut state, mut cmds)
+    outcome
+}
+
+priv fn arm_tick(mut state: State, mut cmds: ui.Cmds<desktop.Msg>) {
+    if state.tick_armed { return }
+    if state.setup.is_ready() && state.playback.is_advancing() {
+        state.tick_armed = true
+        cmds.after(std.time.millis(TICK_MS), desktop.Msg.Player(Msg.Tick))
+    }
+}
+
+priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    let playing = state.playback.status == .Playing
+    let allowed = if playing { state.playback.actions.pause } else { state.playback.actions.play }
+    if !allowed { return desktop.shell.Outcome.none() }
+    if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    state.notice = .None
+    let before_status = state.playback.status
+    let before_speed = state.playback.speed
+    let before_position_ms = state.playback.position_ms
+    let before_synced_at_ms = state.playback.synced_at_ms
+    if playing {
+        let at = state.playback.position_at(state.now_ms)
+        state.playback.position_ms = at
+        state.playback.synced_at_ms = state.now_ms
+        state.playback.speed = 0.0f32
+        state.playback.status = .Paused
+        let req = music.Player.pause(ctx.owner)
+        state.pending.push(PendingCommand { request: req, kind: .PlayPause { before_status, before_speed, before_position_ms, before_synced_at_ms, after_status: .Paused } })
+    } else {
+        state.playback.status = .Playing
+        state.playback.speed = 1.0f32
+        state.playback.synced_at_ms = state.now_ms
+        let req = music.Player.play(ctx.owner, .None)
+        state.pending.push(PendingCommand { request: req, kind: .PlayPause { before_status, before_speed, before_position_ms, before_synced_at_ms, after_status: .Playing } })
+    }
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_skip(mut state: State, ctx: desktop.shell.Ctx, forward: bool) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    let allowed = if forward { state.playback.actions.skip_next } else { state.playback.actions.skip_prev }
+    if !allowed { return desktop.shell.Outcome.none() }
+    if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    state.notice = .None
+    let req = if forward { music.Player.skip_next(ctx.owner) } else { music.Player.skip_prev(ctx.owner) }
+    state.pending.push(PendingCommand { request: req, kind: .Skip })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_seek(mut state: State, ms: u64, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    if !state.playback.actions.seek { return desktop.shell.Outcome.none() }
+    let duration = match state.playback.item {
+        .Some(track) => track.duration_ms
+        .None => return desktop.shell.Outcome.none()
+    }
+    if duration == 0u64 { return desktop.shell.Outcome.none() }
+    if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    let target = if ms > duration { duration } else { ms }
+    state.notice = .None
+    let before_position_ms = state.playback.position_ms
+    let before_synced_at_ms = state.playback.synced_at_ms
+    state.playback.position_ms = target
+    state.playback.synced_at_ms = state.now_ms
+    let req = music.Player.seek(ctx.owner, target)
+    state.pending.push(PendingCommand { request: req, kind: .Seek { before_position_ms, before_synced_at_ms, after_position_ms: target } })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_volume(mut state: State, pct: u8, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    if !state.playback.actions.set_volume { return desktop.shell.Outcome.none() }
+    let target = if pct > 100u8 { 100u8 } else { pct }
+    if target == state.playback.volume { return desktop.shell.Outcome.none() }
+    state.notice = .None
+    let previous = state.playback.volume
+    state.playback.volume = target
+    if state.volume_pending is .Some(_) {
+        state.volume_queued = .Some(target)
+        return desktop.shell.Outcome.none()
+    }
+    let req = music.Player.set_volume(ctx.owner, target)
+    state.volume_pending = .Some(PendingVolume { request: req, sent: target, previous })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_shuffle(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    if !state.playback.actions.set_shuffle { return desktop.shell.Outcome.none() }
+    if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    let before = state.playback.shuffle
+    let after = !before
+    state.notice = .None
+    state.playback.shuffle = after
+    let req = music.Player.set_shuffle(ctx.owner, after)
+    state.pending.push(PendingCommand { request: req, kind: .Shuffle { before, after } })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_repeat(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    if !state.playback.actions.set_repeat { return desktop.shell.Outcome.none() }
+    if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    let before = state.playback.repeat
+    let after: music.RepeatMode = match before {
+        .Off => .Context
+        .Context => .Track
+        .Track => .Off
+    }
+    state.notice = .None
+    state.playback.repeat = after
+    let req = music.Player.set_repeat(ctx.owner, after)
+    state.pending.push(PendingCommand { request: req, kind: .Repeat { before, after } })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_save(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
+    let uri = match state.playback.item {
+        .Some(track) => track.uri.clone()
+        .None => return desktop.shell.Outcome.none()
+    }
+    if state.pending_saves.len() >= MAX_PENDING_SAVES { return desktop.shell.Outcome.none() }
+    let previous = state.saved
+    let wanted = !previous
+    state.saved = wanted
+    state.notice = .None
+    let req = music.Catalog.set_track_saved(ctx.owner, uri, wanted)
+    state.pending_saves.push(PendingSave { request: req, uri, wanted, previous })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn handle_player_event(mut state: State, move ev: music.PlayerEvent, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {
+    match ev {
+        .Playback { playback } => {
+            let kept_volume: Option<u8> = match state.volume_queued {
+                .Some(q) => .Some(q)
+                .None => match state.volume_pending {
+                    .Some(p) => .Some(p.sent)
+                    .None => .None
+                }
+            }
+            state.playback = playback
+            if kept_volume is .Some(v) {
+                state.playback.volume = v
+            }
+            if state.playback.synced_at_ms > state.now_ms {
+                state.now_ms = state.playback.synced_at_ms
+            }
+            let count = sync_track(mut state, ctx)
+            desktop.shell.Outcome.requested(count)
+        }
+        .Queue { .. } => desktop.shell.Outcome.none()
+        .Setup { setup } => {
+            state.setup = setup
+            desktop.shell.Outcome.none()
+        }
+        .Failed { problem } => {
+            state.notice = .Some(problem)
+            desktop.shell.Outcome.none()
+        }
+        .Command { request, command, outcome } => handle_command(mut state, request, command, move outcome, ctx)
+    }
+}
+
+priv fn handle_command(mut state: State, request: music.RequestId, command: music.PlayerCommand, move outcome: Result<(), music.Problem>, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    if command is .SetVolume {
+        return handle_volume_command(mut state, request, move outcome, ctx)
+    }
+    let found: Option<u64> = {
+        let ix: Option<u64> = .None
+        for i in 0..state.pending.len() {
+            if state.pending[i].request == request {
+                ix = .Some(i)
+                break
+            }
+        }
+        ix
+    }
+    if found is .Some(index) {
+        let removed = state.pending.try_remove(index)
+        if removed is .Some(entry) {
+            match outcome {
+                .Ok(()) => {
+                    state.notice = .None
+                }
+                .Err(problem) => {
+                    state.notice = .Some(problem)
+                    rollback(mut state, entry.kind)
+                }
+            }
+        }
+        return desktop.shell.Outcome.none()
+    }
+    if outcome is .Err(problem) {
+        if command is .Setup {
+            if state.setup is .Starting {
+                state.setup = .Failed { problem }
+            }
+        }
+    }
+    desktop.shell.Outcome.none()
+}
+
+priv fn handle_volume_command(mut state: State, request: music.RequestId, move outcome: Result<(), music.Problem>, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    let pending = match state.volume_pending {
+        .Some(p) => p
+        .None => return desktop.shell.Outcome.none()
+    }
+    if pending.request != request { return desktop.shell.Outcome.none() }
+    state.volume_pending = .None
+    let failed = match outcome {
+        .Ok(()) => false
+        .Err(problem) => {
+            state.notice = .Some(problem)
+            true
+        }
+    }
+    if !failed { state.notice = .None }
+    let queued = match state.volume_queued {
+        .Some(q) => q
+        .None => {
+            state.playback.volume = if failed { pending.previous } else { pending.sent }
+            return desktop.shell.Outcome.none()
+        }
+    }
+    state.volume_queued = .None
+    if !failed && queued == pending.sent {
+        state.playback.volume = queued
+        return desktop.shell.Outcome.none()
+    }
+    if failed && queued == pending.previous {
+        state.playback.volume = pending.previous
+        return desktop.shell.Outcome.none()
+    }
+    let previous = if failed { pending.previous } else { pending.sent }
+    state.playback.volume = queued
+    let req = music.Player.set_volume(ctx.owner, queued)
+    state.volume_pending = .Some(PendingVolume { request: req, sent: queued, previous })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn rollback(mut state: State, kind: CommandKind) {
+    match kind {
+        .PlayPause { before_status, before_speed, before_position_ms, before_synced_at_ms, after_status } => {
+            if !has_pending_tag(state, 0u8) && state.playback.status == after_status {
+                state.playback.status = before_status
+                state.playback.speed = before_speed
+                state.playback.position_ms = before_position_ms
+                state.playback.synced_at_ms = before_synced_at_ms
+            }
+        }
+        .Seek { before_position_ms, before_synced_at_ms, after_position_ms } => {
+            if !has_pending_tag(state, 1u8) && state.playback.position_ms == after_position_ms {
+                state.playback.position_ms = before_position_ms
+                state.playback.synced_at_ms = before_synced_at_ms
+            }
+        }
+        .Shuffle { before, after } => {
+            if !has_pending_tag(state, 2u8) && state.playback.shuffle == after {
+                state.playback.shuffle = before
+            }
+        }
+        .Repeat { before, after } => {
+            if !has_pending_tag(state, 3u8) && state.playback.repeat == after {
+                state.playback.repeat = before
+            }
+        }
+        .Skip => {}
+    }
+}
+
+priv fn has_pending_tag(state: State, tag: u8) -> bool {
+    for entry in state.pending {
+        if command_kind_tag(entry.kind) == tag { return true }
+    }
+    false
+}
+
+priv fn command_kind_tag(kind: CommandKind) -> u8 {
+    match kind {
+        .PlayPause { .. } => 0u8
+        .Seek { .. } => 1u8
+        .Shuffle { .. } => 2u8
+        .Repeat { .. } => 3u8
+        .Skip => 4u8
+    }
+}
+
+priv fn handle_catalog_event(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome {
+    match ev {
+        .LibraryContains { request, outcome } => {
+            if state.save_request == .Some(request) {
+                state.save_request = .None
+                match outcome {
+                    .Ok(rows) => {
+                        let current = match state.saved_track {
+                            .Some(uri) => uri.clone()
+                            .None => return desktop.shell.Outcome.none()
+                        }
+                        if !has_pending_save_for(state, current) {
+                            for row in rows {
+                                if row.uri == current {
+                                    state.saved = row.present
+                                }
+                            }
+                        }
+                    }
+                    .Err(_) => {}
+                }
+            }
+        }
+        .TrackSaved { request, uri, saved, outcome } => {
+            let found: Option<u64> = {
+                let ix: Option<u64> = .None
+                for i in 0..state.pending_saves.len() {
+                    if state.pending_saves[i].request == request {
+                        ix = .Some(i)
+                        break
+                    }
+                }
+                ix
+            }
+            if found is .Some(index) {
+                let entry = state.pending_saves.try_remove(index)
+                if entry is .Some(gone) {
+                    match outcome {
+                        .Ok(()) => {
+                            if !has_pending_save_for(state, uri) {
+                                let same_track = match state.saved_track {
+                                    .Some(current) => current == uri
+                                    .None => false
+                                }
+                                if same_track { state.saved = saved }
+                            }
+                            state.notice = .None
+                        }
+                        .Err(problem) => {
+                            state.notice = .Some(problem)
+                            if !has_pending_save_for(state, uri) && state.saved == gone.wanted {
+                                let same_track = match state.saved_track {
+                                    .Some(current) => current == uri
+                                    .None => false
+                                }
+                                if same_track {
+                                    state.saved = gone.previous
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    desktop.shell.Outcome.none()
+}
+
+priv fn has_pending_save_for(state: State, uri: music.Uri) -> bool {
+    for entry in state.pending_saves {
+        if entry.uri == uri { return true }
+    }
+    false
+}
+
+priv fn handle_artwork_event(mut state: State, move ev: music.ArtworkStoreEvent) -> desktop.shell.Outcome {
+    match ev {
+        .Ready { request, outcome, .. } => {
+            if state.art_request == .Some(request) {
+                match outcome {
+                    .Ok(_) => {}
+                    .Err(_) => {
+                        state.art_request = .None
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    desktop.shell.Outcome.none()
+}
+
+/// Updates liked-song state and artwork when the current track changes, returning how many
+/// requests were started.
+priv fn sync_track(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog, music.ArtworkStore } {
+    let track: Option<music.Track> = match state.playback.item {
+        .Some(item) => .Some(item.clone())
+        .None => .None
+    }
+    let requests = 0u64
+    match track {
+        .Some(item) => {
+            let uri = item.uri.clone()
+            let same = match state.saved_track {
+                .Some(current) => current == uri
+                .None => false
+            }
+            if !same {
+                state.saved_track = .Some(uri.clone())
+                state.saved = false
+                state.pending_saves.clear()
+                state.seek_preview = .None
+                state.notice = .None
+                let uris: Vec<music.Uri> = []
+                uris.push(uri)
+                let req = music.Catalog.library_contains(ctx.owner, uris)
+                state.save_request = .Some(req)
+                requests += 1u64
+            }
+            let url = match item.artwork.image_for(ART_PX) {
+                .Some(image) => image.url
+                .None => ""
+            }
+            if url.len() == 0u64 {
+                if state.art_url.len() > 0u64 {
+                    state.art_url = ""
+                    state.art_request = .None
+                    state.art_image = .None
+                }
+            } else if state.art_url != url {
+                state.art_url = url.clone()
+                state.art_image = .None
+                let req = music.ArtworkStore.get(ctx.owner, url, ART_PX)
+                state.art_request = .Some(req)
+                requests += 1u64
+            }
+        }
+        .None => {
+            if state.saved_track is .Some(_) || state.saved || state.save_request is .Some(_) {
+                state.saved_track = .None
+                state.saved = false
+                state.save_request = .None
+                state.pending_saves.clear()
+            }
+            state.seek_preview = .None
+            if state.art_url.len() > 0u64 {
+                state.art_url = ""
+                state.art_request = .None
+                state.art_image = .None
+            }
+        }
+    }
+    requests
 }
