@@ -51,14 +51,22 @@ pub fn song_count(n: u64) -> str {
     if n == 1u64 { "1 song" } else { "${music.format_count(n)} songs" }
 }
 
-/// A sentence for a failure, with a next step where there is one.
+priv fn offline_sentence() -> str {
+    "No connection. Check your network and try again."
+}
+
+priv fn rate_limited_sentence() -> str {
+    "Spotify asked to wait a moment. Wait a little, then try again."
+}
+
+/// A sentence for a failure, with a next step.
 pub fn problem_line(p: music.Problem) -> str {
     match p {
-        .Offline { .. } => "No connection. Check your network and try again."
-        .RateLimited { .. } => "Spotify asked to wait a moment. Try again shortly."
-        .NotAllowed { .. } => "This account is not on the app's allow list."
-        .SessionExpired => "Your session expired. Sign in again from Set Up Playback."
-        .NotFound { .. } => "Spotify does not have this item."
+        .Offline { .. } => offline_sentence()
+        .RateLimited { .. } => rate_limited_sentence()
+        .NotAllowed { .. } => "This account is not on the app's allow list. Use the account that owns the app or ask its owner to add you."
+        .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
+        .NotFound { .. } => "Spotify does not have this item. Go back and pick another."
         .Unexpected { .. } => "Something went wrong. Try again."
     }
 }
@@ -79,7 +87,7 @@ pub fn search_empty_body() -> str { "Find songs, albums, artists and playlists."
 pub fn player_nothing() -> str { "Nothing playing" }
 pub fn player_play() -> str { "Play" }
 pub fn player_pause() -> str { "Pause" }
-pub fn player_prev() -> str { "Prev" }
+pub fn player_prev() -> str { "Previous" }
 pub fn player_next() -> str { "Next" }
 pub fn player_queue() -> str { "Queue" }
 pub fn player_queue_hide() -> str { "Hide queue" }
@@ -126,7 +134,7 @@ pub fn settings_playback() -> str { "Playback" }
 pub fn settings_account() -> str { "Account" }
 pub fn settings_client_id() -> str { "Client ID" }
 pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
-pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID." }
+pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID. Check the value and try again." }
 pub fn settings_client_id_saved() -> str { "Client ID saved." }
 pub fn settings_cache() -> str { "Cache" }
 pub fn settings_about() -> str { "About" }
@@ -161,7 +169,7 @@ pub fn action_save() -> str { "Save" }
 pub fn action_sign_in() -> str { "Sign in" }
 pub fn action_sign_out() -> str { "Sign out" }
 pub fn action_open_setup() -> str { "Open Setup" }
-pub fn action_retry() -> str { "Retry" }
+pub fn action_retry() -> str { "Try again" }
 pub fn action_try_again() -> str { "Try again" }
 
 pub fn session_line(session: music.Session) -> str {
@@ -191,9 +199,9 @@ pub fn player_setup_line(setup: music.PlayerSetup) -> str {
 
 // --- App-wide notices ---
 
-pub fn notice_offline() -> str { "No connection. Check your network and try again." }
+pub fn notice_offline() -> str { offline_sentence() }
 pub fn notice_session_expired() -> str { "Your Spotify session expired. Sign in again." }
-pub fn notice_player_stopped() -> str { "Playback stopped. Retry or open Setup." }
+pub fn notice_player_stopped() -> str { "Playback stopped. Try again or open Setup." }
 pub fn notice_setup_required() -> str { "Finish setting up Spotify and playback." }
 pub fn notice_signed_out() -> str { "You are signed out. Sign in from Set Up Playback." }
 pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
@@ -212,8 +220,8 @@ pub fn spotify_wordmark() -> str { "Spotify" }
 // --- player text ---
 
 pub fn player_artwork() -> str { "Album artwork" }
-pub fn player_save() -> str { "Save to liked songs" }
-pub fn player_saved() -> str { "Remove from liked songs" }
+pub fn player_save() -> str { "Save to Liked Songs" }
+pub fn player_saved() -> str { "Remove from Liked Songs" }
 pub fn player_shuffle_on() -> str { "Shuffle on" }
 pub fn player_shuffle_off() -> str { "Shuffle off" }
 pub fn player_repeat_off() -> str { "Repeat off" }
@@ -305,7 +313,7 @@ pub fn setup_account_copy_failed() -> str { "The address could not be copied. Se
 pub fn setup_account_redirect_hint() -> str { "If Spotify says the redirect address is missing or invalid, add it under Redirect URIs in your app's settings." }
 pub fn setup_account_client_step() -> str { "3. Copy the client ID from the dashboard and paste it here:" }
 pub fn setup_account_client_label() -> str { "Spotify client ID" }
-pub fn setup_account_client_hint() -> str { "32 letters and numbers (0-9, a-f). Spaces around it are ignored." }
+pub fn setup_account_client_hint() -> str { "32 hexadecimal characters (0-9, a-f). Spaces around it are ignored." }
 pub fn setup_account_shared_link() -> str { "Someone shared a client ID with me" }
 pub fn setup_account_sign_in() -> str { "Sign in with Spotify" }
 pub fn setup_account_shared_title() -> str { "Use a shared client ID" }
@@ -324,8 +332,8 @@ pub fn setup_account_change_client() -> str { "Use a different client ID" }
 pub fn setup_account_open_failed() -> str { "The browser could not be opened. Press the button again, or open the address in your browser yourself." }
 pub fn setup_account_not_allowed_shared() -> str { "This Spotify account is not on the app's allow list. Ask the person who shared the app to add your account, or use your own registration." }
 pub fn setup_account_not_allowed_own() -> str { "This Spotify account is not on the app's allow list. Sign in with the account that owns the app, add this account in the dashboard, or use your own registration." }
-pub fn setup_account_error_offline() -> str { "No connection. Check your network, then try again." }
-pub fn setup_account_error_rate_limited() -> str { "Spotify asked to wait a moment. Wait a little, then try again." }
+pub fn setup_account_error_offline() -> str { offline_sentence() }
+pub fn setup_account_error_rate_limited() -> str { rate_limited_sentence() }
 pub fn setup_account_error_bad_client() -> str { "Spotify did not accept that client ID. Check the client ID in your dashboard, then try again." }
 pub fn setup_account_error_bad_client_shared() -> str { "Spotify did not accept that client ID. Check the client ID you were given, then try again." }
 pub fn setup_account_error_other() -> str { "Spotify could not finish sign-in. Check your client ID and redirect address, then try again." }
@@ -355,11 +363,11 @@ pub fn setup_player_update() -> str { "Download update" }
 pub fn setup_player_failed_title() -> str { "Soloist could not be set up" }
 pub fn setup_player_failed_body(p: music.Problem) -> str {
     match p {
-        .Offline { .. } => "No connection. Check your network, then try again."
-        .RateLimited { .. } => "Spotify asked to wait a moment. Wait a little, then try again."
+        .Offline { .. } => offline_sentence()
+        .RateLimited { .. } => rate_limited_sentence()
         .NotAllowed { .. } => "Spotify refused the request. Check that your account has Premium, then try again."
         .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
-        .NotFound { .. } => "Soloist is not installed. Download it again."
+        .NotFound { .. } => "Soloist is not installed. Try again to download it."
         .Unexpected { .. } => "Soloist stopped before it was ready or rejected the key. Check your API key on the key page, then try again."
     }
 }
@@ -373,8 +381,8 @@ pub fn setup_pairing_step_pick(name: str) -> str { "3. Pick ${name}." }
 pub fn setup_pairing_auto() -> str { "This step finishes by itself once you pick the device." }
 pub fn setup_pairing_help_button() -> str { "I don't see it" }
 pub fn setup_pairing_help_title() -> str { "The device is not in the list?" }
-pub fn setup_pairing_help_body() -> str { "Make sure this PC and the device running Spotify are on the same network. Close and reopen the Spotify app, then press Retry." }
-pub fn setup_pairing_retry() -> str { "Retry" }
+pub fn setup_pairing_help_body() -> str { "Make sure this PC and the device running Spotify are on the same network. Close and reopen the Spotify app, then try again." }
+pub fn setup_pairing_retry() -> str { "Try again" }
 pub fn setup_pairing_not_now() -> str { "Not now" }
 pub fn setup_pairing_not_now_hint() -> str { "You can finish this later from Set Up Playback in the sidebar." }
 
@@ -413,7 +421,7 @@ pub fn library_no_matches() -> str { "Nothing matches this filter. Try another n
 pub fn library_load_more() -> str { "Load more" }
 pub fn library_liked_title() -> str { "Liked Songs" }
 pub fn library_empty_playlists_title() -> str { "No playlists yet" }
-pub fn library_empty_playlists_body() -> str { "Create a playlist to start it." }
+pub fn library_empty_playlists_body() -> str { "Playlists you create show up here." }
 pub fn library_empty_albums_title() -> str { "No saved albums" }
 pub fn library_empty_albums_body() -> str { "Albums you save show up here." }
 pub fn library_empty_artists_title() -> str { "No followed artists" }
@@ -457,7 +465,7 @@ pub fn collection_rename_label() -> str { "Playlist name" }
 pub fn collection_save() -> str { "Save" }
 pub fn collection_cancel() -> str { "Cancel" }
 pub fn collection_retry() -> str { "Try again" }
-pub fn collection_name_required() -> str { "Enter a playlist name." }
+pub fn collection_name_required() -> str { "Enter a name for the playlist." }
 pub fn collection_failed_generic() -> str { "This could not be loaded" }
 pub fn collection_kind_playlist() -> str { "Playlist" }
 pub fn collection_kind_album() -> str { "Album" }
