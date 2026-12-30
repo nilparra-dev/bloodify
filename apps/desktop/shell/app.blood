@@ -34,6 +34,9 @@ pub struct App {
     pub media: MediaSync
     pub tray: TraySync
     pub placement: WindowSync
+    /// Set by the geometry timer and first visible turn; the launcher reads the window rectangle
+    /// only when it is set, so a resting or hidden window does not poll the host every turn.
+    pub geometry_due: bool
     pub home: desktop.home.State
     pub library: desktop.library.State
     pub collection: desktop.collection.State
@@ -85,6 +88,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         media: MediaSync.new()
         tray: TraySync.new()
         placement: WindowSync.new()
+        geometry_due: true
         home: desktop.home.State.new()
         library: desktop.library.State.new()
         collection: desktop.collection.State.new()
@@ -98,13 +102,30 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         updates: desktop.updates.State.new()
     }
     let owner = app.background.shell_owner
+    // the cache and preferences are what the first frame needs. In demo mode the player answers
+    // cost nothing, so keep the five requests together; live mode starts the player queries after
+    // the first frame so Soloist setup cannot delay the cached library.
     let _ = music.Settings.load(owner)
     let _ = music.LibraryCache.load(owner)
+    if live {
+        app.background.expect(owner, 2u64)
+    } else {
+        let _ = music.Player.setup(owner)
+        let _ = music.Player.playback(owner)
+        let _ = music.Player.queue(owner)
+        app.background.expect(owner, 5u64)
+    }
+    app
+}
+
+/// Starts the player's setup, playback and queue snapshot queries and tracks them under the
+/// shell owner. Live mode calls this after the first frame; demo mode starts them in [[App.new]].
+pub fn request_player_snapshots(mut app: App) needs { music.Player } {
+    let owner = app.background.shell_owner
     let _ = music.Player.setup(owner)
     let _ = music.Player.playback(owner)
     let _ = music.Player.queue(owner)
-    app.background.expect(owner, 5u64)
-    app
+    app.background.expect(owner, 3u64)
 }
 
 /// Repeat interval in milliseconds for the shell pump, or `.None` when the window can sleep.
@@ -125,6 +146,17 @@ pub fn live_polling(s: App) -> bool {
     if s.session is .SigningIn { .. } { return true }
     match s.player_setup {
         .Starting | .NeedsPairing { .. } | .Downloading { .. } | .Ready => true,
+        _ => false
+    }
+}
+
+/// True when a pump tick should forward an updater tick: always on demo, while visible, or while
+/// an update request is already in flight. A hidden idle window still polls playback and tray
+/// events, but does not run the daily update gate four times a second.
+pub fn updates_tick_due(s: App) -> bool {
+    if !s.live || s.placement.visible { return true }
+    match s.updates.phase {
+        .Checking | .Downloading { .. } => true,
         _ => false
     }
 }
@@ -251,7 +283,9 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
                     if dark != s.windows_dark { s.windows_dark = dark }
                 }
             }
-            cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))
+            if updates_tick_due(s) {
+                cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))
+            }
         }
         .Resized(info) => {
             let w = info.w
@@ -283,7 +317,9 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         .DesktopEvent(ev) => {
             apply_desktop_event(mut s, move ev, mut cmds)
         }
-        .GeometryTick => {}
+        .GeometryTick => {
+            s.geometry_due = true
+        }
         .GeometryObserved(geometry) => {
             if s.placement.observed != .Some(geometry) {
                 s.placement.observed = .Some(geometry)
@@ -612,7 +648,13 @@ priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 /// Draws the whole window from the state. Never starts work.
+///
+/// A hidden window (close to tray) builds no nodes: the pump keeps running so playback, tray and
+/// media answers still update state, but there is no layout or paint work until the tray or a
+/// second instance shows the window again. Showing it invalidates the window, which draws the
+/// state that arrived while hidden.
 pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
+    if !s.placement.visible { return }
     let pal = design.resolve(s.preferences.theme, s.windows_dark)
     let screen = Screen { win_w: s.window_w, win_h: s.window_h }
     let notice = current_notice(s)
@@ -771,6 +813,20 @@ priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, pla
 
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
+///
+/// Live startup order, arranged so the cached library can reach the first frame with as little
+/// work ahead of it as possible:
+/// 1. Claim the single-instance lock and open the runner.
+/// 2. Register the bundled fonts before the first frame.
+/// 3. Build the state and submit only the two requests the first frame uses (preferences and
+///    the cached library); the player snapshot queries start after the first frame.
+/// 4. Run the first turn, which declares and opens the window, draws and presents the first frame.
+/// 5. After that frame: start the live player queries, mark the install healthy, send the first
+///    updater tick and show the tray on the next loop pass. The cached library answer is pumped
+///    by the 16 ms pump timer so the second frame shows the sidebar and page.
+/// 6. While the window is hidden to the tray, its 250 ms pump still drains playback, media and tray
+///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
+///    uploads wait until the window is visible again.
 pub fn launch(live: bool) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
     let claimed = false
@@ -792,18 +848,21 @@ pub fn launch(live: bool) -> u8
     let tray_generation: u64 = 0u64
     let last_wall_ns: i64 = std.time.wall_ns()
     let registry = ImageRegistry.new()
-    if live {
-        let shown = music.Desktop.show_tray(state.tray.tooltip, state.tray.menu, tray_ch.sink())
-        tray_generation = state.tray.generation
-        state.placement.tray_available = shown.is_ok()
-    }
     let healthy_marked = false
+    let first_frame_done = false
     while runner.next(
         mut state,
         declare,
         draw,
+
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
     ) {
+        if !first_frame_done {
+            first_frame_done = true
+            if live {
+                request_player_snapshots(mut state)
+            }
+        }
         if live && !healthy_marked {
             healthy_marked = true
             let _ = desktop.updates.mark_healthy()
@@ -814,29 +873,33 @@ pub fn launch(live: bool) -> u8
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
         }
-        while state.pending_uploads.take() is .Some(upload) {
-            let existing = registry.find(upload.url, upload.width, upload.height)
-            let image = match existing {
-                .Some(id) => id
-                .None => {
-                    let uploaded = ui.ImageId.none()
-                    let opened = runner.with_window(ui.app.MAIN, |mut sh| {
-                        uploaded = sh.upload_image(upload.pixels.view_of(), upload.width.to_u64(), upload.height.to_u64())
-                    })
-                    if !opened || uploaded.is_none() { continue }
-                    let evicted = registry.insert(ImageKey { url: upload.url.clone(), width: upload.width, height: upload.height }, uploaded)
-                    if evicted is .Some(old) {
-                        let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
+        // Artwork uploads wait while hidden; the bounded queue keeps the newest bitmaps and they
+        // upload on the first visible pass after restore.
+        if state.placement.visible {
+            while state.pending_uploads.take() is .Some(upload) {
+                let existing = registry.find(upload.url, upload.width, upload.height)
+                let image = match existing {
+                    .Some(id) => id
+                    .None => {
+                        let uploaded = ui.ImageId.none()
+                        let opened = runner.with_window(ui.app.MAIN, |mut sh| {
+                            uploaded = sh.upload_image(upload.pixels.view_of(), upload.width.to_u64(), upload.height.to_u64())
+                        })
+                        if !opened || uploaded.is_none() { continue }
+                        let evicted = registry.insert(ImageKey { url: upload.url, width: upload.width, height: upload.height }, uploaded)
+                        if evicted is .Some(old) {
+                            let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
+                        }
+                        uploaded
                     }
-                    uploaded
                 }
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
             }
-            let _ = runner.send(
-                mut state,
-                ui.app.MAIN,
-                desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
-                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
-            )
         }
 
         if live {
@@ -877,7 +940,7 @@ pub fn launch(live: bool) -> u8
             let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.set_visible(true) })
         }
 
-        if state.placement.placement_pending {
+        if state.placement.visible && state.placement.placement_pending {
             state.placement.placement_pending = false
             let monitors = windows_host.monitor_work_areas()
             if place_window(state.preferences, monitor_areas(monitors)) is .Some(placement) {
@@ -908,14 +971,17 @@ pub fn launch(live: bool) -> u8
             }
         }
 
-        if observe_window(runner) is .Some(geometry) {
-            if state.placement.observed != .Some(geometry) {
-                let _ = runner.send(
-                    mut state,
-                    ui.app.MAIN,
-                    desktop.Msg.Shell(desktop.ShellMsg.GeometryObserved(geometry)),
-                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
-                )
+        if state.placement.visible && state.geometry_due {
+            state.geometry_due = false
+            if observe_window(runner) is .Some(geometry) {
+                if state.placement.observed != .Some(geometry) {
+                    let _ = runner.send(
+                        mut state,
+                        ui.app.MAIN,
+                        desktop.Msg.Shell(desktop.ShellMsg.GeometryObserved(geometry)),
+                        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                    )
+                }
             }
         }
 
@@ -931,7 +997,7 @@ pub fn launch(live: bool) -> u8
         last_wall_ns = now_wall_ns
     }
 
-    if observe_window(runner) is .Some(geometry) {
+    if state.placement.visible && observe_window(runner) is .Some(geometry) {
         if !geometry_matches_prefs(state.preferences, geometry) {
             state.preferences.window_x = geometry.x
             state.preferences.window_y = geometry.y
