@@ -242,7 +242,7 @@ fn draw_page(s: App, pal: design.Palette, screen: Screen, mut v: ui.View<desktop
         .Home => desktop.home.draw(s.home, pal, screen, mut v),
         .Library => desktop.library.draw(s.library, pal, screen, mut v),
         .Search => desktop.search.draw(s.search, pal, screen, mut v),
-        .Playlist { .. } => desktop.collection.draw(s.collection, pal, screen, mut v),
+        .Playlist { .. } | .Album { .. } | .LikedSongs => desktop.collection.draw(s.collection, pal, screen, mut v),
         .Artist { .. } => desktop.artist.draw(s.artist, pal, screen, mut v),
         .Setup => desktop.setup.draw(s.setup, pal, screen, mut v),
         .Settings => desktop.settings.draw(s.settings, pal, screen, mut v),

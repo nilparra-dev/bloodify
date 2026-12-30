@@ -62,6 +62,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
 - All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
 - `Catalog.library_contains` checks a batch of track, album and artist URIs against liked songs, saved albums and followed artists. `GET /me/library/contains`.
+- Routes are `Home`, `Library`, `Search`, `Playlist`, `Album`, `LikedSongs`, `Artist`, `Setup` and `Settings`. `draw_page` sends playlist, album and liked songs to `collection`; `collection` still opens only playlists and ignores the other two routes.
 - Every `Player` request is answered by exactly one `PlayerEvent.Command` tagged with its request id; snapshots are unsolicited, ownerless and never complete a request.
 
 ## Code and commits

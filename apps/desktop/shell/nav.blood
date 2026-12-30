@@ -8,6 +8,8 @@ pub enum Route {
     Library
     Search
     Playlist { uri: music.Uri }
+    Album { uri: music.Uri }
+    LikedSongs
     Artist { uri: music.Uri }
     Setup
     Settings

@@ -86,7 +86,7 @@ A feature never touches `Background` or the services' queues. It calls a service
 - `main.blood` checks for `--demo`, prints `text.need_demo()` and returns 1 otherwise, then provides `ui.WindowHost` and `music.memory.Demo` around `shell.launch()`.
 - `text.blood` holds every user-facing sentence in English. Views read from it. `problem_line(Problem)` is the one mapping from failures to sentences.
 - `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, quit).
-- `shell/nav.blood` holds `Route` and `Nav`: current route, page owner, and back and forward stacks capped at `MAX_HISTORY` (64).
+- `shell/nav.blood` holds `Route` and `Nav`: current route, page owner, and back and forward stacks capped at `MAX_HISTORY` (64). `Route` has `Home`, `Library`, `Search`, `Playlist { uri }`, `Album { uri }`, `LikedSongs`, `Artist { uri }`, `Setup` and `Settings`; playlist, album and liked songs all draw `collection`.
 - `shell/app.blood` holds `App`, one field per feature, `App.new()` with the six startup requests, `update` with one arm per feature, `draw` with one call per feature, and `launch`.
 - `shell/sidebar.blood`, `shell/page.blood`, `shell/layout.blood`, `shell/textfit.blood` draw the sidebar, the shared empty state, the layout arithmetic and single-line text cutting measured with `v.measure_text`.
 
@@ -114,7 +114,7 @@ Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist
 `collection` is the one filled page, and the one the owner checkpoint exercises:
 
 - The sidebar loads `Catalog.playlists(shell_owner, 50)` at startup, so in demo mode it lists the 40 demo playlists. Clicking one sends `ShellMsg.Go(Route.Playlist { uri })`.
-- `Nav.go` changes the route. `enter_route` retires the old owner, allocates a new one, and sends every routed page `PageMsg.Entered`. `collection` opens the playlist with `Catalog.playlist` and the first `playlist_tracks` page (`PAGE_SIZE = 200`).
+- `Nav.go` changes the route. `enter_route` retires the old owner, allocates a new one, and sends every routed page `PageMsg.Entered`. `collection` opens the playlist with `Catalog.playlist` and the first `playlist_tracks` page (`PAGE_SIZE = 200`), and ignores `Album` and `LikedSongs` routes for now. `draw_page` maps `Playlist`, `Album` and `LikedSongs` to `collection`.
 - `VList` is built for the playlist's full `total` rows at `SONG_ROW_NO_ART_H` (36 pt) each, with extra rows above and below the viewport (`LIST_OVERSCAN = 96` pt). `v.list` realizes only `at.first..at.end`.
 - The list attaches `v.on_input_masked(InputMask.of(.Wheel), ...)`. A wheel event sends `Msg.Scrolled(dy)`, `on` calls `VList.scroll_by(dy)`, reads `shown().end` into `need_end`, and asks for the next page when the visible end is within `LOAD_AHEAD_ROWS` (80) of the loaded songs. Rows whose page has not arrived draw empty 36 pt rows.
 - A window resize sends `PageMsg.Resized`. `collection` rebuilds `VList` from `collection_list_h(window_h)` and restores the offset, so the scroll position survives and the end of the list stays reachable.
