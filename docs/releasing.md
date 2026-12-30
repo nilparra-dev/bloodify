@@ -15,6 +15,19 @@ The product version lives in two places and must match exactly:
 
 The release workflow reads both and fails when they differ or when a pushed tag is not `v<version>`. The installer build reads `NAME`, `VERSION`, `APP_ID`, `DATA_DIR_NAME` and `SPOTIFY_CREDENTIAL_TARGET` from `packages/music/product.blood`. The updater builds its manifest URL allowlist and release feed URL from `music.product.RELEASES_URL`, so a repository move is a change to `product.blood` too.
 
+### Version numbers
+
+The owner decided on 30 December 2026 that the first release is **0.1.0**, not 1.0.0. The files still say 1.0.0, which was never tagged or published, so nobody has a copy that the lower number would stop from updating.
+
+- `0.1.1` for fixes, `0.2.0` for new features.
+- `1.0.0` when every part has been tested, the app works on someone else's PC and the owner has decided whether to show the Spotify logo beside Spotify's content.
+
+The change to 0.1.0 belongs to the first release commit, together with:
+
+- `CHANGELOG.md`: move everything under `Unreleased` and `1.0.0` into one `0.1.0` section.
+- `apps/desktop/updates/updates_tests.blood`: one test expects 1.0.0 not to be newer than the app's `VERSION`, and others use 1.0.0 as the installed version.
+- The 1.0.0 in the installer name in `README.md` and in the examples in this guide and `installer/README.md`.
+
 `package.lock` pins Blood packages at their own versions. Those numbers have nothing to do with the Bloodify version.
 
 ## Checklist before tagging

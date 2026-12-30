@@ -73,7 +73,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the live layers, and demo mode and tests both use them.
 
-- Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`.
+- Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`. The first release will be 0.1.0, not the 1.0.0 in the files: read "Version numbers" in `docs/releasing.md` before touching a version.
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
 - All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
 - `Catalog.library_contains` checks a batch of track, album and artist URIs against liked songs, saved albums and followed artists. `GET /me/library/contains`.
