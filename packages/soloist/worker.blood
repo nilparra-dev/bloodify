@@ -1130,6 +1130,7 @@ priv fn online_loop(
                     publish_setup(mut w, runtime, .BuildExpired)
                     if start_req is .Some(req) {
                         complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                        start_req = .None
                     }
                     end = .Some(.Expired)
                     break
@@ -1146,33 +1147,69 @@ priv fn online_loop(
 
     // Fail every command still waiting on the connection.
     fail_pending(mut w, runtime, offline("the connection to Soloist closed"))
-    if start_req is .Some(req) {
-        if end is .Some(.Exited { code, .. }) {
-            let code_at_exit: i32 = match end {
-                .Some(.Exited { code, .. }) => code,
-                _ => 0i32
-            }
-            if code_at_exit == music.SOLOIST_EXIT_EXPIRED {
-                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
-                return .Expired
-            }
-            let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code_at_exit})" }
-            complete_command(runtime, req, .Start, .Err(problem.clone()))
-            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
-            emit_failed(runtime, problem)
-            return .Failed
-        }
-        let problem: music.Problem = offline("Soloist stopped before it was ready")
-        complete_command(runtime, req, .Start, .Err(problem.clone()))
-        publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
-        emit_failed(runtime, problem)
-        return .Failed
-    }
-    match end {
-        .Some(.Exited { code, .. }) => .Exited { code, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
-        .Some(.Lost { detail, .. }) => .Lost { detail, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
+    let ended: OnlineEnd = match end {
         .Some(e) => e,
         .None => .Lost { detail: "the connection to Soloist closed", stable: false }
+    }
+    match ended {
+        .Stopped => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped before it was ready")))
+            }
+            .Stopped
+        },
+        .Exited { code, .. } => {
+            if start_req is .Some(req) {
+                if code == music.SOLOIST_EXIT_EXPIRED {
+                    complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                    return .Expired
+                }
+                let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code})" }
+                complete_command(runtime, req, .Start, .Err(problem.clone()))
+                publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                emit_failed(runtime, problem)
+                return .Failed
+            }
+            if code == music.SOLOIST_EXIT_EXPIRED {
+                .Expired
+            } else {
+                .Exited { code, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in }
+            }
+        },
+        .Lost { detail, .. } => {
+            if start_req is .Some(req) {
+                let problem: music.Problem = offline("Soloist stopped before it was ready")
+                complete_command(runtime, req, .Start, .Err(problem.clone()))
+                publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                emit_failed(runtime, problem)
+                return .Failed
+            }
+            .Lost { detail, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in }
+        },
+        .KeyNeeded { request, key } => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped to save the API key")))
+            }
+            .KeyNeeded { request, key }
+        },
+        .UpdateDue => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped for an update")))
+            }
+            .UpdateDue
+        },
+        .Expired => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+            }
+            .Expired
+        },
+        .Failed => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "Soloist failed during startup" }))
+            }
+            .Failed
+        }
     }
 }
 
