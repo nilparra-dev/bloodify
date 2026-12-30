@@ -233,6 +233,8 @@ test "rules read build dates, expiry windows, restart backoff, keys and the down
         assert b2.date == expected
     } else { assert false }
     assert soloist.rules.parse_version("garbage").is_none()
+    // A build timestamp that cannot fit a nanosecond i64 is refused instead of overflowing.
+    assert soloist.rules.parse_version("soloist build 999999999999 (windows/x86_64)").is_none()
 
     assert soloist.rules.classify_exit(10i32, false) == .Expired
     assert soloist.rules.classify_exit(10i32, true) == .Expired

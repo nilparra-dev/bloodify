@@ -21,6 +21,9 @@ pub const RESTART_MAX_MS: u64 = 30_000u64
 /// Longest API key Soloist accepts.
 pub const MAX_KEY_BYTES: u64 = 4096u64
 
+/// Largest build timestamp in seconds that fits a nanosecond i64 timestamp.
+const MAX_BUILD_TIMESTAMP_SECONDS: u64 = 9_223_372_036u64
+
 /// The only URL Soloist is ever downloaded from: HTTPS on the exact product host.
 pub const DOWNLOAD_URL_PREFIX: str = "https://soloist-builds.spotifycdn.com/"
 
@@ -95,7 +98,7 @@ pub fn parse_version(output: str) -> Option<BuildInfo> {
             let next = parts[i + 1u64].trim()
             if is_digits(next) && next.len() >= 9u64 && next.len() <= 12u64 {
                 let secs: u64 = std.num.parse_u64(next) ?? 0u64
-                if secs > 0u64 { timestamp = .Some(secs) }
+                if secs > 0u64 && secs <= MAX_BUILD_TIMESTAMP_SECONDS { timestamp = .Some(secs) }
             }
         }
     }
