@@ -1,0 +1,331 @@
+namespace music.tests
+
+test "catalog pages the 10,000-song playlist and drops answers for a closed page" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let mega = music.Uri.trusted(.Playlist, "pl01")
+
+        let first_req = music.Catalog.playlist_tracks(owner, mega.clone(), music.PageCursor { offset: 0u64, limit: 200u64 })
+        let events = music.Catalog.poll(8u64)
+        assert events.len() == 1u64
+        let first_ok = false
+        for ev in events {
+            assert music.memory.catalog_event_request(ev) == first_req
+            match ev {
+                .PlaylistTracks { outcome, .. } => match outcome {
+                    .Ok(page) => {
+                        assert page.items.len() == 200u64
+                        assert page.total == 10_000u64
+                        assert page.next is .Some(c) && c.offset == 200u64 && c.limit == 200u64
+                        let first_ix = music.demo.playlist_track_at(music.demo.MEGA_PLAYLIST_INDEX, 0u64)
+                        let last_ix = music.demo.playlist_track_at(music.demo.MEGA_PLAYLIST_INDEX, 199u64)
+                        assert page.items[0].uri == music.demo.track(first_ix).uri
+                        assert page.items[199].name == music.demo.track(last_ix).name
+                        first_ok = true
+                    }
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+        assert first_ok
+
+        // The final page stops at 10,000 and has no next cursor.
+        let _ = music.Catalog.playlist_tracks(owner, mega.clone(), music.PageCursor { offset: 9_900u64, limit: 200u64 })
+        let tail = music.Catalog.poll(8u64)
+        assert tail.len() == 1u64
+        for ev in tail {
+            match ev {
+                .PlaylistTracks { outcome, .. } => match outcome {
+                    .Ok(page) => assert page.items.len() == 100u64 && page.next is .None
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+
+        // A closed page cancels its owner; both its queued answers are dropped before delivery.
+        let closed = music.new_owner()
+        let _ = music.Catalog.playlists(closed, music.PageCursor { offset: 0u64, limit: 50u64 })
+        let _ = music.Catalog.playlist(closed, mega.clone())
+        music.Catalog.cancel(closed)
+        assert music.Catalog.poll(16u64).is_empty()
+
+        // Answers for the still-open owner arrive as usual.
+        let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
+        let lists = music.Catalog.poll(16u64)
+        let listed = false
+        for ev in lists {
+            match ev {
+                .Playlists { outcome, .. } => match outcome {
+                    .Ok(page) => { assert page.items.len() == 40u64 && page.next is .None; listed = true }
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+        assert listed
+    }
+}
+
+test "catalog edits owned playlists, refuses others and searches by folded name" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let empty = music.Uri.trusted(.Playlist, "pl12")
+        let other = music.Uri.trusted(.Playlist, "pl02")
+        let unavailable = music.Uri.trusted(.Playlist, "pl40")
+        let song = music.demo.track(4u64).uri.clone()
+
+        let _ = music.Catalog.add_to_playlist(owner, empty.clone(), song.clone(), .None)
+        let added = music.Catalog.poll(8u64)
+        for ev in added {
+            match ev {
+                .PlaylistChanged { playlist, outcome, .. } => {
+                    assert playlist == empty
+                    assert outcome is .Ok(info) && info.track_count == 1u64 && info.snapshot_id != "snap_pl12_1"
+                }
+                _ => assert false
+            }
+        }
+        let _ = music.Catalog.rename_playlist(owner, empty.clone(), "  Renamed list  ")
+        for ev in music.Catalog.poll(8u64) {
+            match ev {
+                .PlaylistChanged { outcome, .. } => match outcome {
+                    .Ok(info) => assert info.name == "Renamed list" && info.track_count == 1u64
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+        let _ = music.Catalog.remove_from_playlist(owner, empty.clone(), song.clone())
+        for ev in music.Catalog.poll(8u64) {
+            match ev {
+                .PlaylistChanged { outcome, .. } => match outcome {
+                    .Ok(info) => assert info.track_count == 0u64
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+        // Playlists owned by someone else cannot be renamed.
+        let _ = music.Catalog.rename_playlist(owner, other.clone(), "Hijacked")
+        for ev in music.Catalog.poll(8u64) {
+            match ev {
+                .PlaylistChanged { outcome, .. } => assert outcome is .Err(p) && (p is .NotAllowed { .. })
+                _ => assert false
+            }
+        }
+        // A playlist whose contents Spotify does not share answers an empty page, not an error.
+        let _ = music.Catalog.playlist_tracks(owner, unavailable, music.PageCursor { offset: 0u64, limit: 20u64 })
+        for ev in music.Catalog.poll(8u64) {
+            match ev {
+                .PlaylistTracks { outcome, .. } => match outcome {
+                    .Ok(page) => assert page.items.is_empty() && page.next is .None
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+        // Search folds accents and caps each kind at 10 results per call.
+        let _ = music.Catalog.search(owner, "NURIA", music.PageCursor { offset: 0u64, limit: 50u64 })
+        let hits = music.Catalog.poll(8u64)
+        for ev in hits {
+            match ev {
+                .Search { outcome, .. } => match outcome {
+                    .Ok(found) => {
+                        assert found.tracks.items.len() == 10u64 && found.tracks.total == 20u64
+                        assert found.tracks.next is .Some(c) && c.offset == 10u64 && c.limit == 10u64
+                        assert found.artists.items.len() == 1u64 && found.artists.items[0].name == "Núria Vallès"
+                        assert found.albums.total == 3u64
+                    }
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+        }
+    }
+}
+
+test "in-memory account, player, settings, cache and secrets answer like the live contracts" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+
+        // Account: active demo session, sign out, then sign in with a client ID.
+        let _ = music.Account.session(owner, "")
+        for ev in music.Account.poll(8u64) {
+            assert ev.outcome is .Ok(s) && s.is_active() && s.account_id() == music.demo.DEMO_ACCOUNT_ID
+        }
+        let _ = music.Account.sign_out(owner)
+        for ev in music.Account.poll(8u64) { assert ev.outcome is .Ok(s) && (s is .SignedOut) }
+        let _ = music.Account.session(owner, "")
+        for ev in music.Account.poll(8u64) { assert ev.outcome is .Ok(s) && (s is .NeedsClientId) }
+        let _ = music.Account.session(owner, "0123456789abcdef0123456789abcdef")
+        for ev in music.Account.poll(8u64) { assert ev.outcome is .Ok(s) && (s is .SignedOut) }
+        let _ = music.Account.sign_in(owner, "too-short")
+        for ev in music.Account.poll(8u64) { assert ev.outcome is .Err(p) && (p is .Unexpected { .. }) }
+        let sign_in_req = music.Account.sign_in(owner, "0123456789abcdef0123456789abcdef")
+        let sign_in_events = music.Account.poll(8u64)
+        assert sign_in_events.len() == 2u64
+        let saw_signing_in = false
+        let saw_active = false
+        for ev in sign_in_events {
+            assert ev.request is .Some(req) && req == sign_in_req
+            match ev.outcome {
+                .Ok(s) => {
+                    if s is .SigningIn { url } { assert url.contains("client_id="); saw_signing_in = true }
+                    if s is .Active { .. } { saw_active = true }
+                }
+                .Err(_) => assert false
+            }
+        }
+        assert saw_signing_in && saw_active
+
+        // Player: demo playback starts paused on the first song; play and skip_next move it on.
+        let _ = music.Player.playback(owner)
+        for ev in music.Player.poll(8u64) {
+            assert ev is .Playback { playback } && playback.status == .Paused && playback.item is .Some(_)
+        }
+        let _ = music.Player.play(owner, .None)
+        let play_events = music.Player.poll(8u64)
+        assert play_events.len() == 4u64
+        for ev in play_events {
+            match ev {
+                .Playback { playback } => assert playback.status == .Playing
+                .Command { command, outcome, .. } => assert command is .Play && outcome is .Ok(())
+                .Queue { .. } | .Setup { .. } => ()
+                .Failed { .. } => assert false
+            }
+        }
+        let _ = music.Player.skip_next(owner)
+        for ev in music.Player.poll(8u64) {
+            match ev {
+                .Playback { playback } => {
+                    let expected = music.demo.track(music.demo.playlist_track_at(music.demo.MEGA_PLAYLIST_INDEX, 1u64))
+                    assert playback.item is .Some(t) && t.uri == expected.uri && playback.position_ms == 0u64
+                }
+                _ => ()
+            }
+        }
+        let _ = music.Player.seek(owner, 999_999_999u64)
+        for ev in music.Player.poll(8u64) {
+            match ev {
+                .Playback { playback } => assert playback.position_ms == 180_000u64
+                _ => ()
+            }
+        }
+        let _ = music.Player.set_volume(owner, 250u8)
+        for ev in music.Player.poll(8u64) {
+            match ev {
+                .Playback { playback } => assert playback.volume == 100u8
+                _ => ()
+            }
+        }
+
+        // Settings: saved values are sanitized and read back.
+        let _ = music.Settings.load(owner)
+        for ev in music.Settings.poll(8u64) {
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.setup_done
+        }
+        let base = music.demo.preferences()
+        let wanted = music.Preferences { volume: 250u8, cache_limit_mb: 1u64, theme: .Dark, ..base }
+        let _ = music.Settings.save(owner, wanted)
+        let saved_events = music.Settings.poll(8u64)
+        assert saved_events.len() == 1u64
+        for ev in saved_events {
+            assert ev is .Saved { settings: s, outcome: .Ok(()), .. } && s.volume == 100u8 && s.cache_limit_mb == 64u64 && s.theme is .Dark
+        }
+        let _ = music.Settings.load(owner)
+        for ev in music.Settings.poll(8u64) {
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.theme is .Dark
+        }
+
+        // Library cache: demo snapshot present, clear, then store stamps version and time.
+        let _ = music.LibraryCache.load(owner)
+        for ev in music.LibraryCache.poll(8u64) {
+            match ev {
+                .Loaded { outcome: .Ok(slot), .. } => assert slot is .Some(c) && c.version == music.CACHE_VERSION && c.playlists.len() == 40u64
+                _ => assert false
+            }
+        }
+        let _ = music.LibraryCache.clear(owner)
+        let _ = music.LibraryCache.load(owner)
+        let cache_events = music.LibraryCache.poll(8u64)
+        assert cache_events.len() == 2u64
+        for ev in cache_events {
+            match ev {
+                .Cleared { .. } => ()
+                .Loaded { outcome: .Ok(slot), .. } => assert slot is .None
+                _ => assert false
+            }
+        }
+        let _ = music.LibraryCache.store(owner, music.CachedLibrary {})
+        let _ = music.LibraryCache.load(owner)
+        let stored_events = music.LibraryCache.poll(8u64)
+        for ev in stored_events {
+            match ev {
+                .Stored { outcome: .Ok(()), .. } => ()
+                .Loaded { outcome: .Ok(slot), .. } => assert slot is .Some(c) && c.version == music.CACHE_VERSION && c.saved_at_ms == music.demo.DEMO_CACHE_TIME_MS
+                _ => assert false
+            }
+        }
+
+        // Secrets: round trip, replace and delete.
+        assert music.Secrets.read("missing") is .Ok(slot) && slot is .None
+        assert music.Secrets.save("target", "first") is .Ok(())
+        assert music.Secrets.read("target") is .Ok(slot) && slot is .Some(v) && v == "first"
+        assert music.Secrets.save("target", "second") is .Ok(())
+        assert music.Secrets.read("target") is .Ok(slot) && slot is .Some(v) && v == "second"
+        assert music.Secrets.delete("target") is .Ok(())
+        assert music.Secrets.read("target") is .Ok(slot) && slot is .None
+    }
+}
+
+test "in-memory host primitives keep their failure and stream contracts" {
+    provide { music.memory.Demo } {
+        // SHA-256 of the empty string and of "abc".
+        let empty = music.Hashing.sha256(b"")
+        let empty_hex = std.enc.hex_str(empty)
+        assert empty_hex == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let abc = music.Hashing.sha256(b"abc")
+        let abc_hex = std.enc.hex_str(abc)
+        assert abc_hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let bytes = music.Hashing.random_bytes(32u64)
+        assert bytes is .Ok(b) && b.len() == 32u64
+
+        // Http answers Offline on the caller's sink.
+        let owner = music.new_owner()
+        let http_ch = std.sync.Channel.new<music.HttpEvent>(4u64)
+        let http_sink = http_ch.sink()
+        let http_req = music.Http.send(owner, music.HttpRequest { url: "https://example.invalid/" }, move http_sink)
+        let got = http_ch.try_recv()
+        match got {
+            .Ok(ev) => assert ev.request == http_req && (ev.outcome is .Err(p) && (p is .Offline { .. }))
+            .Err(_) => assert false
+        }
+        std.sync.Channel.release(move http_ch)
+
+        // Processes reports Started and Exited on its sink; an empty program is refused.
+        let proc_ch = std.sync.Channel.new<music.ProcessEvent>(4u64)
+        let proc_sink = proc_ch.sink()
+        let started = music.Processes.start(music.ProcessSpec { program: "soloist.exe" }, move proc_sink)
+        assert started is .Ok(id) && id.raw > 0u64
+        let first = proc_ch.try_recv()
+        let second = proc_ch.try_recv()
+        assert first is .Ok(ev) && (ev is .Started { .. })
+        assert second is .Ok(ev) && (ev is .Exited { code } && code == 0)
+        std.sync.Channel.release(move proc_ch)
+        let refused_ch = std.sync.Channel.new<music.ProcessEvent>(2u64)
+        let refused_sink = refused_ch.sink()
+        assert music.Processes.start(music.ProcessSpec { program: "" }, move refused_sink) is .Err(p) && (p is .NotFound { .. })
+        std.sync.Channel.release(move refused_ch)
+
+        assert music.Archives.extract("soloist.zip", "soloist.exe", 1024u64) is .Err(p) && (p is .NotFound { .. })
+        assert music.Desktop.open_url("http://example.invalid/") is .Err(p) && (p is .Unexpected { .. })
+        assert music.Desktop.open_url("https://example.invalid/") is .Ok(())
+        assert music.Desktop.poll_events(8u64).is_empty()
+        let _ = music.ArtworkStore.get(owner, "https://images.bloodify.invalid/art/al001/64.jpg", 64u64)
+        for ev in music.ArtworkStore.poll(8u64) {
+            assert ev is .Ready { outcome: .Err(p), .. } && (p is .NotFound { .. })
+        }
+    }
+}

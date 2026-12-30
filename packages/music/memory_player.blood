@@ -1,0 +1,355 @@
+﻿/// In-memory `Player`: a ready Soloist stand-in that starts paused on a demo song with the
+/// first songs of the 10,000-song playlist queued. Commands are applied at once and answered
+/// with `PlayerEvent.Command`, followed by the new snapshots.
+namespace music.memory
+
+priv struct PlayerMemory {
+    setup: music.PlayerSetup
+    playback: music.Playback
+    queue: music.Queue
+}
+
+pub layer Player.Memory: music.Player {
+    let state: Mutex<PlayerMemory> = Mutex.new(demo_player())
+    let events: Mutex<std.VecDeque<music.PlayerEvent>> = Mutex.new(std.VecDeque.new<music.PlayerEvent>())
+
+    fn setup(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let setup = state.with { m => m.setup.clone() }
+        push_player(events, music.PlayerEvent.Setup { setup })
+        req
+    }
+
+    fn install(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m => m.setup = .Ready; snapshot(m) }
+        emit_command(events, req, .Install, .Ok(()), move snap)
+        req
+    }
+
+    fn submit_key(owner: music.OwnerId, key: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        if key.trim().len() == 0u64 {
+            let snap = state.with { m => snapshot(m) }
+            emit_command(events, req, .SubmitKey, .Err(music.Problem.Unexpected { detail: "the API key is empty" }), move snap)
+            return req
+        }
+        let snap = state.with { mut m => m.setup = .Ready; snapshot(m) }
+        emit_command(events, req, .SubmitKey, .Ok(()), move snap)
+        req
+    }
+
+    fn start(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m => m.setup = .Ready; snapshot(m) }
+        emit_command(events, req, .Start, .Ok(()), move snap)
+        req
+    }
+
+    fn retry(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m => m.setup = .Ready; snapshot(m) }
+        emit_command(events, req, .Retry, .Ok(()), move snap)
+        req
+    }
+
+    fn shutdown() {}
+
+    fn playback(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let playback = state.with { m => m.playback.clone() }
+        push_player(events, music.PlayerEvent.Playback { playback })
+        req
+    }
+
+    fn queue(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let queue = state.with { m => m.queue.clone() }
+        push_player(events, music.PlayerEvent.Queue { queue })
+        req
+    }
+
+    fn play(owner: music.OwnerId, uri: Option<music.Uri>) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            let target: Option<music.Track> = match uri { .Some(u) => music.demo.track_by_uri(u), .None => .None }
+            match target {
+                .Some(t) => {
+                    let old = m.queue.current.clone()
+                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone()) }
+                    m.queue.current = .Some(t.clone())
+                    m.playback.item = .Some(t)
+                }
+                .None => {}
+            }
+            if m.playback.item is .Some(_) {
+                m.playback.status = .Playing
+                m.playback.speed = 1.0
+            }
+            snapshot(m)
+        }
+        emit_command(events, req, .Play, .Ok(()), move snap)
+        req
+    }
+
+    fn pause(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            if m.playback.status == .Playing { m.playback.status = .Paused; m.playback.speed = 0.0 }
+            snapshot(m)
+        }
+        emit_command(events, req, .Pause, .Ok(()), move snap)
+        req
+    }
+
+    fn skip_next(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            let old = m.queue.current.clone()
+            match pop_front_track(mut m.queue.upcoming) {
+                .Some(next) => {
+                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone()) }
+                    m.queue.current = .Some(next.clone())
+                    m.playback.item = .Some(next)
+                    m.playback.status = .Playing
+                    m.playback.speed = 1.0
+                    m.playback.position_ms = 0u64
+                }
+                .None => {}
+            }
+            snapshot(m)
+        }
+        emit_command(events, req, .SkipNext, .Ok(()), move snap)
+        req
+    }
+
+    fn skip_prev(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            let old = m.queue.current.clone()
+            match pop_front_track(mut m.queue.previous) {
+                .Some(prev) => {
+                    if old is .Some(t) { prepend_track(mut m.queue.upcoming, t.clone()) }
+                    m.queue.current = .Some(prev.clone())
+                    m.playback.item = .Some(prev)
+                    m.playback.status = .Playing
+                    m.playback.speed = 1.0
+                    m.playback.position_ms = 0u64
+                }
+                .None => {}
+            }
+            snapshot(m)
+        }
+        emit_command(events, req, .SkipPrev, .Ok(()), move snap)
+        req
+    }
+
+    fn seek(owner: music.OwnerId, position_ms: u64) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            let limit = match m.playback.item {
+                .Some(t) => t.duration_ms
+                .None => position_ms
+            }
+            m.playback.position_ms = if position_ms > limit { limit } else { position_ms }
+            snapshot(m)
+        }
+        emit_command(events, req, .Seek, .Ok(()), move snap)
+        req
+    }
+
+    fn set_volume(owner: music.OwnerId, volume: u8) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            m.playback.volume = if volume > 100u8 { 100u8 } else { volume }
+            snapshot(m)
+        }
+        emit_command(events, req, .SetVolume, .Ok(()), move snap)
+        req
+    }
+
+    fn set_shuffle(owner: music.OwnerId, shuffle: bool) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m => m.playback.shuffle = shuffle; snapshot(m) }
+        emit_command(events, req, .SetShuffle, .Ok(()), move snap)
+        req
+    }
+
+    fn set_repeat(owner: music.OwnerId, mode: music.RepeatMode) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m => m.playback.repeat = mode; snapshot(m) }
+        emit_command(events, req, .SetRepeat, .Ok(()), move snap)
+        req
+    }
+
+    fn add_to_queue(owner: music.OwnerId, uri: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        let found = music.demo.track_by_uri(uri)
+        let outcome: Result<(), music.Problem> = match found {
+            .Some(_) => .Ok(())
+            .None => .Err(music.Problem.NotFound { detail: "track not found" })
+        }
+        let snap = state.with { mut m =>
+            match found {
+                .Some(t) => {
+                    m.queue.upcoming.push(t)
+                    m.queue.upcoming.truncate(music.QUEUE_SHARED_LIMIT)
+                }
+                .None => {}
+            }
+            snapshot(m)
+        }
+        emit_command(events, req, .AddToQueue, outcome, move snap)
+        req
+    }
+
+    fn activate(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { m => snapshot(m) }
+        emit_command(events, req, .Activate, .Ok(()), move snap)
+        req
+    }
+
+    fn deactivate(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let snap = state.with { mut m =>
+            m.playback.status = .Paused
+            m.playback.speed = 0.0
+            snapshot(m)
+        }
+        emit_command(events, req, .Deactivate, .Ok(()), move snap)
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.PlayerEvent>()
+            while q.pop_front() is .Some(ev) {
+                let belongs = match player_event_owner(ev) { .Some(o) => o == owner, .None => false }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn cancel_request(id: music.RequestId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.PlayerEvent>()
+            while q.pop_front() is .Some(ev) {
+                let belongs = match player_event_owner(ev) {
+                    .Some(o) => match ev {
+                        .Command { request, .. } => request.raw == id.raw && o == id.owner
+                        _ => false
+                    }
+                    .None => false
+                }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.PlayerEvent> {
+        let out: Vec<music.PlayerEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The owner of an event that answers a request. Playback, queue, setup and failure events
+/// belong to no request and are always delivered.
+pub fn player_event_owner(ev: music.PlayerEvent) -> Option<music.OwnerId> {
+    match ev {
+        .Command { request, .. } => .Some(request.owner)
+        _ => .None
+    }
+}
+
+priv fn push_player(events: Mutex<std.VecDeque<music.PlayerEvent>>, move ev: music.PlayerEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}
+
+priv fn snapshot(m: PlayerMemory) -> (music.Playback, music.Queue, music.PlayerSetup) {
+    (m.playback.clone(), m.queue.clone(), m.setup.clone())
+}
+
+priv fn emit_command(
+    events: Mutex<std.VecDeque<music.PlayerEvent>>,
+    req: music.RequestId,
+    command: music.PlayerCommand,
+    move outcome: Result<(), music.Problem>,
+    move snap: (music.Playback, music.Queue, music.PlayerSetup),
+) {
+    let (playback, queue, setup) = move snap
+    push_player(events, music.PlayerEvent.Playback { playback })
+    push_player(events, music.PlayerEvent.Queue { queue })
+    push_player(events, music.PlayerEvent.Setup { setup })
+    push_player(events, music.PlayerEvent.Command { request: req, command, outcome })
+}
+
+priv fn demo_player() -> PlayerMemory {
+    let context = music.PlaybackContext {
+        uri: .Some(music.Uri.trusted(.Playlist, "pl01"))
+        name: "The Long Haul: 10,000 Songs"
+    }
+    let upcoming: Vec<music.Track> = []
+    for j in 1..6u64 {
+        upcoming.push(music.demo.track(music.demo.playlist_track_at(music.demo.MEGA_PLAYLIST_INDEX, j)))
+    }
+    let queue = music.Queue {
+        current: .Some(music.demo.track(0))
+        upcoming
+        context: .Some(context.clone())
+    }
+    let actions = music.AvailableActions {
+        play: true, pause: true, skip_next: true, skip_prev: true, seek: true,
+        set_volume: true, set_shuffle: true, set_repeat: true, add_to_queue: true,
+        activate: true, deactivate: true,
+    }
+    let playback = music.Playback {
+        status: .Paused
+        item: .Some(music.demo.track(0))
+        context: .Some(context)
+        position_ms: 42_000u64
+        synced_at_ms: 0u64
+        speed: 0.0
+        volume: 70u8
+        shuffle: false
+        repeat: .Off
+        actions
+        device_name: music.product.NAME.clone()
+    }
+    PlayerMemory { setup: .Ready, playback, queue }
+}
+
+priv fn prepend_track(mut v: Vec<music.Track>, move t: music.Track) {
+    v.push(t.clone())
+    let i = v.len() - 1u64
+    while i > 0u64 {
+        v[i] = v[i - 1u64].clone()
+        i -= 1u64
+    }
+    v[0] = t
+    v.truncate(music.QUEUE_SHARED_LIMIT)
+}
+
+priv fn pop_front_track(mut v: Vec<music.Track>) -> Option<music.Track> {
+    if v.is_empty() { return .None }
+    let first = v[0].clone()
+    let i: u64 = 0
+    while i + 1u64 < v.len() {
+        v[i] = v[i + 1u64].clone()
+        i += 1u64
+    }
+    v.truncate(v.len() - 1u64)
+    .Some(first)
+}

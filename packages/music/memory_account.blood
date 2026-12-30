@@ -1,0 +1,91 @@
+/// In-memory `Account`: starts signed in as the demo listener and answers synchronously by
+/// queueing events. Sign-in completes at once, as there is no browser or token exchange here.
+namespace music.memory
+
+pub layer Account.Memory: music.Account {
+    let session_state: Mutex<music.Session> = Mutex.new(music.demo.session())
+    let events: Mutex<std.VecDeque<music.AccountEvent>> = Mutex.new(std.VecDeque.new<music.AccountEvent>())
+
+    fn session(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        let current = session_state.with { s => s.clone() }
+        let answer = match current {
+            .SignedOut => if client_id.trim().len() == 0u64 { music.Session.NeedsClientId } else { music.Session.SignedOut }
+            .NeedsClientId => if client_id.trim().len() == 0u64 { music.Session.NeedsClientId } else { music.Session.SignedOut }
+            other => other
+        }
+        push_account(events, music.AccountEvent { request: .Some(req), outcome: .Ok(answer) })
+        req
+    }
+
+    fn sign_in(owner: music.OwnerId, client_id: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        let cid = client_id.trim()
+        if cid.len() == 0u64 {
+            session_state.with { s => s = music.Session.NeedsClientId }
+            push_account(events, music.AccountEvent { request: .Some(req), outcome: .Ok(music.Session.NeedsClientId) })
+            return req
+        }
+        if !music.valid_client_id(cid) {
+            let problem = music.Problem.Unexpected { detail: "client ID must be 32 hexadecimal characters" }
+            push_account(events, music.AccountEvent { request: .Some(req), outcome: .Err(problem) })
+            return req
+        }
+        // There is no browser in memory: show the page a live sign-in would open, then accept
+        // the demo account so the demo can walk through the rest of the interface.
+        let url = "${music.product.SPOTIFY_AUTHORIZE_URL}?response_type=code&client_id=${cid}&redirect_uri=${music.product.OAUTH_REDIRECT_URI}"
+        session_state.with { s => s = music.Session.SigningIn { url: url.clone() } }
+        push_account(events, music.AccountEvent { request: .Some(req), outcome: .Ok(music.Session.SigningIn { url }) })
+        session_state.with { s => s = music.demo.session() }
+        push_account(events, music.AccountEvent { request: .Some(req), outcome: .Ok(music.demo.session()) })
+        req
+    }
+
+    fn sign_out(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        session_state.with { s => s = music.Session.SignedOut }
+        push_account(events, music.AccountEvent { request: .Some(req), outcome: .Ok(music.Session.SignedOut) })
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.AccountEvent>()
+            while q.pop_front() is .Some(ev) {
+                let belongs = match ev.request { .Some(r) => r.owner == owner, .None => false }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn cancel_request(id: music.RequestId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.AccountEvent>()
+            while q.pop_front() is .Some(ev) {
+                let belongs = match ev.request { .Some(r) => r.raw == id.raw && r.owner == id.owner, .None => false }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.AccountEvent> {
+        let out: Vec<music.AccountEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+priv fn push_account(events: Mutex<std.VecDeque<music.AccountEvent>>, move ev: music.AccountEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}

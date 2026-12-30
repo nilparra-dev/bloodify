@@ -1,0 +1,36 @@
+﻿/// In-memory `Processes`: starting a program reports it started and exited at once with code 0;
+/// writes are accepted and ignored. No process is created.
+namespace music.memory
+
+pub layer Processes.Memory: music.Processes {
+    fn start(spec: music.ProcessSpec, move sink: std.sync.Sink<music.ProcessEvent>) -> Result<music.ProcessId, music.Problem> {
+        let id = music.ProcessId { raw: std.sync.next_unique_id() }
+        if spec.program.trim().len() == 0u64 {
+            let _ = sink.try_send(music.ProcessEvent.Failed { problem: music.Problem.NotFound { detail: "program is empty" } })
+            std.sync.Sink.release(move sink)
+            return .Err(music.Problem.NotFound { detail: "program is empty" })
+        }
+        let _ = sink.try_send(music.ProcessEvent.Started { pid: (id.raw & 0xffff_ffffu64).to_u32() })
+        let _ = sink.try_send(music.ProcessEvent.Exited { code: 0 })
+        std.sync.Sink.release(move sink)
+        .Ok(id)
+    }
+
+    fn write_stdin(id: music.ProcessId, data: [u8]) -> Result<(), music.Problem> {
+        let _ = id
+        let _ = data
+        .Ok(())
+    }
+
+    fn close_stdin(id: music.ProcessId) {
+        let _ = id
+    }
+
+    fn stop(id: music.ProcessId) {
+        let _ = id
+    }
+
+    fn kill(id: music.ProcessId) {
+        let _ = id
+    }
+}

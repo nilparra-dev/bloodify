@@ -1,0 +1,31 @@
+namespace music.tests
+
+test "URI parsing accepts only canonical base-62 Spotify URIs" {
+    let track = music.Uri.parse("spotify:track:4uLU6hMCjMI75M1A2tKUQC")
+    assert track is .Some(t) && t.kind() == .Track && t.identifier() == "4uLU6hMCjMI75M1A2tKUQC" && t.text() == "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+    assert music.Uri.parse("spotify:album:1DFixLWuPkv3KT3TnV35m3") is .Some(a) && a.kind() == .Album
+    assert music.Uri.parse("spotify:artist:0OdUWJ0sBjDrqHygGUXeCF") is .Some(a) && a.kind() == .Artist
+    assert music.Uri.parse("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") is .Some(p) && p.kind() == .Playlist
+
+    // Wrong scheme, extra colons, unknown kinds, empty or non-base-62 ids and https links fail.
+    assert music.Uri.parse("http://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC") is .None
+    assert music.Uri.parse("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC") is .None
+    assert music.Uri.parse("spotify:track:") is .None
+    assert music.Uri.parse("spotify:track:abc:def") is .None
+    assert music.Uri.parse("spotify:episode:4uLU6hMCjMI75M1A2tKUQC") is .None
+    assert music.Uri.parse("spotify:track:short-id") is .None
+    assert music.Uri.parse("spotify:track:with space") is .None
+    assert music.Uri.parse("") is .None
+
+    let too_long: str = ""
+    for _ in 0..65u64 { too_long.push("a") }
+    assert music.Uri.parse("spotify:track:${too_long}") is .None
+}
+
+test "URI built from parts round-trips through parse" {
+    let low = music.Uri.from_parts(.Artist, "ar001")
+    assert low is .Some(u) && u.text() == "spotify:artist:ar001" && music.Uri.parse(u.text()) is .Some(back) && back == u
+    assert music.Uri.from_parts(.Track, "") is .None
+    assert music.Uri.from_parts(.Track, "bad id") is .None
+    assert music.Uri.trusted(.Track, "tr000001").text() == "spotify:track:tr000001"
+}

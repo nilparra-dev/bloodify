@@ -1,0 +1,95 @@
+namespace music.tests
+
+test "demo library has the promised shape and every reference is consistent" {
+    let lib = music.demo.build_library()
+
+    // 40 playlists, one with 10,000 songs, one empty, one with unavailable contents.
+    assert lib.playlists.len() == 40u64
+    assert lib.playlists[0].info.name == "The Long Haul: 10,000 Songs"
+    assert lib.playlists[0].track_ix.len() == 10_000u64 && lib.playlists[0].info.track_count == 10_000u64
+    assert lib.playlists[11].track_ix.is_empty() && lib.playlists[11].info.track_count == 0u64
+    assert !lib.playlists[39].info.contents_available && lib.playlists[39].info.track_count == 50u64 && lib.playlists[39].track_ix.is_empty()
+
+    // Long names, accents and missing artwork are present.
+    let longest: u64 = 0
+    let accented: u64 = 0
+    let missing_art: u64 = 0
+    for entry in lib.playlists {
+        if entry.info.name.len() > longest { longest = entry.info.name.len() }
+        for i in 0..entry.info.name.len() {
+            if entry.info.name.byte(i) >= 0x80u8 { accented += 1u64; break }
+        }
+        if entry.info.artwork.missing() { missing_art += 1u64 }
+    }
+    assert longest > 70u64
+    assert accented >= 5u64
+    assert missing_art >= 3u64
+
+    // Catalog sizes and every track's album and artist exist.
+    assert lib.artists.len() == 24u64
+    assert lib.albums.len() == 72u64
+    assert lib.tracks.len() == 480u64
+    let unplayable: u64 = 0
+    let missing_track_art: u64 = 0
+    for t in lib.tracks {
+        if !t.is_playable() { unplayable += 1u64 }
+        if t.artwork.missing() { missing_track_art += 1u64 }
+        assert t.uri.kind() == .Track
+        let album_uri = t.album_uri ?? music.Uri.trusted(.Album, "missing")
+        let album_found = false
+        for entry in lib.albums {
+            if entry.info.uri == album_uri { album_found = true; break }
+        }
+        assert album_found
+        let artist_found = false
+        for a in lib.artists {
+            if a.uri == t.artist_uris[0] { artist_found = true; break }
+        }
+        assert artist_found
+    }
+    assert unplayable >= 20u64
+    assert missing_track_art > 0u64
+    // The 10,000-song playlist includes unplayable songs and songs without artwork.
+    let mega_unplayable = 0u64
+    for ix in lib.playlists[0].track_ix {
+        if !lib.tracks[ix].is_playable() { mega_unplayable += 1u64 }
+    }
+    assert mega_unplayable > 0u64
+
+    // Liked songs and recently played point at real tracks.
+    assert lib.liked.len() == 96u64 && lib.recently_played.len() == 18u64
+    for ix in lib.liked { assert ix < lib.tracks.len() }
+    for ix in lib.recently_played { assert ix < lib.tracks.len() }
+    for entry in lib.playlists {
+        for ix in entry.track_ix { assert ix < lib.tracks.len() }
+    }
+    for entry in lib.albums {
+        for ix in entry.track_ix { assert ix < lib.tracks.len() }
+    }
+
+    // Saved albums and followed artists exist for the cache snapshot.
+    let cached = music.demo.cached_library(lib)
+    assert cached.version == music.CACHE_VERSION && cached.playlists.len() == 40u64
+    assert cached.saved_albums.len() > 0u64 && cached.followed_artists.len() > 0u64
+}
+
+test "demo search data folds accents and finds names across kinds" {
+    assert music.demo.fold("Núria Vallès") == "nuria valles"
+    assert music.demo.fold("Canción de Cuna") == "cancion de cuna"
+    assert music.demo.fold("Øjeblikke") == "ojeblikke"
+    let lib = music.demo.build_library()
+
+    let nuria_tracks = 0u64
+    for t in lib.tracks {
+        if music.demo.contains_folded(t.artist_names, "nuria") { nuria_tracks += 1u64 }
+    }
+    assert nuria_tracks == 20u64
+
+    // Every track name generated is unique and the first track can be rebuilt on its own.
+    let first = music.demo.track(0)
+    assert first == lib.tracks[0]
+    let last = music.demo.track(music.demo.TRACK_COUNT - 1u64)
+    assert last == lib.tracks[music.demo.TRACK_COUNT - 1u64]
+    assert music.demo.track_by_uri(first.uri.clone()) is .Some(t) && t.name == first.name
+    assert music.demo.track_by_uri(music.Uri.trusted(.Track, "tr999999")) is .None
+}

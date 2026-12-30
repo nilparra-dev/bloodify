@@ -1,0 +1,19 @@
+/// Shared helpers for the in-memory layers: one bounded event queue bound and an enqueue that
+/// drops the oldest event when the queue is full.
+namespace music.memory
+
+/// Most events an in-memory layer queues before dropping the oldest. Live layers use the same
+/// bound, so a caller that pumps regularly never loses an answer in either.
+pub const MEMORY_QUEUE_LIMIT: u64 = 256
+
+/// Appends `item`, dropping the oldest events while the queue is at the limit.
+pub fn enqueue<T>(mut q: std.VecDeque<T>, move item: T) {
+    while q.len() >= MEMORY_QUEUE_LIMIT {
+        let old = q.pop_front()
+        match old {
+            .Some(_) => ()
+            .None => break
+        }
+    }
+    q.push_back(move item)
+}

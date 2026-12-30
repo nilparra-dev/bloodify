@@ -1,0 +1,17 @@
+/// Every in-memory layer at once: what demo mode and the tests provide.
+namespace music.memory
+
+pub layer Demo = {
+    music.memory.Account.Memory,
+    music.memory.Catalog.Memory,
+    music.memory.Player.Memory,
+    music.memory.Settings.Memory,
+    music.memory.LibraryCache.Memory,
+    music.memory.ArtworkStore.Memory,
+    music.memory.Http.Memory,
+    music.memory.Secrets.Memory,
+    music.memory.Hashing.Memory,
+    music.memory.Processes.Memory,
+    music.memory.Archives.Memory,
+    music.memory.Desktop.Memory,
+}

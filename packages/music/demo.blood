@@ -1,0 +1,428 @@
+﻿/// Believable demo data for demo mode and tests: 40 playlists (one with 10,000 songs, one
+/// empty, one whose contents are unavailable), 24 artists, 72 releases and 480 songs, liked
+/// songs, recently played and searchable names. Every artist, album, song and playlist is
+/// invented; nothing here refers to a real recording.
+namespace music.demo
+
+pub const ARTIST_COUNT: u64 = 24
+pub const RELEASES_PER_ARTIST: u64 = 3
+pub const RELEASE_COUNT: u64 = 72
+pub const TRACK_COUNT: u64 = 480
+pub const PLAYLIST_COUNT: u64 = 40
+pub const MEGA_PLAYLIST_INDEX: u64 = 0
+pub const MEGA_PLAYLIST_SONGS: u64 = 10_000
+pub const EMPTY_PLAYLIST_INDEX: u64 = 11
+pub const UNAVAILABLE_PLAYLIST_INDEX: u64 = 39
+pub const LIKED_COUNT: u64 = 96
+pub const RECENT_COUNT: u64 = 18
+pub const DEMO_ACCOUNT_ID: str = "demo_listener"
+pub const DEMO_ACCOUNT_NAME: str = "Demo Listener"
+pub const DEMO_CACHE_TIME_MS: u64 = 1_700_000_000_000
+
+/// Artwork base URL. The `.invalid` top-level domain never resolves, so demo mode cannot
+/// reach the network even by accident.
+pub const ARTWORK_BASE: str = "https://images.bloodify.invalid/art"
+
+const ARTIST_NAMES: [str; 24] = [
+    "Núria Vallès", "Kaito Mori", "The Paper Lanterns", "Lúa Marín",
+    "Ferran Ortiz", "Midnight Fjord", "Cèlia Roses", "Hollow Coast",
+    "Amara Okafor", "Vell Marí", "Static Bloom", "Søren Lind",
+    "Copper Kites", "Mireia Sol", "Glasshouse", "Tònia Ferrer",
+    "Neon Monastery", "Wren & Oak", "Laia Fum", "Distant Harbor",
+    "Bram Verhoeven", "Iris Calloway", "Èlia Bosch", "Junco y Sal",
+]
+
+const RELEASE_A: [str; 12] = [
+    "Blue", "Paper", "Harbour", "Quiet", "Slow", "Canción",
+    "Lumière", "Café", "Nórdico", "Golden", "Distant", "Velvet",
+]
+
+const RELEASE_B: [str; 12] = [
+    "Moons", "Harbour", "Lights", "Geometry", "Cartography", "Static",
+    "Hearts and Other Small Machines", "Hours", "Weather", "Rooftops", "Signals", "Gardens",
+]
+
+const TRACK_A: [str; 24] = [
+    "Amber", "Blue", "Cálido", "Distant", "Electric", "Fading",
+    "Golden", "Hollow", "Índigo", "Jade", "Kind", "Lucid",
+    "Midnight", "Night", "Opal", "Paper", "Quiet", "Rêve",
+    "Silver", "Tácito", "Último", "Velvet", "Wandering", "Yielding",
+]
+
+const TRACK_B: [str; 20] = [
+    "Avenue", "Rain", "City", "Heart", "Light", "Tide",
+    "Signal", "Window", "Garden", "Motel", "Harbour", "Letter",
+    "Summer", "Mirror", "Static", "Orchard", "Lantern", "Highway", "Halo", "Fever",
+]
+
+const PLAYLIST_NAMES: [str; 40] = [
+    "The Long Haul: 10,000 Songs",
+    "Café de madrugada",
+    "Núria i el mar",
+    "Été à Montréal",
+    "Canções de Lisboa",
+    "Música para leer los domingos",
+    "Øjeblikke",
+    "Sueños de verano",
+    "Songs for the Last Train Home When the City Is Finally Quiet and the Windows Are Fogged",
+    "Rain on the Window",
+    "Blue Hour",
+    "Songs to Fill Later",
+    "Kitchen Radio",
+    "Slow Mornings",
+    "Paper Moons",
+    "Night Bus Home",
+    "Sunset Drive",
+    "Deep Focus",
+    "Morning Coffee",
+    "Old Town Lights",
+    "Salt & Static",
+    "Gold on the Water",
+    "First Snow",
+    "Late Night Reading",
+    "Road Trip, Vol. 2",
+    "Acoustic Covers",
+    "Dance Floor Dust",
+    "The Quiet Between Two Songs",
+    "Songs from the Balcony",
+    "Cinta i Soroll",
+    "Winter Walks",
+    "Para Llover",
+    "Analogue Hearts",
+    "Borrowed Light",
+    "Tren de Mitjanit",
+    "Sunday Kitchen",
+    "After the Rain",
+    "Long Way Round",
+    "Lo-Fi for Old Laptops",
+    "Daily Mix 1",
+]
+
+const OWNER_NAMES: [str; 8] = [
+    "Marta Soler", "Owen Blake", "Rosa Miralles", "Toni Vega",
+    "Priya Nair", "Jonas Weber", "Aïsha Diallo", "Léa Fontaine",
+]
+
+/// One album or single with the indexes of its tracks in `DemoLibrary.tracks`.
+@derive(Eq, Show)
+pub struct AlbumEntry {
+    pub info: music.Album
+    pub track_ix: Vec<u64> = []
+}
+
+/// One playlist with the indexes of its tracks in `DemoLibrary.tracks`. An unavailable
+/// playlist has no indexes and a non-zero `track_count`.
+@derive(Eq, Show)
+pub struct PlaylistEntry {
+    pub info: music.Playlist
+    pub track_ix: Vec<u64> = []
+}
+
+/// The whole demo catalog. Every index points into `tracks`, and every track's album and
+/// artist exist in `albums` and `artists`.
+@derive(Eq, Show)
+pub struct DemoLibrary {
+    pub artists: Vec<music.Artist> = []
+    pub albums: Vec<AlbumEntry> = []
+    pub tracks: Vec<music.Track> = []
+    pub playlists: Vec<PlaylistEntry> = []
+    /// Track indexes from the user's liked songs, in saved order.
+    pub liked: Vec<u64> = []
+    /// Track indexes recently played, most recent first.
+    pub recently_played: Vec<u64> = []
+}
+
+/// The demo account's session.
+pub fn session() -> music.Session {
+    music.Session.Active { account_id: DEMO_ACCOUNT_ID, display_name: DEMO_ACCOUNT_NAME }
+}
+
+/// Preferences for demo mode: setup already done.
+pub fn preferences() -> music.Preferences {
+    music.Preferences { setup_done: true, setup_step: music.SetupStep.Done, volume: 70 }
+}
+
+/// Artwork for `id`, or empty images when `missing` is set.
+pub fn artwork(id: str, missing: bool) -> music.Artwork {
+    if missing { return music.Artwork {} }
+    music.Artwork {
+        images: [
+            music.ArtworkImage { url: "${ARTWORK_BASE}/${id}/64.jpg", width: 64u64, height: 64u64 },
+            music.ArtworkImage { url: "${ARTWORK_BASE}/${id}/320.jpg", width: 320u64, height: 320u64 },
+            music.ArtworkImage { url: "${ARTWORK_BASE}/${id}/640.jpg", width: 640u64, height: 640u64 },
+        ]
+    }
+}
+
+/// The name of release `ix` (0..RELEASE_COUNT).
+pub fn release_name(ix: u64) -> str {
+    "${RELEASE_A[ix % 12u64]} ${RELEASE_B[ix / 12u64]}"
+}
+
+/// The name of track `ix` (0..TRACK_COUNT).
+pub fn track_name(ix: u64) -> str {
+    "${TRACK_A[ix % 24u64]} ${TRACK_B[ix / 24u64]}"
+}
+
+/// How many songs playlist `p` holds.
+pub fn playlist_size(p: u64) -> u64 {
+    if p == MEGA_PLAYLIST_INDEX { MEGA_PLAYLIST_SONGS }
+    else if p == EMPTY_PLAYLIST_INDEX || p == UNAVAILABLE_PLAYLIST_INDEX { 0u64 }
+    else { 8u64 + (p * 17u64) % 57u64 }
+}
+
+/// Whether the demo user owns playlist `p`.
+pub fn playlist_owned(p: u64) -> bool {
+    p == 0u64 || p == 10u64 || p == 11u64 || p == 15u64 || p == 27u64 || p == 36u64
+}
+
+/// Whether playlist `p` has no artwork.
+pub fn playlist_artwork_missing(p: u64) -> bool {
+    p == 2u64 || p == 11u64 || p == 19u64 || p == 30u64
+}
+
+/// Whether release `ix` has no artwork.
+pub fn release_artwork_missing(ix: u64) -> bool {
+    ix % 9u64 == 8u64
+}
+
+/// How many songs release `ix` has: 10 for a first album, 8 for a second, 2 for a single.
+pub fn release_track_count(ix: u64) -> u64 {
+    match ix % 3u64 {
+        0u64 => 10u64
+        1u64 => 8u64
+        _ => 2u64,
+    }
+}
+
+/// The release index (0..RELEASE_COUNT) that track `ix` belongs to.
+pub fn track_release(ix: u64) -> u64 {
+    let a = ix / 20u64
+    let within = ix % 20u64
+    let r = if within < 10u64 { 0u64 } else if within < 18u64 { 1u64 } else { 2u64 }
+    a * RELEASES_PER_ARTIST + r
+}
+
+/// Builds track `ix` (0..TRACK_COUNT) from the same fixed seed numbers as `build_library`, so a
+/// single track can be built without the whole catalog.
+pub fn track(ix: u64) -> music.Track {
+    let release_ix = track_release(ix)
+    let a = release_ix / RELEASES_PER_ARTIST
+    let r = release_ix % RELEASES_PER_ARTIST
+    let within = ix % 20u64
+    let t = if r == 2u64 { within - 18u64 } else if r == 1u64 { within - 10u64 } else { within }
+    let release_id = "al${pad3(release_ix + 1u64)}"
+    let album_name = release_name(release_ix)
+    let artist_id = "ar${pad3(a + 1u64)}"
+    let artist_uri = music.Uri.trusted(.Artist, artist_id)
+    let art = artwork(release_id.clone(), release_artwork_missing(release_ix))
+    let unplayable = r == 1u64 && t == 3u64
+    music.Track {
+        uri: music.Uri.trusted(.Track, "tr${pad6(ix + 1u64)}")
+        name: track_name(ix)
+        artist_names: ARTIST_NAMES[a].clone()
+        artist_uris: single_uri(artist_uri)
+        album_name: album_name.clone()
+        album_uri: .Some(music.Uri.trusted(.Album, release_id))
+        artwork: art
+        duration_ms: 150_000u64 + ((ix * 37u64 + 11u64) % 270u64) * 1_000u64
+        playable: !unplayable
+        explicit: ix % 13u64 == 6u64
+        disc_number: 1u64
+        track_number: t + 1u64
+    }
+}
+
+/// Resolves a track URI from the demo catalog, or `.None` when it is not one of the 480 demo
+/// tracks.
+pub fn track_by_uri(uri: music.Uri) -> Option<music.Track> {
+    let id = uri.identifier()
+    if uri.kind() != .Track || id.len() != 8u64 || !id.starts_with("tr") { return .None }
+    let n = std.num.parse_u64(id[2..8]) ?? 0u64
+    if n == 0u64 || n > TRACK_COUNT { return .None }
+    let candidate = track(n - 1u64)
+    if candidate.uri == uri { .Some(candidate) } else { .None }
+}
+
+/// The track index stored at position `j` of playlist `p`.
+pub fn playlist_track_at(p: u64, j: u64) -> u64 {
+    if p == MEGA_PLAYLIST_INDEX {
+        (j * 37u64) % TRACK_COUNT
+    } else {
+        (p * 53u64 + j * 7u64) % TRACK_COUNT
+    }
+}
+
+/// Builds the full demo catalog from fixed seed numbers. Deterministic: every call returns
+/// equal data, so tests and demo mode see the same library.
+pub fn build_library() -> DemoLibrary {
+    let lib = DemoLibrary {}
+
+    for a in 0..ARTIST_COUNT {
+        let artist_id = "ar${pad3(a + 1u64)}"
+        lib.artists.push(music.Artist {
+            uri: music.Uri.trusted(.Artist, artist_id.clone()),
+            name: ARTIST_NAMES[a].clone(),
+            artwork: artwork(artist_id, a % 7u64 == 6u64),
+            followers: 1_200u64 + (a * 7_919u64) % 90_000u64,
+            followed: false,
+        })
+    }
+
+    for release_ix in 0..RELEASE_COUNT {
+        let a = release_ix / RELEASES_PER_ARTIST
+        let r = release_ix % RELEASES_PER_ARTIST
+        let artist_name = lib.artists[a].name.clone()
+        let artist_uri = lib.artists[a].uri.clone()
+        let release_id = "al${pad3(release_ix + 1u64)}"
+        let album_name = release_name(release_ix)
+        let art = artwork(release_id.clone(), release_artwork_missing(release_ix))
+        let kind = if r == 2u64 { music.AlbumKind.Single } else { music.AlbumKind.Album }
+        let year: u32 = 2016u32 + (release_ix % 11u64).to_u32()
+        let count = release_track_count(release_ix)
+        let entry = AlbumEntry {
+            info: music.Album {
+                uri: music.Uri.trusted(.Album, release_id.clone()),
+                name: album_name.clone(),
+                artist_names: artist_name,
+                artist_uris: single_uri(artist_uri),
+                artwork: art.clone(),
+                release_year: year,
+                kind
+                total_tracks: count,
+                saved: release_ix % 7u64 == 3u64,
+            },
+            track_ix: []
+        }
+
+        for _t in 0..count {
+            let track_ix = lib.tracks.len()
+            lib.tracks.push(track(track_ix))
+        }
+        for t in 0..count {
+            entry.track_ix.push(lib.tracks.len() - count + t)
+        }
+        lib.albums.push(entry)
+    }
+
+    for p in 0..PLAYLIST_COUNT {
+        let size = playlist_size(p)
+        let owned = playlist_owned(p)
+        let available = p != UNAVAILABLE_PLAYLIST_INDEX
+        let owner_name = if owned { DEMO_ACCOUNT_NAME } else { OWNER_NAMES[p % 8u64] }
+        let owner_id = if owned { DEMO_ACCOUNT_ID } else { "u${p}" }
+        let playlist_id = "pl${pad2(p + 1u64)}"
+        let description = playlist_description(p)
+        let reported = if available { size } else { 50u64 }
+        let entry = PlaylistEntry {
+            info: music.Playlist {
+                uri: music.Uri.trusted(.Playlist, playlist_id.clone())
+                name: PLAYLIST_NAMES[p].clone()
+                description
+                owner_name: owner_name.clone()
+                owner_id: owner_id.clone()
+                owned
+                artwork: artwork(playlist_id.clone(), playlist_artwork_missing(p))
+                track_count: reported
+                snapshot_id: "snap_${playlist_id}_1"
+                contents_available: available
+            },
+            track_ix: []
+        }
+        for j in 0..size {
+            entry.track_ix.push(playlist_track_at(p, j))
+        }
+        lib.playlists.push(entry)
+    }
+
+    for j in 0..LIKED_COUNT {
+        lib.liked.push((j * 11u64 + 3u64) % TRACK_COUNT)
+    }
+    for j in 0..RECENT_COUNT {
+        lib.recently_played.push((j * 29u64 + 7u64) % TRACK_COUNT)
+    }
+
+    // A few followed artists so the library cache and follow state have something to show.
+    for a in 0..ARTIST_COUNT {
+        if a % 5u64 == 2u64 { lib.artists[a].followed = true }
+    }
+    lib
+}
+
+priv fn single_uri(u: music.Uri) -> Vec<music.Uri> {
+    let v: Vec<music.Uri> = []
+    v.push(u.clone())
+    v
+}
+
+priv fn playlist_description(p: u64) -> str {
+    match p {
+        0u64 => "Every song I could find, in an order that makes no sense at all.",
+        7u64 => "Long days, warm nights and the windows open.",
+        11u64 => "Nothing here yet.",
+        39u64 => "Spotify does not share the songs of this mix.",
+        _ => ""
+    }
+}
+
+/// The demo library cache snapshot: the same playlists, saved albums and followed artists.
+pub fn cached_library(lib: DemoLibrary) -> music.CachedLibrary {
+    let playlists: Vec<music.Playlist> = []
+    for p in lib.playlists { playlists.push(p.info.clone()) }
+    let albums: Vec<music.Album> = []
+    for a in lib.albums { if a.info.saved { albums.push(a.info.clone()) } }
+    let artists: Vec<music.Artist> = []
+    for a in lib.artists { if a.followed { artists.push(a.clone()) } }
+    music.CachedLibrary {
+        playlists
+        saved_albums: albums
+        followed_artists: artists
+        saved_at_ms: DEMO_CACHE_TIME_MS
+        version: music.CACHE_VERSION
+    }
+}
+
+/// Lowercases ASCII letters and folds common Latin accents to their base letter, so "Núria"
+/// matches a search for "nuria". Other characters stay as they are.
+pub fn fold(s: str) -> str {
+    let out: str = ""
+    for c: u32 in s.chars() {
+        let low: u32 = if c >= 'A' && c <= 'Z' { c + 32u32 } else { c }
+        let mapped: u32 = match low {
+            0xC0u32 | 0xC1u32 | 0xC2u32 | 0xC3u32 | 0xC4u32 | 0xC5u32 | 0xE0u32 | 0xE1u32 | 0xE2u32 | 0xE3u32 | 0xE4u32 | 0xE5u32 => 'a'
+            0xC7u32 | 0xE7u32 => 'c'
+            0xC8u32 | 0xC9u32 | 0xCAu32 | 0xCBu32 | 0xE8u32 | 0xE9u32 | 0xEAu32 | 0xEBu32 => 'e'
+            0xCCu32 | 0xCDu32 | 0xCEu32 | 0xCFu32 | 0xECu32 | 0xEDu32 | 0xEEu32 | 0xEFu32 => 'i'
+            0xD1u32 | 0xF1u32 => 'n'
+            0xD2u32 | 0xD3u32 | 0xD4u32 | 0xD5u32 | 0xD6u32 | 0xD8u32 | 0xF2u32 | 0xF3u32 | 0xF4u32 | 0xF5u32 | 0xF6u32 | 0xF8u32 => 'o'
+            0xD9u32 | 0xDAu32 | 0xDBu32 | 0xDCu32 | 0xF9u32 | 0xFAu32 | 0xFBu32 | 0xFCu32 => 'u'
+            0xDDu32 | 0xFDu32 | 0xFFu32 => 'y'
+            _ => low
+        }
+        out.push_scalar(mapped)
+    }
+    out
+}
+
+/// True when `folded_needle` (already passed through [[fold]]) occurs in `haystack`.
+pub fn contains_folded(haystack: str, folded_needle: str) -> bool {
+    fold(haystack).contains(folded_needle)
+}
+
+priv fn pad2(n: u64) -> str {
+    if n < 10u64 { "0${n}" } else { "${n}" }
+}
+
+priv fn pad3(n: u64) -> str {
+    if n < 10u64 { "00${n}" }
+    else if n < 100u64 { "0${n}" }
+    else { "${n}" }
+}
+
+priv fn pad6(n: u64) -> str {
+    let s = "${n}"
+    let out: str = ""
+    for _ in s.len()..6u64 { out.push("0") }
+    out.push(s)
+    out
+}

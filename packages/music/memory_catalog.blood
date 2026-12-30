@@ -1,0 +1,546 @@
+﻿/// In-memory `Catalog` over the demo library. Every call answers at once by queueing one event;
+/// edits change the library in place, so later pages and searches see them.
+namespace music.memory
+
+pub layer Catalog.Memory: music.Catalog {
+    let state: Mutex<music.demo.DemoLibrary> = Mutex.new(music.demo.build_library())
+    let events: Mutex<std.VecDeque<music.CatalogEvent>> = Mutex.new(std.VecDeque.new<music.CatalogEvent>())
+
+    fn playlists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Playlist>, music.Problem> = state.with { lib =>
+            .Ok(playlist_page(lib.playlists, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.Playlists { request: req, outcome })
+        req
+    }
+
+    fn liked_songs(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib =>
+            .Ok(track_page(lib.tracks, lib.liked, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.LikedSongs { request: req, outcome })
+        req
+    }
+
+    fn saved_albums(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Album>, music.Problem> = state.with { lib =>
+            let saved: Vec<music.Album> = []
+            for entry in lib.albums {
+                if entry.info.saved { saved.push(entry.info.clone()) }
+            }
+            .Ok(album_list_page(saved, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.SavedAlbums { request: req, outcome })
+        req
+    }
+
+    fn followed_artists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Artist>, music.Problem> = state.with { lib =>
+            let followed: Vec<music.Artist> = []
+            for artist in lib.artists {
+                if artist.followed { followed.push(artist.clone()) }
+            }
+            .Ok(artist_list_page(followed, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.FollowedArtists { request: req, outcome })
+        req
+    }
+
+    fn recently_played(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib =>
+            .Ok(track_page(lib.tracks, lib.recently_played, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.RecentlyPlayed { request: req, outcome })
+        req
+    }
+
+    fn playlist(owner: music.OwnerId, playlist: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            match find_playlist(lib.playlists, playlist) {
+                .Some(ix) => .Ok(lib.playlists[ix].info.clone())
+                .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.Playlist { request: req, outcome })
+        req
+    }
+
+    fn playlist_tracks(owner: music.OwnerId, playlist: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib =>
+            match find_playlist(lib.playlists, playlist) {
+                .Some(ix) => {
+                    if !lib.playlists[ix].info.contents_available {
+                        .Ok(music.Page<music.Track> {})
+                    } else {
+                        .Ok(track_page(lib.tracks, lib.playlists[ix].track_ix, cursor))
+                    }
+                }
+                .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistTracks { request: req, outcome })
+        req
+    }
+
+    fn album(owner: music.OwnerId, album: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Album, music.Problem> = state.with { lib =>
+            match find_album(lib.albums, album) {
+                .Some(ix) => .Ok(lib.albums[ix].info.clone())
+                .None => .Err(music.Problem.NotFound { detail: "album not found" })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.Album { request: req, outcome })
+        req
+    }
+
+    fn album_tracks(owner: music.OwnerId, album: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Track>, music.Problem> = state.with { lib =>
+            match find_album(lib.albums, album) {
+                .Some(ix) => .Ok(track_page(lib.tracks, lib.albums[ix].track_ix, cursor))
+                .None => .Err(music.Problem.NotFound { detail: "album not found" })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.AlbumTracks { request: req, outcome })
+        req
+    }
+
+    fn artist(owner: music.OwnerId, artist: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Artist, music.Problem> = state.with { lib =>
+            match find_artist(lib.artists, artist) {
+                .Some(ix) => .Ok(lib.artists[ix].clone())
+                .None => .Err(music.Problem.NotFound { detail: "artist not found" })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.Artist { request: req, outcome })
+        req
+    }
+
+    fn artist_albums(owner: music.OwnerId, artist: music.Uri, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Page<music.Album>, music.Problem> = state.with { lib =>
+            let releases: Vec<music.Album> = []
+            for entry in lib.albums {
+                if uri_list_has(entry.info.artist_uris, artist) { releases.push(entry.info.clone()) }
+            }
+            releases.sort_by { a, b => b.release_year.cmp(a.release_year) }
+            .Ok(album_list_page(releases, cursor))
+        }
+        push_catalog(events, music.CatalogEvent.ArtistAlbums { request: req, outcome })
+        req
+    }
+
+    fn search(owner: music.OwnerId, query: str, cursor: music.PageCursor) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.SearchResults, music.Problem> = state.with { lib =>
+            let needle = music.demo.fold(query.trim())
+            if needle.len() == 0u64 {
+                .Ok(music.SearchResults { query: query.clone() })
+            } else {
+                let tracks: Vec<music.Track> = []
+                for t in lib.tracks {
+                    if music.demo.contains_folded(t.name, needle) || music.demo.contains_folded(t.artist_names, needle) || music.demo.contains_folded(t.album_name, needle) {
+                        tracks.push(t.clone())
+                    }
+                }
+                let albums: Vec<music.Album> = []
+                for entry in lib.albums {
+                    if music.demo.contains_folded(entry.info.name, needle) || music.demo.contains_folded(entry.info.artist_names, needle) {
+                        albums.push(entry.info.clone())
+                    }
+                }
+                let artists: Vec<music.Artist> = []
+                for a in lib.artists {
+                    if music.demo.contains_folded(a.name, needle) { artists.push(a.clone()) }
+                }
+                let playlists: Vec<music.Playlist> = []
+                for entry in lib.playlists {
+                    if music.demo.contains_folded(entry.info.name, needle) || music.demo.contains_folded(entry.info.owner_name, needle) {
+                        playlists.push(entry.info.clone())
+                    }
+                }
+                .Ok(music.SearchResults {
+                    query: query.clone()
+                    tracks: track_list_page(tracks, cursor)
+                    albums: album_list_page(albums, cursor)
+                    artists: artist_list_page(artists, cursor)
+                    playlists: playlist_list_page(playlists, cursor)
+                })
+            }
+        }
+        push_catalog(events, music.CatalogEvent.Search { request: req, outcome })
+        req
+    }
+
+    fn set_track_saved(owner: music.OwnerId, track: music.Uri, saved: bool) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<(), music.Problem> = state.with { lib =>
+            match find_track(lib.tracks, track) {
+                .None => .Err(music.Problem.NotFound { detail: "track not found" })
+                .Some(tix) => {
+                    if saved {
+                        if !lib.liked.contains(tix) { lib.liked.push(tix) }
+                    } else {
+                        remove_all(mut lib.liked, tix)
+                    }
+                    .Ok(())
+                }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.TrackSaved { request: req, uri: track.clone(), saved, outcome })
+        req
+    }
+
+    fn set_album_saved(owner: music.OwnerId, album: music.Uri, saved: bool) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<(), music.Problem> = state.with { lib =>
+            match find_album(lib.albums, album) {
+                .None => .Err(music.Problem.NotFound { detail: "album not found" })
+                .Some(ix) => { lib.albums[ix].info.saved = saved; .Ok(()) }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.AlbumSaved { request: req, uri: album.clone(), saved, outcome })
+        req
+    }
+
+    fn set_artist_followed(owner: music.OwnerId, artist: music.Uri, followed: bool) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<(), music.Problem> = state.with { lib =>
+            match find_artist(lib.artists, artist) {
+                .None => .Err(music.Problem.NotFound { detail: "artist not found" })
+                .Some(ix) => { lib.artists[ix].followed = followed; .Ok(()) }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.ArtistFollowed { request: req, uri: artist.clone(), followed, outcome })
+        req
+    }
+
+    fn create_playlist(owner: music.OwnerId, name: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            let id = "pl${lib.playlists.len() + 1u64}"
+            let info = music.Playlist {
+                uri: music.Uri.trusted(.Playlist, id.clone())
+                name: name.trim().clone()
+                owner_name: music.demo.DEMO_ACCOUNT_NAME.clone()
+                owner_id: music.demo.DEMO_ACCOUNT_ID.clone()
+                owned: true
+                artwork: music.demo.artwork(id.clone(), false)
+                track_count: 0u64
+                snapshot_id: "snap_${id}_1"
+                contents_available: true
+            }
+            lib.playlists.push(music.demo.PlaylistEntry { info: info.clone() })
+            .Ok(info)
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistCreated { request: req, outcome })
+        req
+    }
+
+    fn rename_playlist(owner: music.OwnerId, playlist: music.Uri, name: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            match find_playlist(lib.playlists, playlist) {
+                .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+                .Some(ix) => {
+                    if !lib.playlists[ix].info.owned {
+                        .Err(music.Problem.NotAllowed { detail: "only the owner can rename this playlist" })
+                    } else {
+                        lib.playlists[ix].info.name = name.trim().clone()
+                        lib.playlists[ix].info.snapshot_id = next_snapshot("snap_pl${ix}")
+                        .Ok(lib.playlists[ix].info.clone())
+                    }
+                }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistChanged { request: req, playlist: playlist.clone(), outcome })
+        req
+    }
+
+    fn add_to_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri, position: Option<u64>) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            match find_track(lib.tracks, track) {
+                .None => .Err(music.Problem.NotFound { detail: "track not found" })
+                .Some(tix) => match find_playlist(lib.playlists, playlist) {
+                    .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+                    .Some(ix) => {
+                        if !lib.playlists[ix].info.owned {
+                            .Err(music.Problem.NotAllowed { detail: "only the owner can edit this playlist" })
+                        } else if !lib.playlists[ix].info.contents_available {
+                            .Err(music.Problem.NotAllowed { detail: "Spotify does not share this playlist's items" })
+                        } else {
+                            let at = match position {
+                                .Some(pos) => if pos > lib.playlists[ix].track_ix.len() { lib.playlists[ix].track_ix.len() } else { pos }
+                                .None => lib.playlists[ix].track_ix.len()
+                            }
+                            insert_at(mut lib.playlists[ix].track_ix, at, tix)
+                            lib.playlists[ix].info.track_count = lib.playlists[ix].track_ix.len()
+                            lib.playlists[ix].info.snapshot_id = next_snapshot("snap_pl${ix}")
+                            .Ok(lib.playlists[ix].info.clone())
+                        }
+                    }
+                }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistChanged { request: req, playlist: playlist.clone(), outcome })
+        req
+    }
+
+    fn remove_from_playlist(owner: music.OwnerId, playlist: music.Uri, track: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            match find_track(lib.tracks, track) {
+                .None => .Err(music.Problem.NotFound { detail: "track not found" })
+                .Some(tix) => match find_playlist(lib.playlists, playlist) {
+                    .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+                    .Some(ix) => {
+                        if !lib.playlists[ix].info.owned {
+                            .Err(music.Problem.NotAllowed { detail: "only the owner can edit this playlist" })
+                        } else {
+                            remove_first(mut lib.playlists[ix].track_ix, tix)
+                            lib.playlists[ix].info.track_count = lib.playlists[ix].track_ix.len()
+                            lib.playlists[ix].info.snapshot_id = next_snapshot("snap_pl${ix}")
+                            .Ok(lib.playlists[ix].info.clone())
+                        }
+                    }
+                }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistChanged { request: req, playlist: playlist.clone(), outcome })
+        req
+    }
+
+    fn move_playlist_item(owner: music.OwnerId, playlist: music.Uri, from: u64, to: u64) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Playlist, music.Problem> = state.with { lib =>
+            match find_playlist(lib.playlists, playlist) {
+                .None => .Err(music.Problem.NotFound { detail: "playlist not found" })
+                .Some(ix) => {
+                    if !lib.playlists[ix].info.owned {
+                        .Err(music.Problem.NotAllowed { detail: "only the owner can edit this playlist" })
+                    } else if from >= lib.playlists[ix].track_ix.len() || to >= lib.playlists[ix].track_ix.len() {
+                        .Err(music.Problem.NotFound { detail: "playlist position out of range" })
+                    } else {
+                        move_item(mut lib.playlists[ix].track_ix, from, to)
+                        lib.playlists[ix].info.snapshot_id = next_snapshot("snap_pl${ix}")
+                        .Ok(lib.playlists[ix].info.clone())
+                    }
+                }
+            }
+        }
+        push_catalog(events, music.CatalogEvent.PlaylistChanged { request: req, playlist: playlist.clone(), outcome })
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.CatalogEvent>()
+            while q.pop_front() is .Some(ev) {
+                if catalog_event_owner(ev) != owner { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn cancel_request(id: music.RequestId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.CatalogEvent>()
+            while q.pop_front() is .Some(ev) {
+                let req = catalog_event_request(ev)
+                if !(req.raw == id.raw && req.owner == id.owner) { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.CatalogEvent> {
+        let out: Vec<music.CatalogEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+priv fn push_catalog(events: Mutex<std.VecDeque<music.CatalogEvent>>, move ev: music.CatalogEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}
+
+/// The request id carried by any catalog event.
+pub fn catalog_event_request(ev: music.CatalogEvent) -> music.RequestId {
+    match ev {
+        .Playlists { request, .. } | .LikedSongs { request, .. } | .SavedAlbums { request, .. }
+        | .FollowedArtists { request, .. } | .RecentlyPlayed { request, .. } | .Playlist { request, .. }
+        | .PlaylistTracks { request, .. } | .Album { request, .. } | .AlbumTracks { request, .. }
+        | .Artist { request, .. } | .ArtistAlbums { request, .. } | .Search { request, .. }
+        | .TrackSaved { request, .. } | .AlbumSaved { request, .. } | .ArtistFollowed { request, .. }
+        | .PlaylistCreated { request, .. } | .PlaylistChanged { request, .. } => request
+    }
+}
+
+/// The owner of the request a catalog event answers.
+pub fn catalog_event_owner(ev: music.CatalogEvent) -> music.OwnerId {
+    catalog_event_request(ev).owner
+}
+
+priv fn track_page(tracks: [music.Track], ids: [u64], cursor: music.PageCursor) -> music.Page<music.Track> {
+    let total = ids.len()
+    let w = cursor.window(total, music.DEFAULT_PAGE_SIZE, music.MAX_PAGE_SIZE)
+    let items: Vec<music.Track> = []
+    for i in w.start..w.end { items.push(tracks[ids[i]].clone()) }
+    music.Page<music.Track> { items, total, next: w.next(total) }
+}
+
+priv fn track_list_page(all: Vec<music.Track>, cursor: music.PageCursor) -> music.Page<music.Track> {
+    let total = all.len()
+    let w = cursor.window(total, music.SEARCH_PAGE_SIZE, music.SEARCH_PAGE_SIZE)
+    let items: Vec<music.Track> = []
+    for i in w.start..w.end { items.push(all[i].clone()) }
+    music.Page<music.Track> { items, total, next: w.next(total) }
+}
+
+priv fn album_list_page(all: Vec<music.Album>, cursor: music.PageCursor) -> music.Page<music.Album> {
+    let total = all.len()
+    let w = cursor.window(total, music.SEARCH_PAGE_SIZE, music.MAX_PAGE_SIZE)
+    let items: Vec<music.Album> = []
+    for i in w.start..w.end { items.push(all[i].clone()) }
+    music.Page<music.Album> { items, total, next: w.next(total) }
+}
+
+priv fn artist_list_page(all: Vec<music.Artist>, cursor: music.PageCursor) -> music.Page<music.Artist> {
+    let total = all.len()
+    let w = cursor.window(total, music.SEARCH_PAGE_SIZE, music.MAX_PAGE_SIZE)
+    let items: Vec<music.Artist> = []
+    for i in w.start..w.end { items.push(all[i].clone()) }
+    music.Page<music.Artist> { items, total, next: w.next(total) }
+}
+
+priv fn playlist_list_page(all: Vec<music.Playlist>, cursor: music.PageCursor) -> music.Page<music.Playlist> {
+    let total = all.len()
+    let w = cursor.window(total, music.SEARCH_PAGE_SIZE, music.SEARCH_PAGE_SIZE)
+    let items: Vec<music.Playlist> = []
+    for i in w.start..w.end { items.push(all[i].clone()) }
+    music.Page<music.Playlist> { items, total, next: w.next(total) }
+}
+
+priv fn playlist_page(entries: [music.demo.PlaylistEntry], cursor: music.PageCursor) -> music.Page<music.Playlist> {
+    let total = entries.len()
+    let w = cursor.window(total, music.DEFAULT_PAGE_SIZE, music.MAX_PAGE_SIZE)
+    let items: Vec<music.Playlist> = []
+    for i in w.start..w.end { items.push(entries[i].info.clone()) }
+    music.Page<music.Playlist> { items, total, next: w.next(total) }
+}
+
+priv fn find_playlist(entries: [music.demo.PlaylistEntry], uri: music.Uri) -> Option<u64> {
+    for i in 0..entries.len() {
+        if entries[i].info.uri == uri { return .Some(i) }
+    }
+    .None
+}
+
+priv fn find_album(entries: [music.demo.AlbumEntry], uri: music.Uri) -> Option<u64> {
+    for i in 0..entries.len() {
+        if entries[i].info.uri == uri { return .Some(i) }
+    }
+    .None
+}
+
+priv fn find_artist(artists: [music.Artist], uri: music.Uri) -> Option<u64> {
+    for i in 0..artists.len() {
+        if artists[i].uri == uri { return .Some(i) }
+    }
+    .None
+}
+
+priv fn find_track(tracks: [music.Track], uri: music.Uri) -> Option<u64> {
+    for i in 0..tracks.len() {
+        if tracks[i].uri == uri { return .Some(i) }
+    }
+    .None
+}
+
+priv fn uri_list_has(uris: [music.Uri], uri: music.Uri) -> bool {
+    for u in uris {
+        if u == uri { return true }
+    }
+    false
+}
+
+priv fn next_snapshot(base: str) -> str {
+    "${base}_${std.sync.next_unique_id()}"
+}
+
+priv fn remove_all(mut ids: Vec<u64>, target: u64) {
+    let i: u64 = 0
+    while i < ids.len() {
+        if ids[i] == target {
+            remove_index(mut ids, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn remove_first(mut ids: Vec<u64>, target: u64) {
+    for i in 0..ids.len() {
+        if ids[i] == target {
+            remove_index(mut ids, i)
+            return
+        }
+    }
+}
+
+priv fn remove_index(mut ids: Vec<u64>, at: u64) {
+    let i = at
+    while i + 1u64 < ids.len() {
+        ids[i] = ids[i + 1u64]
+        i += 1u64
+    }
+    let _ = (try { ids.pop()? } catch { NotFound { .. } => 0u64 })
+}
+
+priv fn insert_at(mut ids: Vec<u64>, at: u64, value: u64) {
+    ids.push(value)
+    let i = ids.len() - 1u64
+    while i > at {
+        ids[i] = ids[i - 1u64]
+        i -= 1u64
+    }
+    ids[at] = value
+}
+
+priv fn move_item(mut ids: Vec<u64>, from: u64, to: u64) {
+    if from == to { return }
+    let value = ids[from]
+    if from < to {
+        let i = from
+        while i < to {
+            ids[i] = ids[i + 1u64]
+            i += 1u64
+        }
+    } else {
+        let i = from
+        while i > to {
+            ids[i] = ids[i - 1u64]
+            i -= 1u64
+        }
+    }
+    ids[to] = value
+}

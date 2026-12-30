@@ -1,0 +1,46 @@
+/// In-memory `ArtworkStore`: there is no image decoder in memory and the demo artwork URLs use
+/// the `.invalid` domain, so every request answers `NotFound`. The shell draws a neutral
+/// placeholder instead of an image.
+namespace music.memory
+
+pub layer ArtworkStore.Memory: music.ArtworkStore {
+    let events: Mutex<std.VecDeque<music.ArtworkStoreEvent>> = Mutex.new(std.VecDeque.new<music.ArtworkStoreEvent>())
+
+    fn get(owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId {
+        let req = music.new_request(owner)
+        let _ = want_px
+        let outcome: Result<music.ArtworkBitmap, music.Problem> = .Err(music.Problem.NotFound { detail: "no image decoder in memory" })
+        push_artwork(events, music.ArtworkStoreEvent.Ready { request: req, url: url.clone(), outcome })
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.ArtworkStoreEvent>()
+            while q.pop_front() is .Some(ev) {
+                let req = match ev { .Ready { request, .. } => request }
+                if req.owner != owner { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.ArtworkStoreEvent> {
+        let out: Vec<music.ArtworkStoreEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+priv fn push_artwork(events: Mutex<std.VecDeque<music.ArtworkStoreEvent>>, move ev: music.ArtworkStoreEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}

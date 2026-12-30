@@ -371,7 +371,7 @@ pub service Http {
     /// Starts one request on background work and returns its id at once. The result is written
     /// to `sink` as one [[HttpEvent]]; the caller owns the receiving channel and its bound.
     /// Cancels the request when the sink is closed or `cancel` is called.
-    fn send(request: HttpRequest, sink: std.sync.Sink<HttpEvent>) -> RequestId;
+    fn send(owner: OwnerId, request: HttpRequest, move sink: std.sync.Sink<HttpEvent>) -> RequestId;
     /// Cancels a pending request; its sink receives nothing further.
     fn cancel(id: RequestId);
 }
@@ -397,7 +397,7 @@ pub service Hashing {
 /// Child processes. Implemented by `windows_host` over Win32 job objects.
 pub service Processes {
     /// Starts a process in a job object so it cannot outlive the app. Events arrive on `sink`.
-    fn start(spec: ProcessSpec, sink: std.sync.Sink<ProcessEvent>) -> Result<ProcessId, Problem>;
+    fn start(spec: ProcessSpec, move sink: std.sync.Sink<ProcessEvent>) -> Result<ProcessId, Problem>;
     /// Writes bytes to the process's standard input.
     fn write_stdin(id: ProcessId, data: [u8]) -> Result<(), Problem>;
     /// Closes the process's standard input.
@@ -427,7 +427,7 @@ pub service Desktop {
     /// Releases the single-instance lock.
     fn release_single_instance() -> ();
     /// Shows or updates the tray icon and its menu.
-    fn show_tray(tooltip: str, menu: Vec<TrayItem>, sink: std.sync.Sink<DesktopEvent>) -> Result<(), Problem>;
+    fn show_tray(tooltip: str, menu: Vec<TrayItem>, move sink: std.sync.Sink<DesktopEvent>) -> Result<(), Problem>;
     /// Hides the tray icon.
     fn hide_tray() -> ();
     /// Updates the system media controls; an empty title clears them.

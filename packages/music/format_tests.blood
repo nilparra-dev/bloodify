@@ -1,0 +1,68 @@
+namespace music.tests
+
+test "duration, count and client ID formatting hold at their boundaries" {
+    assert music.format_duration(0u64) == "0:00"
+    assert music.format_duration(59_999u64) == "0:59"
+    assert music.format_duration(60_000u64) == "1:00"
+    assert music.format_duration(187_000u64) == "3:07"
+    assert music.format_duration(3_723_000u64) == "1:02:03"
+    assert music.format_count(0u64) == "0"
+    assert music.format_count(999u64) == "999"
+    assert music.format_count(1_000u64) == "1,000"
+    assert music.format_count(10_000u64) == "10,000"
+
+    assert music.valid_client_id("0123456789abcdefABCDEF0123456789")
+    assert !music.valid_client_id("0123456789abcdef")
+    assert !music.valid_client_id("0123456789abcdefABCDEF01234567zz")
+    assert !music.valid_client_id("")
+    assert music.normalize_client_id("  0123456789abcdefABCDEF0123456789  ") == "0123456789abcdefABCDEF0123456789"
+    assert music.normalize_client_id("not a client id") == ""
+}
+
+test "HTTP statuses map to the Problem the interface acts on" {
+    assert music.Problem.from_http(401u16, "", 0u64) is .SessionExpired
+    assert music.Problem.from_http(403u16, "not on the list", 0u64) is .NotAllowed { detail } && detail == "not on the list"
+    assert music.Problem.from_http(404u16, "gone", 0u64) is .NotFound { detail } && detail == "gone"
+    assert music.Problem.from_http(429u16, "", 2_500u64) is .RateLimited { retry_after_ms } && retry_after_ms == 2_500u64
+    assert music.Problem.from_http(500u16, "boom", 0u64) is .Unexpected { detail } && detail == "HTTP 500: boom"
+    assert music.Problem.from_http(400u16, "bad", 0u64) is .Unexpected { .. }
+
+    assert music.Problem.Offline { detail: "" }.is_transient()
+    assert music.Problem.RateLimited { retry_after_ms: 10u64 }.is_transient()
+    assert !music.Problem.NotFound { detail: "" }.is_transient()
+    assert music.Problem.SessionExpired.needs_sign_in()
+    assert !music.Problem.NotAllowed { detail: "" }.needs_sign_in()
+}
+
+test "page windows clamp offsets and limits" {
+    let w0 = music.PageCursor { offset: 0u64, limit: 0u64 }.window(250u64, 100u64, music.MAX_PAGE_SIZE)
+    assert w0.start == 0u64 && w0.end == 100u64 && w0.limit == 100u64
+    assert w0.next(250u64) is .Some(c) && c.offset == 100u64 && c.limit == 100u64
+    let w1 = music.PageCursor { offset: 200u64, limit: 100u64 }.window(250u64, 100u64, music.MAX_PAGE_SIZE)
+    assert w1.start == 200u64 && w1.end == 250u64 && w1.next(250u64) is .None
+    // An offset past the end is an empty window, and huge limits are capped.
+    let w2 = music.PageCursor { offset: 900u64, limit: 1_000_000u64 }.window(250u64, 100u64, music.MAX_PAGE_SIZE)
+    assert w2.start == 250u64 && w2.end == 250u64 && w2.limit == music.MAX_PAGE_SIZE && w2.next(250u64) is .None
+    // Search passes its own maximum of 10 per kind.
+    let w3 = music.PageCursor { offset: 0u64, limit: 50u64 }.window(250u64, 10u64, music.SEARCH_PAGE_SIZE)
+    assert w3.limit == 10u64 && w3.end == 10u64
+}
+
+test "playback position extrapolates from the last sync and stops when paused or unknown" {
+    let playing = music.Playback { status: .Playing, position_ms: 1_000u64, synced_at_ms: 5_000u64, speed: 1.0 }
+    assert playing.position_at(8_000u64) == 4_000u64
+    assert playing.position_at(5_000u64) == 1_000u64
+    assert playing.position_at(4_000u64) == 1_000u64
+    assert playing.is_advancing()
+
+    let paused = music.Playback { status: .Paused, position_ms: 1_000u64, synced_at_ms: 5_000u64, speed: 0.0 }
+    assert paused.position_at(60_000u64) == 1_000u64 && !paused.is_advancing()
+
+    let unsynced = music.Playback { status: .Playing, position_ms: 1_000u64, synced_at_ms: 0u64, speed: 1.0 }
+    assert unsynced.position_at(60_000u64) == 1_000u64 && !unsynced.is_advancing()
+
+    let download = music.PlayerSetup.Downloading { received_bytes: 25u64, total_bytes: 100u64 }
+    assert download.download_progress() is .Some(p) && p == 0.25
+    assert music.PlayerSetup.Downloading { received_bytes: 25u64, total_bytes: 0u64 }.download_progress() is .None
+    assert music.PlayerSetup.Ready.is_ready() && !music.PlayerSetup.NeedsKey.is_ready()
+}

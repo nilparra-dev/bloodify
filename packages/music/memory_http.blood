@@ -1,0 +1,21 @@
+﻿/// In-memory `Http`: there is no network in memory, so every request answers `Offline` on the
+/// caller's sink. Live mode uses WinHTTP through `windows_host`.
+namespace music.memory
+
+pub layer Http.Memory: music.Http {
+    fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
+        let _ = request
+        let req = music.new_request(owner)
+        let event = music.HttpEvent {
+            request: req
+            outcome: .Err(music.Problem.Offline { detail: "the in-memory Http layer has no network" })
+        }
+        let _ = sink.try_send(event)
+        std.sync.Sink.release(move sink)
+        req
+    }
+
+    fn cancel(id: music.RequestId) {
+        let _ = id
+    }
+}

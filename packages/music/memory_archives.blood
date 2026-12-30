@@ -1,0 +1,14 @@
+/// In-memory `Archives`: there are no zip files in memory, so every extraction reports
+/// `NotFound` with the name it looked for.
+namespace music.memory
+
+pub layer Archives.Memory: music.Archives {
+    fn extract(archive_path: str, entry_name: str, max_bytes: u64) -> Result<Vec<u8>, music.Problem> {
+        let _ = archive_path
+        let _ = max_bytes
+        if entry_name.len() == 0u64 {
+            return .Err(music.Problem.Unexpected { detail: "archive entry name is empty" })
+        }
+        .Err(music.Problem.NotFound { detail: "no in-memory archive holds ${entry_name}" })
+    }
+}

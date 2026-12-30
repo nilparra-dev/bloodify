@@ -1,0 +1,53 @@
+/// In-memory `Settings`: starts from the demo preferences and keeps changes for the session.
+namespace music.memory
+
+pub layer Settings.Memory: music.Settings {
+    let state: Mutex<music.Preferences> = Mutex.new(music.demo.preferences())
+    let events: Mutex<std.VecDeque<music.SettingsEvent>> = Mutex.new(std.VecDeque.new<music.SettingsEvent>())
+
+    fn load(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.Preferences, music.Problem> = state.with { p => .Ok(p.clone()) }
+        push_settings(events, music.SettingsEvent.Loaded { request: req, outcome })
+        req
+    }
+
+    fn save(owner: music.OwnerId, settings: music.Preferences) -> music.RequestId {
+        let req = music.new_request(owner)
+        let stored = music.Preferences.sanitized(settings)
+        state.with { p => p = stored.clone() }
+        let outcome: Result<(), music.Problem> = .Ok(())
+        push_settings(events, music.SettingsEvent.Saved { request: req, settings: stored, outcome })
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.SettingsEvent>()
+            while q.pop_front() is .Some(ev) {
+                let req = match ev { .Loaded { request, .. } | .Saved { request, .. } => request }
+                if req.owner != owner { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.SettingsEvent> {
+        let out: Vec<music.SettingsEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+priv fn push_settings(events: Mutex<std.VecDeque<music.SettingsEvent>>, move ev: music.SettingsEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}

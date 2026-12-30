@@ -1,0 +1,65 @@
+/// In-memory `LibraryCache`: starts with a snapshot of the demo library and keeps stored
+/// snapshots for the session.
+namespace music.memory
+
+pub layer LibraryCache.Memory: music.LibraryCache {
+    let state: Mutex<Option<music.CachedLibrary>> = Mutex.new(.Some(music.demo.cached_library(music.demo.build_library())))
+    let events: Mutex<std.VecDeque<music.LibraryCacheEvent>> = Mutex.new(std.VecDeque.new<music.LibraryCacheEvent>())
+
+    fn load(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<Option<music.CachedLibrary>, music.Problem> = state.with { slot => .Ok(slot.clone()) }
+        push_cache(events, music.LibraryCacheEvent.Loaded { request: req, outcome })
+        req
+    }
+
+    fn store(owner: music.OwnerId, library: music.CachedLibrary) -> music.RequestId {
+        let req = music.new_request(owner)
+        let stamp = if library.saved_at_ms == 0u64 { music.demo.DEMO_CACHE_TIME_MS } else { library.saved_at_ms }
+        let stored = music.CachedLibrary { saved_at_ms: stamp, version: music.CACHE_VERSION, ..library.clone() }
+        state.with { slot => slot = .Some(stored) }
+        let outcome: Result<(), music.Problem> = .Ok(())
+        push_cache(events, music.LibraryCacheEvent.Stored { request: req, outcome })
+        req
+    }
+
+    fn clear(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        state.with { slot => slot = .None }
+        let outcome: Result<(), music.Problem> = .Ok(())
+        push_cache(events, music.LibraryCacheEvent.Cleared { request: req, outcome })
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        events.with { mut q =>
+            let keep = std.VecDeque.new<music.LibraryCacheEvent>()
+            while q.pop_front() is .Some(ev) {
+                let req = match ev {
+                    .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
+                }
+                if req.owner != owner { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { q.push_back(move ev) }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.LibraryCacheEvent> {
+        let out: Vec<music.LibraryCacheEvent> = []
+        events.with { mut q =>
+            let n: u64 = 0
+            while n < max {
+                let next = q.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
+
+priv fn push_cache(events: Mutex<std.VecDeque<music.LibraryCacheEvent>>, move ev: music.LibraryCacheEvent) {
+    events.with { mut q => music.memory.enqueue(mut q, move ev) }
+}

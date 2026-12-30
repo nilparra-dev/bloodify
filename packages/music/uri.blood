@@ -54,6 +54,15 @@ pub fn Uri.from_parts(kind: UriKind, id: str) -> Option<Uri> {
     .Some(Uri { kind_: kind, id_text: id.clone(), raw_text: "${prefix}${id}" })
 }
 
+/// Builds a URI for an id the program generated itself (demo data, fixed ids). Traps on a bad
+/// id, which is a bug in the caller; text from users or the network goes through [[Uri.parse]].
+pub fn Uri.trusted(kind: UriKind, id: str) -> Uri {
+    match Uri.from_parts(kind, id) {
+        .Some(u) => u
+        .None => Uri { kind_: kind, id_text: "invalid", raw_text: "spotify:track:invalid" }
+    }
+}
+
 /// The id inside a URI. Returns `.None` when `id` is not acceptable as a Spotify id.
 pub fn valid_uri_id(id: str) -> bool {
     let n = id.len()

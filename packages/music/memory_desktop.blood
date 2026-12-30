@@ -1,0 +1,73 @@
+﻿/// In-memory `Desktop`: records the last opened URL, the tray and media state, and serves
+/// queued user events. No window, tray icon or media session exists.
+namespace music.memory
+
+priv struct DesktopMemory {
+    last_url: str = ""
+    single_claimed: bool = false
+    tray_visible: bool = false
+    media: Option<music.MediaState> = .None
+    events: std.VecDeque<music.DesktopEvent>
+}
+
+priv fn new_desktop() -> DesktopMemory {
+    DesktopMemory { events: std.VecDeque.new<music.DesktopEvent>() }
+}
+
+pub layer Desktop.Memory: music.Desktop {
+    let state: Mutex<DesktopMemory> = Mutex.new(new_desktop())
+
+    fn open_url(url: str) -> Result<(), music.Problem> {
+        if !url.starts_with("https://") || url.len() <= 8u64 || url.contains(" ") || url.contains("\n") || url.contains("\r") {
+            return .Err(music.Problem.Unexpected { detail: "only https URLs can be opened" })
+        }
+        state.with { mut d => d.last_url = url.clone() }
+        .Ok(())
+    }
+
+    fn claim_single_instance(app_id: str) -> Result<bool, music.Problem> {
+        let _ = app_id
+        state.with { mut d => d.single_claimed = true }
+        .Ok(true)
+    }
+
+    fn release_single_instance() {
+        state.with { mut d => d.single_claimed = false }
+    }
+
+    fn show_tray(tooltip: str, menu: Vec<music.TrayItem>, move sink: std.sync.Sink<music.DesktopEvent>) -> Result<(), music.Problem> {
+        let _ = tooltip
+        let _ = menu
+        std.sync.Sink.release(move sink)
+        state.with { mut d => d.tray_visible = true }
+        .Ok(())
+    }
+
+    fn hide_tray() {
+        state.with { mut d => d.tray_visible = false }
+    }
+
+    fn update_media(media: music.MediaState) -> Result<(), music.Problem> {
+        state.with { mut d => d.media = .Some(media.clone()) }
+        .Ok(())
+    }
+
+    fn clear_media() {
+        state.with { mut d => d.media = .None }
+    }
+
+    fn poll_events(max: u64) -> Vec<music.DesktopEvent> {
+        let out: Vec<music.DesktopEvent> = []
+        state.with { mut d =>
+            let n: u64 = 0
+            while n < max {
+                let next = d.events.pop_front()
+                match next {
+                    .Some(ev) => { out.push(move ev); n += 1u64 }
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}
