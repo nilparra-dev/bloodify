@@ -1,0 +1,482 @@
+/// Music components built from the design tokens: artwork, song row, collection header, sidebar
+/// item, seek bar, volume slider and playing indicator.
+namespace design
+
+// --- Artwork ---
+
+/// What [[artwork]] draws. `label` names the image for screen readers; empty makes it
+/// decorative. A missing image draws a neutral placeholder in the palette's raised colour.
+pub struct ArtworkSpec {
+    pub size: f32 = ARTWORK_ROW_SIZE
+    pub large: bool = false
+    pub image: Option<ui.ImageId> = .None
+    pub label: str = ""
+}
+
+/// Square artwork with 4 px corners (8 px when `large`), uncropped and with nothing drawn on
+/// top: no overlay, blur, text or controls. A missing image shows a neutral placeholder.
+pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palette) {
+    let side = if std.f32.is_finite(spec.size) && spec.size > 0.0 { spec.size } else { ARTWORK_ROW_SIZE }
+    let radius = if spec.large { ARTWORK_RADIUS_LG } else { ARTWORK_RADIUS_SM }
+    let named = spec.label.len() > 0u64
+    match spec.image {
+        .Some(id) => {
+            let st = v.style(ui.Style { radius, bg: .Some(pal.raised), clip_children: true })
+            v.image_styled(key, ui.Size { w: side, h: side }, id, st)
+            if named { v.describe_image(spec.label) } else { v.decorative() }
+        }
+        .None => {
+            let st = v.style(ui.Style {
+                radius
+                bg: .Some(pal.raised)
+                border_w: BORDER_W
+                border: .Some(pal.border)
+            })
+            v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }, |mut v| {
+                if named { v.describe_image(spec.label) } else { v.decorative() }
+                let mark = if side >= ARTWORK_HEADER_SIZE { ICON_LG } else { ICON_SM }
+                v.row("placeholder", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                    v.decorative()
+                    icon(mut v, "icon", .Music, IconSpec { size: mark, color: pal.text_faint })
+                })
+            })
+        }
+    }
+}
+
+// --- Playing indicator ---
+
+/// Equalizer bars shown beside the playing song. Filled with the active ink (usually
+/// `accent_text`) when playing and drawn shorter when paused; colour is never the only signal,
+/// because the row also shows this icon.
+pub fn playing_indicator<Msg>(mut v: ui.View<Msg>, key: str, playing: bool, color: ui.Color, size: f32, label: str) {
+    let side = if std.f32.is_finite(size) && size > 0.0 { size } else { ICON_SM }
+    let bar_w = PLAYING_BAR_W
+    let gap = PLAYING_BAR_GAP
+    v.canvas_static(key, ui.Size { w: side, h: side }, |mut c| {
+        let cx = side * 0.5
+        let cy = side * 0.5
+        let st = ui.canvas.StrokeStyle { width: bar_w, ink: color, caps: ui.CAP_ROUND }
+        let heights: [f32; 3] = if playing {
+            [side * 0.5, side * 0.8, side * 0.65]
+        } else {
+            [side * 0.25, side * 0.25, side * 0.25]
+        }
+        let pitch = bar_w + gap
+        for i in 0..3u64 {
+            let x = cx + (i.to_f32() - 1.0) * pitch
+            let half = heights[i] * 0.5
+            c.line(ui.canvas.Pt.new(x, cy - half), ui.canvas.Pt.new(x, cy + half), st)
+        }
+    })
+    if label.len() > 0u64 { v.describe_image(label) } else { v.decorative() }
+}
+
+// --- Song row ---
+
+/// One row of a song list. Height is 48 with artwork and 36 without. A playing song shows the
+/// playing indicator and its title uses `accent_text`; an unplayable song is muted and cannot be
+/// activated. Set `title_w` and `artist_w` to cut long text with an ellipsis.
+pub struct SongRowSpec {
+    pub title: str
+    pub artist: str = ""
+    pub duration: str = ""
+    pub index: u64 = 0
+    pub show_index: bool = false
+    pub show_artwork: bool = true
+    pub playing: bool = false
+    pub selected: bool = false
+    pub disabled: bool = false
+    pub artwork_image: Option<ui.ImageId> = .None
+    pub title_w: f32 = 0.0
+    pub artist_w: f32 = 0.0
+}
+
+/// Song row keyed by name. `on_play` makes the row clickable and activatable with Enter or
+/// Space; `.None` keeps it static.
+pub fn song_row<Msg>(mut v: ui.View<Msg>, key: str, spec: SongRowSpec, pal: Palette, move on_play: Option<Msg>) {
+    let id = v.scope_id().child(key)
+    let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
+    let st = song_row_style(mut v, spec, pal, id)
+    let clickable = !spec.disabled && on_play is .Some(_)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
+        let click = move on_play
+        if click is .Some(msg) && clickable { v.on_click(move msg) }
+        paint_song_row(mut v, spec, pal, clickable)
+    })
+}
+
+/// Song row keyed by list index, for rows realized by `v.list`. `on_play` behaves as in
+/// [[song_row]].
+pub fn song_row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, spec: SongRowSpec, pal: Palette, move on_play: Option<Msg>) {
+    let id = v.scope_id().index(ix)
+    let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
+    let st = song_row_style(mut v, spec, pal, id)
+    let clickable = !spec.disabled && on_play is .Some(_)
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
+        let click = move on_play
+        if click is .Some(msg) && clickable { v.on_click(move msg) }
+        paint_song_row(mut v, spec, pal, clickable)
+    })
+}
+
+priv fn song_row_style<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette, id: ui.Id) -> ui.StyleId {
+    let _ = spec
+    v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(pal.hover)
+        pressed_bg: .Some(pal.raised_strong)
+        border_w: BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
+        radius: RADIUS_MD
+        pad: ui.Insets.xy(SONG_ROW_PAD_X, 0.0)
+        focus_for: id
+    })
+}
+
+priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette, clickable: bool) {
+    let named = spec.artist.len() > 0u64
+    let label = if named { "${spec.title}, ${spec.artist}" } else { spec.title.clone() }
+    if clickable { v.describe_label(label) }
+    if spec.disabled { v.describe(ui.DISABLED, "") }
+    if spec.selected { v.describe(ui.SELECTED, "") }
+
+    if spec.show_artwork {
+        let art = ArtworkSpec { size: ARTWORK_ROW_SIZE, large: false, image: spec.artwork_image, label: "" }
+        artwork(mut v, "art", art, pal)
+    }
+    if spec.show_index || spec.playing {
+        let col_st = v.style(ui.Style { pad: ui.Insets.zero() })
+        v.row("index", ui.Box { w: .Fixed { pt: SONG_INDEX_W }, h: .Hug, align: .Center, justify: .Center, style: col_st }, |mut v| {
+            if spec.playing {
+                playing_indicator(mut v, "bars", true, pal.accent_text, ICON_SM, "")
+            } else {
+                let index_st = v.style(ui.Style {
+                    font: font_aligned(TYPE_XS, WEIGHT_REGULAR, .Right)
+                    color: .Some(pal.text_muted)
+                })
+                v.text_box("no", "${spec.index + 1u64}", .Fill, .Hug, index_st)
+            }
+        })
+    }
+    let title_font = font(TYPE_BODY, WEIGHT_MEDIUM)
+    let artist_font = font(TYPE_CONTROL, WEIGHT_REGULAR)
+    let title_color = if spec.playing {
+        pal.accent_text
+    } else if spec.disabled {
+        pal.text_faint
+    } else {
+        pal.text
+    }
+    let artist_color = if spec.disabled { pal.text_faint } else { pal.text_muted }
+    let title_st = v.style(ui.Style {
+        font: title_font
+        color: .Some(title_color)
+        opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    let artist_st = v.style(ui.Style { font: artist_font, color: .Some(artist_color) })
+    if named {
+        let col_w: ui.Sizing = if spec.title_w > 0.0 { .Fixed { pt: spec.title_w } } else { .Fill }
+        v.col("meta", ui.Box { w: col_w, h: .Hug, gap: 0.0 }, |mut v| {
+            let title = if spec.title_w > 0.0 { fit_text(mut v, spec.title, title_font, spec.title_w) } else { spec.title.clone() }
+            v.text_box("title", title, .Fill, .Hug, title_st)
+            let artist = if spec.artist_w > 0.0 { fit_text(mut v, spec.artist, artist_font, spec.artist_w) } else { spec.artist.clone() }
+            v.text_box("artist", artist, .Fill, .Hug, artist_st)
+        })
+    } else {
+        let title = if spec.title_w > 0.0 { fit_text(mut v, spec.title, title_font, spec.title_w) } else { spec.title.clone() }
+        if spec.title_w > 0.0 {
+            v.text_box("title", title, .Fixed { pt: spec.title_w }, .Hug, title_st)
+        } else {
+            v.text_box("title", title, .Fill, .Hug, title_st)
+        }
+    }
+    if spec.duration.len() > 0u64 {
+        if spec.title_w > 0.0 { v.space() }
+        let duration_st = v.style(ui.Style {
+            font: numbers_font(TYPE_XS)
+            color: .Some(if spec.disabled { pal.text_faint } else { pal.text_muted })
+            text_align: .Some(ui.TextAlign.Right)
+        })
+        v.text_box("duration", spec.duration, .Fixed { pt: SONG_DURATION_W }, .Hug, duration_st)
+    }
+}
+
+// --- Collection header ---
+
+/// Header of a playlist, album or liked-songs page.
+pub struct CollectionHeaderSpec {
+    pub title: str
+    pub kind: str = ""
+    pub meta: str = ""
+    pub description: str = ""
+    pub image: Option<ui.ImageId> = .None
+    pub artwork_size: f32 = ARTWORK_HEADER_SIZE
+}
+
+/// Artwork beside the kind, title, meta line and description of a collection.
+pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHeaderSpec, pal: Palette) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: COLLECTION_HEADER_GAP, align: .Center }, |mut v| {
+        let art = ArtworkSpec { size: spec.artwork_size, large: true, image: spec.image, label: "" }
+        artwork(mut v, "art", art, pal)
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: SPACE_1 }, |mut v| {
+            if spec.kind.len() > 0u64 {
+                let kind_st = v.style(ui.Style { font: font(TYPE_XS, WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
+                v.text("kind", spec.kind, kind_st)
+            }
+            let title_st = v.style(ui.Style { font: font(TYPE_DISPLAY, WEIGHT_BOLD), color: .Some(pal.text) })
+            v.text("title", spec.title, title_st)
+            v.describe_heading()
+            if spec.meta.len() > 0u64 {
+                let meta_st = v.style(ui.Style { font: font(TYPE_CONTROL, WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+                v.text("meta", spec.meta, meta_st)
+            }
+            if spec.description.len() > 0u64 {
+                let desc_st = v.style(ui.Style { font: font(TYPE_BODY, WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+                v.text("description", spec.description, desc_st)
+            }
+        })
+    })
+}
+
+// --- Sidebar item ---
+
+/// One row of the sidebar navigation or library list: 32 points high, optional icon, selected
+/// state and a click message.
+pub struct SidebarItemSpec {
+    pub label: str
+    pub icon: Option<Icon> = .None
+    pub selected: bool = false
+    pub disabled: bool = false
+}
+
+/// Sidebar row. With `on_click` it is a focusable button (Enter or Space activates it); the
+/// selected row carries the selected flag and raised fill. Disabled rows are muted and inert.
+pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, pal: Palette, move on_click: Option<Msg>) {
+    let id = v.scope_id().child(key)
+    let ink = if spec.selected { pal.text } else { pal.text_muted }
+    let clickable = !spec.disabled && on_click is .Some(_)
+    let st = if spec.disabled {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            radius: RADIUS_MD
+            pad: ui.Insets.xy(SIDEBAR_ITEM_PAD_X, 0.0)
+            opacity: DISABLED_OPACITY
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(if spec.selected { pal.raised } else { ui.Color.clear() })
+            hover_bg: .Some(pal.hover)
+            pressed_bg: .Some(pal.raised_strong)
+            border_w: BORDER_W
+            border: .Some(ui.Color.clear())
+            pressed_border: .Some(pal.focus)
+            radius: RADIUS_MD
+            pad: ui.Insets.xy(SIDEBAR_ITEM_PAD_X, 0.0)
+            focus_for: id
+        })
+    }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: SIDEBAR_ITEM_H }, align: .Center, gap: SPACE_2, style: st }, |mut v| {
+        let click = move on_click
+        if click is .Some(msg) && clickable { v.on_click(move msg) }
+        if clickable { v.describe_label(spec.label) }
+        if spec.selected { v.describe(ui.SELECTED, "") }
+        if spec.disabled { v.describe(ui.DISABLED, "") }
+        match spec.icon {
+            .None => {}
+            .Some(kind) => icon(mut v, "icon", kind, IconSpec { size: ICON_SM, color: ink })
+        }
+        let label_st = v.style(ui.Style { font: font(TYPE_CONTROL, WEIGHT_REGULAR), color: .Some(ink) })
+        v.text("label", spec.label, label_st)
+    })
+}
+
+// --- Seek bar ---
+
+/// Messages a seek bar emits. `Preview` fires while the pointer is down or dragging so the
+/// screen can draw the thumb at the pointer; `Commit` fires once on release or keyboard step
+/// and is the only event that should become a player command. `Cancel` drops a drag.
+@derive(Copy, Eq, Show)
+pub enum SeekEvent { Preview(u64), Commit(u64), Cancel }
+
+/// Seek bar position, length and width in points.
+@derive(Copy)
+pub struct SeekSpec {
+    pub position_ms: u64
+    pub duration_ms: u64
+    pub width: f32 = SEEK_DEFAULT_W
+    pub disabled: bool = false
+}
+
+/// Applies a delta of milliseconds to `pos`, clamped to `0..=duration`.
+pub fn seek_shift(pos: u64, duration: u64, delta: i64) -> u64 {
+    let target = pos.to_i64() + delta
+    if target <= 0i64 { 0u64 }
+    else if target.to_u64() >= duration { duration }
+    else { target.to_u64() }
+}
+
+/// Milliseconds at `ratio` (0..1) of `duration`.
+pub fn seek_ms_at(ratio: f32, duration: u64) -> u64 {
+    let r = ui.clamp01(ratio).to_f64()
+    let ms = (r * duration.to_f64()).to_u64()
+    if ms >= duration { duration } else { ms }
+}
+
+/// Seek bar with drag-to-scrub. While dragging it emits `SeekEvent.Preview` so the thumb
+/// follows the pointer, and exactly one `SeekEvent.Commit` on release. Arrow keys step 5 s,
+/// PageUp/PageDown step 30 s, Home and End jump to the ends, each committing once. Exposes the
+/// slider role with position in seconds.
+pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, pal: Palette, on_event: |SeekEvent| -> Msg) {
+    let width = if std.f32.is_finite(spec.width) && spec.width > 0.0 { spec.width } else { SEEK_DEFAULT_W }
+    let duration = spec.duration_ms
+    let pos = if duration > 0u64 && spec.position_ms > duration { duration } else { spec.position_ms }
+    let ratio = if duration > 0u64 { ui.clamp01((pos.to_f64() / duration.to_f64()).to_f32()) } else { 0.0 }
+    let root_st = v.style(ui.Style { opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })
+    let position_s = (pos.to_f64() / 1000.0).to_f32()
+    let duration_s = (duration.to_f64() / 1000.0).to_f32()
+    let position_whole_s = pos / 1000u64
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: SEEK_BAR_H }, style: root_st }, |mut v| {
+        if spec.disabled {
+            v.col("action", ui.Box.fill(), |mut v| {
+                v.describe_label(label)
+                v.describe_range(position_s, 0.0, duration_s, false, true)
+                v.describe_u64(ui.DISABLED, position_whole_s)
+            })
+        } else {
+            let action_id = v.scope_id().child("action")
+            let action_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                border_w: BORDER_W
+                border: .Some(ui.Color.clear())
+                pressed_border: .Some(pal.focus)
+                radius: RADIUS_SM
+                pad: ui.Insets.zero()
+                focus_for: action_id
+            })
+            v.button_box("action", "", .Fill, .Fill, action_st, on_event(SeekEvent.Commit(pos)))
+            v.describe_label(label)
+            v.describe_range(position_s, 0.0, duration_s, true, true)
+            v.describe_u64(0u8, position_whole_s)
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if ev.kind is .Cancel { return .Some(on_event(SeekEvent.Cancel)) }
+                let ms = seek_ms_at(ev.ratio_x(), duration)
+                if ev.kind is .End {
+                    .Some(on_event(SeekEvent.Commit(ms)))
+                } else {
+                    .Some(on_event(SeekEvent.Preview(ms)))
+                }
+            })
+            v.on_key(.Left, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, 0i64 - SEEK_STEP_MS.to_i64()))))
+            v.on_key(.Right, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, SEEK_STEP_MS.to_i64()))))
+            v.on_key(.Down, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, 0i64 - SEEK_STEP_MS.to_i64()))))
+            v.on_key(.Up, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, SEEK_STEP_MS.to_i64()))))
+            v.on_key(.PageDown, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, 0i64 - SEEK_PAGE_MS.to_i64()))))
+            v.on_key(.PageUp, ui.Mods {}, on_event(SeekEvent.Commit(seek_shift(pos, duration, SEEK_PAGE_MS.to_i64()))))
+            v.on_key(.Home, ui.Mods {}, on_event(SeekEvent.Commit(0u64)))
+            v.on_key(.End, ui.Mods {}, on_event(SeekEvent.Commit(duration)))
+        }
+        paint_slider_track(mut v, "visual", width, ratio, SEEK_TRACK_H, SEEK_THUMB, pal)
+    })
+}
+
+// --- Volume slider ---
+
+/// Volume slider value (0..1), width and enabled state.
+@derive(Copy)
+pub struct VolumeSpec {
+    pub value: f32 = 0.0
+    pub width: f32 = VOLUME_DEFAULT_W
+    pub disabled: bool = false
+}
+
+/// Clamps `value` to 0..1 and rounds it to a whole percent.
+pub fn volume_clamped(value: f32) -> f32 {
+    let v = ui.clamp01(value)
+    std.f32.round(v * 100.0) / 100.0
+}
+
+/// Horizontal volume slider. Pointer press and drag change the value continuously; Left/Down
+/// and Right/Up step by 5%, PageDown/PageUp by 10%, Home and End jump to the ends. `on_change`
+/// receives the new value in 0..1. Exposes the slider role with value 0..100.
+pub fn volume_slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: VolumeSpec, pal: Palette, on_change: |f32| -> Msg) {
+    let width = if std.f32.is_finite(spec.width) && spec.width > 0.0 { spec.width } else { VOLUME_DEFAULT_W }
+    let value = ui.clamp01(spec.value)
+    let percent = std.f32.round(value * 100.0).to_u64()
+    let root_st = v.style(ui.Style { opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: VOLUME_H }, style: root_st }, |mut v| {
+        if spec.disabled {
+            v.col("action", ui.Box.fill(), |mut v| {
+                v.describe_label(label)
+                v.describe_range(value * 100.0, 0.0, 100.0, false, true)
+                v.describe_u64(ui.DISABLED, percent)
+            })
+        } else {
+            let action_id = v.scope_id().child("action")
+            let action_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                border_w: BORDER_W
+                border: .Some(ui.Color.clear())
+                pressed_border: .Some(pal.focus)
+                radius: RADIUS_SM
+                pad: ui.Insets.zero()
+                focus_for: action_id
+            })
+            v.button_box("action", "", .Fill, .Fill, action_st, on_change(value))
+            v.describe_label(label)
+            v.describe_range(value * 100.0, 0.0, 100.0, true, true)
+            v.describe_u64(0u8, percent)
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if ev.kind is .Cancel { return .None }
+                let next = volume_clamped(ev.ratio_x())
+                if next == value { .None } else { .Some(on_change(next)) }
+            })
+            let up = volume_clamped(value + VOLUME_STEP)
+            let down = volume_clamped(value - VOLUME_STEP)
+            let page_up = volume_clamped(value + VOLUME_PAGE_STEP)
+            let page_down = volume_clamped(value - VOLUME_PAGE_STEP)
+            v.on_key(.Left, ui.Mods {}, on_change(down))
+            v.on_key(.Down, ui.Mods {}, on_change(down))
+            v.on_key(.Right, ui.Mods {}, on_change(up))
+            v.on_key(.Up, ui.Mods {}, on_change(up))
+            v.on_key(.PageDown, ui.Mods {}, on_change(page_down))
+            v.on_key(.PageUp, ui.Mods {}, on_change(page_up))
+            v.on_key(.Home, ui.Mods {}, on_change(0.0))
+            v.on_key(.End, ui.Mods {}, on_change(1.0))
+        }
+        paint_slider_track(mut v, "visual", width, value, VOLUME_TRACK_H, VOLUME_THUMB, pal)
+    })
+}
+
+/// Decorative track, accent fill and circular thumb shared by the seek bar and volume slider.
+priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, width: f32, ratio: f32, track_h: f32, thumb: f32, pal: Palette) {
+    let travel = width - thumb
+    let thumb_x = travel * ratio
+    let fill_w = if ratio > 0.0 { thumb_x + thumb * 0.5 } else { 0.0 }
+    v.stack(key, ui.Box.fill(), |mut v| {
+        v.decorative()
+        v.row("track_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
+            let track_st = v.style(ui.Style {
+                corners: .Capsule
+                bg: .Some(pal.raised_strong)
+                clip_children: true
+            })
+            v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: track_h }, style: track_st }, |mut v| {
+                let fill_st = v.style(ui.Style {
+                    corners: .Capsule
+                    bg: .Some(pal.accent)
+                    opacity: if ratio > 0.0 { 1.0 } else { 0.0 }
+                })
+                v.col("fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: fill_st }, |mut _v| {})
+            })
+        })
+        let thumb_row_st = v.style(ui.Style {
+            pad: ui.Insets { left: thumb_x, top: 0.0, right: travel - thumb_x, bottom: 0.0 }
+        })
+        v.row("thumb_row", ui.Box { w: .Fill, h: .Fill, align: .Center, style: thumb_row_st }, |mut v| {
+            let thumb_st = v.style(ui.Style { corners: .Circle, bg: .Some(pal.text) })
+            v.col("thumb", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: thumb }, style: thumb_st }, |mut _v| {})
+        })
+    })
+}

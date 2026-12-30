@@ -1,0 +1,337 @@
+# design
+
+Tokens, bundled fonts, icons and components for the Bloodify interface. It draws on `ui` directly and takes a `design.Palette`, so every screen follows the dark, light and Follow Windows themes without literal colours, sizes or font names.
+
+- `tokens.blood`: palettes, type scale, weights, font registration, spacing, radii, layout sizes, control sizes and the focus ring.
+- `icons.blood`: outline icons drawn with `ui.canvas` at 16 and 20 px.
+- `components.blood`: buttons, text field, switch, segmented control, menu, dialog, tooltip, toast, scroll area, divider, empty state, error state and skeleton.
+- `music.blood`: artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator.
+- `design_tests.blood`: headless tests for token contrast, keyboard activation, switch state and the seek bar contract.
+
+```blood
+let pal = design.resolve(prefs.theme, windows_is_dark)
+```
+
+`design.dark()`, `design.light()` and `design.resolve(mode, windows_is_dark)` keep working as before. `design.is_dark(mode, windows_is_dark)` picks the window chrome.
+
+## Tokens
+
+`Palette` holds fourteen roles: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus` and `scrim`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `focus_ring(pal, radius)` returns the ring style.
+
+Type uses Inter at sizes `TYPE_XS` (12), `TYPE_CONTROL` (13), `TYPE_BODY` (14), `TYPE_TITLE` (16), `TYPE_HEADING` (20) and `TYPE_DISPLAY` (28), with weights `WEIGHT_REGULAR` (440), `WEIGHT_MEDIUM` (530) and `WEIGHT_BOLD` (670). `font(size, weight)` and `font_aligned(size, weight, align)` pick Inter. `numbers_font(size)` is the only function that picks the numbers face behind the `font_numbers` token.
+
+Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are `RADIUS_SM` 4, `RADIUS_MD` 6, `RADIUS_LG` 8 and `RADIUS_XL` 12. Layout tokens cover the sidebar, song rows, player bar, page insets and window bounds. Control and music tokens cover every height, padding, icon size, artwork size, shadow and keyboard step used by the components.
+
+## Fonts
+
+The package bundles four files in `assets/fonts`:
+
+| File | Face slot | Token |
+|---|---|---|
+| `Inter-Regular.ttf` | `FACE_INTER_REGULAR` (16) | `font(size, WEIGHT_REGULAR)` |
+| `Inter-Medium.ttf` | `FACE_INTER_MEDIUM` (17) | `font(size, WEIGHT_MEDIUM)` |
+| `Inter-Bold.ttf` | `FACE_INTER_BOLD` (18) | `font(size, WEIGHT_BOLD)` |
+| `OpenMono-Regular.ttf` | `FACE_NUMBERS` (19) | `numbers_font(size)` |
+
+Licences ship beside them: `assets/fonts/Inter-LICENSE.txt` (Inter 4.1, SIL OFL 1.1, https://github.com/rsms/inter) and `assets/fonts/OpenMono-OFL.txt` (OpenMono 1.002, SIL OFL 1.1, https://github.com/anomalyco/openmono). `font_numbers` in `tokens.blood` is the only token naming OpenMono.
+
+The Windows host (`pkg/ui/win/text_win.c`) loads `.ttf` and `.otf` files through DirectWrite `IDWriteFontSetBuilder1::AddFontFile` when a face slot is registered with a file path. `ui.app.Runner.font(face, spec, weight)` registers a face on every window and remembers it for later windows. `design.install_fonts` wraps that for the four files:
+
+```blood
+// apps/desktop/shell/app.blood, inside launch() after Runner.open
+let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
+design.install_fonts(mut runner, base_dir)
+```
+
+`base_dir` is the folder that contains `assets\fonts`. It can be the current working directory when the app is started from the repository root or from its install folder, or the executable's folder read through `windows_host`. `design.font_path(base_dir, file)` builds the full path and `design.font_files()` lists the four registrations. The app must register the fonts before its first frame, because `font()` and `numbers_font()` return the user face slots above. If the bundled files are missing, the same slots can be filled with Windows families through `design.install_system_fonts(mut runner)` (Segoe UI for Inter, Consolas for the numbers face). A failed registration leaves a slot empty and its text draws nothing, so ship `assets/fonts` with the executable.
+
+`ui.app.Runner.set_fonts(runner, fonts)` takes a `ui.app.FontSet`. `install_fonts` uses `runner.font` directly.
+
+## Icons
+
+`design.icon` draws an outline icon with `ui.canvas` strokes and triangles on a 24-unit grid. The Windows host has no outline symbol face (`v.icon` only handles files, emoji and pass-through glyphs there), so the set is drawn as vectors and stays identical in both themes.
+
+32 icons are available: `Play`, `Pause`, `Next`, `Previous`, `Shuffle`, `Repeat`, `RepeatOne`, `Volume`, `Muted`, `Queue`, `Heart`, `HeartFilled`, `Playlist`, `Album`, `Artist`, `Search`, `Settings`, `Home`, `Library`, `Plus`, `Close`, `Check`, `ChevronLeft`, `ChevronRight`, `ChevronDown`, `More`, `Copy`, `Clock`, `Download`, `User`, `Warning` and `Music`.
+
+```blood
+// Decorative: skipped by screen readers
+design.icon(mut v, "play", .Play, design.IconSpec { size: design.ICON_SM, color: pal.text })
+
+// Named image for a standalone icon
+design.icon(mut v, "liked", .HeartFilled, design.IconSpec {
+    size: design.ICON_LG,
+    color: pal.accent_text,
+    label: "Liked",
+})
+```
+
+`IconSpec` has `size` (defaults to `ICON_SM`, 16), `color` and `label`. `ICON_LG` is 20.
+
+## Shared behaviour
+
+Every control takes `mut v`, a `key` (stable across frames), a `pal: design.Palette` and messages owned by the caller. Enabled controls:
+
+- draw hover with the palette's `hover` or a shifted fill, and press with `raised_strong` or a deeper shift;
+- draw the toolkit focus ring and a `pal.focus` border while focused from the keyboard (`focus_for`);
+- activate on Enter or Space when focused, and on click or accessibility `Activate`;
+- expose a role and name to screen readers (`Button`, `Switch`, `TextField`, `Dialog`, slider range and value).
+
+Disabled variants keep their size, draw at `DISABLED_OPACITY`, carry the `ui.DISABLED` flag and bind no routes. Text that the user reads comes from `apps/desktop/text.blood`. The design package stores no sentences.
+
+### button
+
+```blood
+design.button(mut v, "play", "Play", design.ButtonSpec { kind: .Primary, icon: .Some(.Play) }, pal, .Play)
+design.button(mut v, "cancel", "Cancel", design.ButtonSpec { kind: .Ghost }, pal, .Dismiss)
+design.button(mut v, "delete", "Delete playlist", design.ButtonSpec { kind: .Secondary, disabled: true }, pal, .Dismiss)
+```
+
+`ButtonSpec`: `kind` (`.Primary`, `.Secondary`, `.Ghost`, default `.Secondary`), `size` (`.Sm`, `.Md`, `.Lg`, heights 28, 32, 36), `icon` (`.None` or `.Some(Icon)`), `disabled` and `fill` (fills the parent width). Primary is the blood-red `accent` fill with `on_accent()` text. Use one primary button per view. Delete actions use `.Secondary` or `.Ghost`, name what they remove and offer undo or a confirmation.
+
+### icon_button
+
+```blood
+design.icon_button(mut v, "mute", "Mute", .Muted, design.IconButtonSpec { kind: .Ghost }, pal, .Toggle)
+design.icon_button(mut v, "play", "Play", .Play, design.IconButtonSpec { kind: .Primary, size: .Lg }, pal, .Play)
+```
+
+`label` is the accessible name and the icon itself is decorative. `IconButtonSpec`: `kind`, `size`, `disabled`. Sides are 28, 32 and 36. The icon is 16 px except on `.Lg`, which uses 20.
+
+### text_field
+
+```blood
+design.text_field(mut v, "client", "Client ID", s.client_id, pal, false, |move text| .Typed(text))
+design.text_field(mut v, "readonly", "Account", s.account_name, pal, true, |move text| .Typed(text))
+```
+
+Single-line field bound to `value`. `label` is its accessible name. `send` receives each changed string. The disabled form renders the value as static text marked disabled and binds no editor.
+
+### switch
+
+```blood
+design.switch(mut v, "startup", "Start with Windows", design.SwitchSpec { checked: s.start_with_windows }, pal, .Toggle)
+```
+
+A 40 pt row with the label on the left and a 36 × 20 track on the right. `msg` is sent when the user toggles the switch and the caller flips its state. Exposes the `Switch` role and `CHECKED` flag. `SwitchSpec` has `checked` and `disabled`.
+
+### segments
+
+```blood
+design.segments(mut v, "tabs", ["Songs", "Albums", "Artists"], s.tab, 300.0, pal, |i| .Segment(i))
+```
+
+`labels` must be unique. `selected` is the chosen index and `width` is the whole control width. Each segment is a button with `SELECTABLE` and, for the chosen one, `SELECTED`.
+
+### menu
+
+```blood
+design.menu(
+    mut v,
+    "song_menu",
+    s.menu_open,
+    [
+        design.MenuItem { label: "Play", icon: .Some(.Play) },
+        design.MenuItem { label: "Add to queue", shortcut: "Ctrl+Enter" },
+        design.MenuItem { label: "Remove from playlist", disabled: true },
+    ],
+    .End,
+    pal,
+    |i| .Picked(i),
+    .Dismiss,
+)
+```
+
+`MenuItem`: `label`, `shortcut` (visible hint only), `icon`, `disabled`. `placement` is `.Start` or `.End` for the top corner. The menu is a modal overlay with a transparent backdrop that closes on click. Escape closes it. Enabled rows are buttons and `on_pick` gets the row index. The caller owns the open flag and returns focus to the trigger on close. `on_close` is cloned, so `Msg` must be `std.Clone`.
+
+### dialog
+
+```blood
+design.dialog(mut v, "remove_dialog", s.confirm_open, "Remove playlist?", pal, .Dismiss, |mut v| {
+    let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.text("body", "This removes Late night coding from your library.", body_st)
+    v.row("actions", ui.Box { h: .Hug, gap: design.SPACE_2, justify: .End }, |mut v| {
+        design.button(mut v, "cancel", "Cancel", design.ButtonSpec { kind: .Ghost }, pal, .Dismiss)
+        design.button(mut v, "remove", "Remove playlist", design.ButtonSpec { kind: .Primary }, pal, .Remove)
+    })
+})
+```
+
+Modal dialog over `pal.scrim` with the `Dialog` role. Closes on backdrop click and Escape, blocks input behind it, and draws a 420 pt panel with the title as a heading. `on_close` is cloned, so `Msg` must be `std.Clone`.
+
+### tooltip
+
+```blood
+design.tooltip(mut v, "tip", "Adds to the queue", pal)
+```
+
+Non-interactive overlay chip in `raised_strong`. It is decorative: the control it explains keeps its own accessible name. Place it in a stack above the content.
+
+### toast
+
+```blood
+design.toast(
+    mut v,
+    "toast",
+    design.ToastSpec { message: "Removed from liked songs", action_label: "Undo", dismiss_label: "Dismiss" },
+    pal,
+    .Some(.Undo),
+    .Some(.Dismiss),
+)
+```
+
+Non-blocking overlay on `panel`. The action uses `accent_text` (safe on `panel`), the dismiss button is an icon button with `dismiss_label` as its name. `ToastSpec` holds the three strings. `on_action` and `on_dismiss` are optional. `Msg` must be `std.Clone`.
+
+### scroll_area
+
+```blood
+design.scroll_area(mut v, "library_list", design.SPACE_1, |mut v| {
+    for i in 0..s.playlists.len() {
+        design.sidebar_item(mut v, "row_${i}", design.SidebarItemSpec { label: s.playlists[i], selected: i == s.selected }, pal, .Some(.Picked(i)))
+    }
+})
+```
+
+Vertically scrolling column filling its parent with `gap` between children. For long lists use `v.list` with `design.song_row_ix` instead, so only visible rows are drawn.
+
+### divider
+
+```blood
+design.divider(mut v, "line", pal)
+```
+
+1 pt hairline in `pal.border`, full width, decorative.
+
+### empty_state
+
+```blood
+design.empty_state(
+    mut v,
+    "playlists_empty",
+    design.EmptyState { icon: .Some(.Music), title: "No playlists yet", body: "Playlists you create appear here.", action_label: "New playlist" },
+    pal,
+    .Some(.CreatePlaylist),
+)
+```
+
+`EmptyState`: `icon` (optional), `title`, `body`, `action_label`. Centered with a scrolling-free fill. The action button is primary and only drawn when `on_action` is `.Some` and the label is non-empty.
+
+### error_state
+
+```blood
+design.error_state(
+    mut v,
+    "library_failed",
+    design.ErrorState { title: "Couldn't load your library", body: "Check your connection and try again.", retry_label: "Try again" },
+    pal,
+    .Some(.Retry),
+)
+```
+
+Neutral warning icon and text, with an optional secondary retry button. Red is reserved for playing and the main action, so errors never use it.
+
+### skeleton
+
+```blood
+design.skeleton(mut v, "cover", .Fixed { pt: 160.0 }, .Fixed { pt: 160.0 }, design.RADIUS_LG, pal)
+design.skeleton_lines(mut v, "text_lines", 3, design.SKELETON_LINE_H, design.SPACE_2, pal)
+```
+
+Decorative placeholder blocks in `raised_strong`. Excluded from the accessibility tree. A page shows one skeleton shaped like its content.
+
+### fit_text
+
+```blood
+let title = design.fit_text(mut v, long_name, design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), 220.0)
+```
+
+Cuts a long string on a character boundary to fit `max_w` points, adding an ellipsis. Strings of 28 bytes or fewer return unchanged without measuring. Used inside the music components and available to screens.
+
+## Music components
+
+### artwork
+
+```blood
+design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image: .None, label: "Album cover" }, pal)
+```
+
+Square artwork with 4 pt corners, or 8 pt when `large` is true. Drawn uncropped with nothing on top: no overlay, blur, text or controls. A missing image draws a neutral `raised` placeholder with a faint music icon. `label` names the image and an empty label makes it decorative.
+
+### song_row and song_row_ix
+
+```blood
+// With artwork, playing
+design.song_row(
+    mut v,
+    "current",
+    design.SongRowSpec { title: "Blue Monday", artist: "New Order", duration: "7:29", playing: true, title_w: 240.0, artist_w: 240.0 },
+    pal,
+    .Some(.PlayTrack(12)),
+)
+
+// Inside v.list: one row per visible index
+for i in at.first..at.end {
+    design.song_row_ix(mut v, i, design.SongRowSpec { title: tracks[i].name, artist: tracks[i].artist_names, duration: tracks[i].duration_text(), index: i, show_index: true, show_artwork: false, title_w: title_w }, pal, .Some(.PlayTrack(i)))
+}
+```
+
+`SongRowSpec`: `title`, `artist`, `duration`, `index` (zero-based, drawn as `index + 1` when `show_index`), `show_artwork` (48 pt row when true, 36 pt when false), `playing`, `selected`, `disabled`, `artwork_image`, `title_w` and `artist_w` (zero means no cutting). A playing row shows `playing_indicator` in the index column and titles in `accent_text`. A disabled row is muted, marked `DISABLED` and ignores clicks. With `on_play` the row is a focusable button activated by click, Enter or Space. Its accessible name is "title, artist" or just the title. Pass `on_play` as `.None` for a static row.
+
+### collection_header
+
+```blood
+design.collection_header(
+    mut v,
+    "header",
+    design.CollectionHeaderSpec { title: "Late night coding", kind: "Playlist", meta: "Demo Listener, 120 songs", description: "A long playlist.", image: .None },
+    pal,
+)
+```
+
+Large 8 pt-radius artwork beside the kind label, 28 pt title (a heading for screen readers), meta line and description. `artwork_size` defaults to `ARTWORK_HEADER_SIZE` (160).
+
+### sidebar_item
+
+```blood
+design.sidebar_item(mut v, "home", design.SidebarItemSpec { label: "Home", icon: .Some(.Home), selected: true }, pal, .Some(.OpenHome))
+design.sidebar_item(mut v, "library", design.SidebarItemSpec { label: "Your Library", icon: .Some(.Library) }, pal, .Some(.OpenLibrary))
+```
+
+32 pt high row with optional 16 px icon. Selected rows use `raised`. With `on_click` the row is a focusable button named by `label` and carries `SELECTED`. Disabled rows are muted and inert.
+
+### seek_bar
+
+```blood
+design.seek_bar(mut v, "seek", "Seek", design.SeekSpec { position_ms: shown_ms, duration_ms: duration_ms, width: 360.0 }, pal, |ev| .Seek(ev))
+```
+
+`SeekSpec`: `position_ms`, `duration_ms`, `width` (default 240), `disabled`. While the pointer is down or dragging the bar emits `SeekEvent.Preview(ms)` so the feature can store the preview and draw the thumb at the pointer. Releasing emits exactly one `SeekEvent.Commit(ms)`. That is the only event that should become a player seek command. `SeekEvent.Cancel` clears a drag. Keyboard: Left/Right or Down/Up step 5 s, PageDown/PageUp step 30 s, Home and End jump to the ends, each sending one `Commit`. The accessible role is a slider with the position in seconds and the duration as range.
+
+```blood
+// on
+design.SeekEvent.Preview(ms) => s.seek_preview = .Some(ms),
+design.SeekEvent.Commit(ms) => {
+    s.seek_preview = .None
+    s.position_ms = ms
+    player.seek(s.owner, ms)
+},
+design.SeekEvent.Cancel => s.seek_preview = .None,
+```
+
+Draw with `position_ms` set to the preview while `seek_preview` is set.
+
+### volume_slider
+
+```blood
+design.volume_slider(mut v, "volume", "Volume", design.VolumeSpec { value: s.volume, width: 120.0 }, pal, |value| .Volume(value))
+```
+
+`VolumeSpec`: `value` in 0..1, `width` (default 120), `disabled`. Press and drag change the value continuously. Left/Down and Right/Up step 5%, PageDown/PageUp step 10%, Home and End jump to 0 and 1. `on_change` receives the new value in 0..1. Exposes a slider with value 0..100. Place a `Volume` or `Muted` icon button beside it.
+
+### playing_indicator
+
+```blood
+design.playing_indicator(mut v, "bars", true, pal.accent_text, design.ICON_SM, "")
+design.playing_indicator(mut v, "paused_bars", false, pal.text_muted, design.ICON_SM, "Paused")
+```
+
+Three rounded bars: taller and varied while playing, short and equal while paused. An empty `label` makes it decorative and a label exposes it as an image. The song row also pairs it with `accent_text` and a number-free layout, so colour is not the only signal.
