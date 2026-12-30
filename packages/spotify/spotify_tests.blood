@@ -599,6 +599,37 @@ test "live layer refreshes before expiry, retries once on 401 and maps 403" {
     }
 }
 
+test "a song that comes as its music video gets the cover of its release, searched once" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState { replies: std.VecDeque.new<TestReply>(), requests: [] })
+        let handle = state.share()
+        provide { spotify.Live, TestHttp(handle) } {
+            let tokens = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: std.u64.MAX, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
+            assert music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(tokens)) is .Ok(())
+            let artist = "\"artists\":[{\"id\":\"singer\",\"name\":\"Singer\"}]"
+            let video = "{\"id\":\"video1\",\"name\":\"Song\",${artist},\"album\":{\"name\":\"Song\",\"images\":[{\"url\":\"https://i.scdn.co/image/ab6742d3000052b7aa\",\"width\":114,\"height\":64}]}}"
+            let cover = "https://i.scdn.co/image/ab67616d00004851bb"
+            let other = "{\"id\":\"x\",\"name\":\"Song\",\"artists\":[{\"id\":\"other\",\"name\":\"Other\"}],\"album\":{\"id\":\"y\",\"name\":\"Wrong\",\"images\":[{\"url\":\"https://i.scdn.co/image/ab67616dcc\",\"width\":64,\"height\":64}]}}"
+            let right = "{\"id\":\"audio1\",\"name\":\"Song\",${artist},\"album\":{\"id\":\"album1\",\"name\":\"Record\",\"images\":[{\"url\":\"${cover}\",\"width\":64,\"height\":64}]}}"
+            let played = "{\"items\":[{\"track\":${video}},{\"track\":${video}}],\"limit\":50}"
+            script(state, test_reply(200u16, played))
+            script(state, test_reply(200u16, "{\"tracks\":{\"items\":[${other},${right}],\"total\":2}}"))
+            script(state, test_reply(200u16, played))
+            let owner = music.new_owner()
+            for _ in 0..2u64 {
+                let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
+                let events = test_spin_catalog(1u64)
+                assert events.len() == 1u64
+                assert events[0] is .RecentlyPlayed { outcome: .Ok(page), .. } && page.items.len() == 2u64
+                    && page.items[1].track.artwork.images[0].url == cover && page.items[1].track.album_name == "Record"
+            }
+            assert request_count(state) == 3u64
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
 test "playback starts inside a list on this app's device, and an older sign-in is asked again" {
     provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
         let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState {

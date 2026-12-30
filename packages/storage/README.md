@@ -46,9 +46,9 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
   `Problem.NotFound` without touching the network. Failed downloads map `Offline` from `Http` to
   `Offline`, HTTP 404/410 and unsupported/damaged images to `NotFound`, and other statuses,
   truncated responses and unexpected failures to `Unexpected`.
-- `want_px` is clamped to `1..=1024`. The source is scaled uniformly so its shorter side equals
-  `want_px` (up or down), preserving aspect ratio; the result is capped at 1024 x 1024 pixels
-  (4 MiB). Requests larger than that or images the decoder rejects answer `NotFound`.
+- `want_px` is clamped to `1..=1024`. A source that is not square is cut to its middle square, because
+  covers are drawn in square boxes, and then scaled to `want_px` (up or down); the result is capped
+  at 1024 x 1024 pixels (4 MiB). Files written before the cut have version 1 and are downloaded again. Requests larger than that or images the decoder rejects answer `NotFound`.
 - Downloads are bounded to `ARTWORK_MAX_DOWNLOAD_BYTES` (8 MiB) and decode uses
   `ARTWORK_MAX_SOURCE_PIXELS` (16 million pixels).
 - The cache key is `want_px` + URL, so a bitmap is kept at the size being shown. Concurrent

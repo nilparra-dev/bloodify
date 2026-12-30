@@ -389,6 +389,23 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
     }
 }
 
+test "a wide picture is cut to its middle square instead of being squashed" {
+    // Four columns of two rows: red at both ends, green in the middle.
+    let pixels: Vec<u8> = []
+    for _ in 0..2u64 {
+        for x in 0..4u64 {
+            let middle = x == 1u64 || x == 2u64
+            pixels.push(if middle { 0u8 } else { 255u8 })
+            pixels.push(if middle { 255u8 } else { 0u8 })
+            pixels.push(0u8)
+            pixels.push(255u8)
+        }
+    }
+    let cut = storage.artwork_square(move image.Image { w: 4u32, h: 2u32, pixels })
+    assert cut.w == 2u32 && cut.h == 2u32 && cut.pixels.len() == 16u64
+    for i in 0..4u64 { assert cut.pixels[i * 4u64] == 0u8 && cut.pixels[i * 4u64 + 1u64] == 255u8 }
+}
+
 test "artwork evicts least recently used entries from memory and disk" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("artlru")?
