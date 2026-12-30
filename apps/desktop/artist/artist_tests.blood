@@ -1,0 +1,59 @@
+namespace desktop.artist
+
+/// Delivers `msg` and every message the shell sends while handling it, in order.
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+test "artist shows albums and singles newest first, opens an album and toggles follow" {
+    provide { music.memory.Demo } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let ar1 = music.Uri.trusted(.Artist, "ar001")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: ar1.clone() })))
+        assert app.artist.status is .Ready
+        assert app.artist.albums.len() == 3u64
+        assert app.artist.total == 3u64
+        assert app.artist.albums[0].release_year >= app.artist.albums[1].release_year
+        assert app.artist.albums[1].release_year >= app.artist.albums[2].release_year
+        assert app.artist.albums[0].kind == .Single
+        match app.artist.artist {
+            .Some(info) => assert info.name == "Núria Vallès"
+            .None => assert false
+        }
+        assert !app.artist.followed
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 40u64
+
+        deliver(mut app, desktop.Msg.Artist(Msg.ToggleFollow))
+        assert app.artist.followed
+        assert !app.artist.follow_pending
+
+        let first_album = app.artist.albums[0].uri.clone()
+        deliver(mut app, desktop.Msg.Artist(Msg.OpenAlbum(0u64)))
+        assert app.collection.kind == .Album
+        match app.nav.current {
+            .Album { uri } => assert uri == first_album
+            _ => assert false
+        }
+
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: ar1.clone() })))
+        assert app.artist.followed
+        deliver(mut app, desktop.Msg.Artist(Msg.ToggleFollow))
+        assert !app.artist.followed
+        assert !app.artist.follow_pending
+    }
+}

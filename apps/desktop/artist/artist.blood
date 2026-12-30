@@ -1,46 +1,575 @@
-/// Artist: the artist's albums and singles. An empty state until they are drawn here.
+/// Artist: the artist's albums and singles with a Follow button. There is no top-tracks
+/// endpoint, so the page only lists releases.
 namespace desktop.artist
 
-/// Artist's state.
+/// Releases asked for per page.
+pub const PAGE_SIZE: u64 = 30
+
+/// Rows beyond the last loaded release that start the next page request.
+pub const LOAD_AHEAD_ROWS: u64 = 4
+
+/// Extra rows the virtual list realizes above and below the viewport, in points.
+pub const LIST_OVERSCAN: f32 = 96.0
+
+/// Height of one release row: 36 pt cover plus padding.
+pub const ROW_H: f32 = 56.0
+
+const HEADER_H: f32 = 204.0
+const FOOTER_H: f32 = 40.0
+const MAX_ART: u64 = 96
+
+/// The four states of the page.
 @derive(Eq, Show)
+pub enum LoadState {
+    Loading
+    Ready
+    Empty
+    Failed { problem: music.Problem }
+}
+
+/// Artist's state.
 pub struct State {
+    pub status: LoadState
     /// The artist this page is showing, once the route names one.
-    pub uri: Option<music.Uri> = .None
+    pub uri: Option<music.Uri>
+    pub owner: music.OwnerId
+    pub artist: Option<music.Artist>
+    pub albums: Vec<music.Album>
+    pub total: u64
+    pub followed: bool
+    pub follow_pending: bool
+    pub note: str
+    pub list: ui.VList
+    pub list_total: u64
+    pub need_end: u64
+    pub view_h: f32
+    meta_req: Option<music.RequestId>,
+    page_req: Option<music.RequestId>,
+    follow_req: Option<music.RequestId>,
+    art: CoverCache,
 }
 
 /// Artist's messages.
-@derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
-    Reload
+    Scrolled(f32)
+    LoadMore
+    Retry
+    ToggleFollow
+    OpenAlbum(u64)
 }
 
 pub fn State.new() -> State {
-    State {}
+    State {
+        status: .Loading
+        uri: .None
+        owner: music.new_owner()
+        artist: .None
+        albums: []
+        total: 0u64
+        followed: false
+        follow_pending: false
+        note: ""
+        list: empty_list(400.0)
+        list_total: 0u64
+        need_end: 0u64
+        view_h: 400.0
+        meta_req: .None
+        page_req: .None
+        follow_req: .None
+        art: CoverCache.new()
+    }
+}
+
+/// Height of the release list at `window_h`.
+pub fn list_height(window_h: f32) -> f32 {
+    let h = desktop.shell.content_h(window_h) - HEADER_H - FOOTER_H
+    if h < 80.0 { 80.0 } else { h }
 }
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = state
-    desktop.shell.draw_empty_page("artist", desktop.text.artist_title(), desktop.text.artist_empty_title(), desktop.text.artist_empty_body(), pal, screen, mut v)
+    let inner_w = desktop.shell.panel_inner_w(screen.win_w)
+    let row_w = desktop.shell.content_w(screen.win_w) - design.SPACE_2 * 2.0
+    let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let note_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.col("artist", ui.Box.fill(), |mut v| {
+        if state.artist is .None {
+            match state.status {
+                .Failed { problem } => {
+                    design.error_state(mut v, "artist_failed", design.ErrorState {
+                        title: desktop.text.artist_failed_title()
+                        body: desktop.text.problem_line(problem)
+                        retry_label: desktop.text.artist_retry()
+                    }, pal, .Some(desktop.Msg.Artist(Msg.Retry)))
+                }
+                _ => draw_skeleton(pal, mut v)
+            }
+        } else {
+            draw_header(state, pal, mut v)
+            v.col("artist_body", ui.Box.fill(), |mut v| {
+                match state.status {
+                    .Loading => {
+                        v.col("loading", ui.Box.fill(), |mut v| {
+                            design.skeleton_lines(mut v, "artist_loading", 6, design.SKELETON_LINE_H, design.SPACE_4, pal)
+                        })
+                    }
+                    .Empty => {
+                        design.empty_state(mut v, "artist_empty", design.EmptyState {
+                            icon: .Some(.Album)
+                            title: desktop.text.artist_no_albums_title()
+                            body: desktop.text.artist_no_albums_body()
+                        }, pal, .None)
+                    }
+                    .Failed { problem } => {
+                        design.error_state(mut v, "artist_failed", design.ErrorState {
+                            title: desktop.text.artist_failed_title()
+                            body: desktop.text.problem_line(problem)
+                            retry_label: desktop.text.artist_retry()
+                        }, pal, .Some(desktop.Msg.Artist(Msg.Retry)))
+                    }
+                    .Ready => {
+                        draw_list(state, pal, inner_w, row_w, mut v)
+                    }
+                }
+                if state.note.len() > 0u64 {
+                    v.row("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
+                        v.text("text", state.note, note_style)
+                    })
+                }
+                if state.status is .Ready && state.albums.len() < state.total {
+                    v.row("footer", ui.Box { w: .Fill, h: .Fixed { pt: FOOTER_H }, align: .Center, justify: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
+                        let pending = state.page_req is .Some(_)
+                        design.button(mut v, "load_more", desktop.text.library_load_more(), design.ButtonSpec { kind: .Secondary, size: .Sm, disabled: pending }, pal, desktop.Msg.Artist(Msg.LoadMore))
+                    })
+                }
+            })
+        }
+        let _ = body_style
+    })
+}
+
+priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("artist_skeleton", ui.Box.fill(), |mut v| {
+        v.row("header_skel", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
+            design.skeleton(mut v, "cover", .Fixed { pt: design.ARTWORK_HEADER_SIZE }, .Fixed { pt: design.ARTWORK_HEADER_SIZE }, design.ARTWORK_RADIUS_LG, pal)
+            v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
+                design.skeleton(mut v, "name", .Fixed { pt: 220.0 }, .Fixed { pt: 28.0 }, design.SKELETON_RADIUS, pal)
+                design.skeleton(mut v, "meta", .Fixed { pt: 140.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+                design.skeleton(mut v, "button", .Fixed { pt: 100.0 }, .Fixed { pt: design.BUTTON_H_MD }, design.RADIUS_MD, pal)
+            })
+        })
+        v.col("rows_skel", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_3, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
+            for i in 0..5u64 {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3 }, |mut v| {
+                    design.skeleton(mut v, "cover", .Fixed { pt: design.ARTWORK_ROW_SIZE }, .Fixed { pt: design.ARTWORK_ROW_SIZE }, design.ARTWORK_RADIUS_SM, pal)
+                    v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
+                        design.skeleton(mut v, "title", .Fill, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+                        design.skeleton(mut v, "sub", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+                    })
+                })
+            }
+        })
+    })
+}
+
+priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let artist = match state.artist {
+        .Some(a) => a.clone()
+        .None => return
+    }
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let meta_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let art_url = artwork_url(artist.artwork, 320u64)
+    let image = state.art.image_for_url(art_url)
+    v.col("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: design.SPACE_3 } }, |mut v| {
+        v.row("header_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP }, |mut v| {
+            design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image, label: "" }, pal)
+            v.col("text", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
+                v.text("name", artist.name, title_style)
+                v.describe_heading()
+                v.text("followers", desktop.text.library_meta_followers(artist.followers), meta_style)
+                v.row("follow_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                    let label = if state.followed { desktop.text.artist_unfollow() } else { desktop.text.artist_follow() }
+                    let kind: design.ButtonKind = if state.followed { .Secondary } else { .Primary }
+                    design.button(mut v, "follow", label, design.ButtonSpec { kind: kind, size: .Sm, disabled: state.follow_pending }, pal, desktop.Msg.Artist(Msg.ToggleFollow))
+                })
+            })
+        })
+    })
+}
+
+priv fn draw_list(state: State, pal: design.Palette, inner_w: f32, row_w: f32, mut v: ui.View<desktop.Msg>) {
+    let at = state.list.shown()
+    let rows_open = v.open_list("artist_albums", ui.Box.fill(), at)
+    for i in at.first..at.end {
+        if i < state.albums.len() {
+            draw_album_row(state, i, pal, inner_w, row_w, mut v)
+        } else {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H } }, |mut _v| {})
+        }
+    }
+    v.end(move rows_open)
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Artist(Msg.Scrolled(dy)))
+        _ => ui.Reply.Pass
+    } })
+}
+
+priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32, row_w: f32, mut v: ui.View<desktop.Msg>) {
+    let _ = inner_w
+    let album = state.albums[raw]
+    let art_url = artwork_url(album.artwork, 64u64)
+    let image = state.art.image_for_url(art_url)
+    let row_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(pal.hover)
+        pressed_bg: .Some(pal.raised_strong)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SPACE_2, 0.0)
+    })
+    let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
+    let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
+    let text_w = if row_w > 80.0 { row_w - 80.0 } else { 80.0 }
+    let title = design.fit_text(mut v, album.name, title_font, text_w)
+    let sub_text = desktop.text.artist_album_meta(album.kind, album.release_year)
+    let sub = design.fit_text(mut v, sub_text, sub_font, text_w)
+    v.row_ix(raw, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
+        v.on_click(desktop.Msg.Artist(Msg.OpenAlbum(raw)))
+        v.describe_label(album.name)
+        design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
+        v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
+            v.text_box("title", title, .Fill, .Hug, title_st)
+            v.text_box("sub", sub, .Fill, .Hug, sub_st)
+        })
+    })
 }
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
-    let _ = ctx
-    let _ = cmds
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Catalog, music.ArtworkStore } {
     match msg {
         .Page(page) => match page {
-            .Entered { route, .. } => match route {
-                .Artist { uri } => state.uri = .Some(uri)
-                _ => {}
+            .Entered { owner, route } => match route {
+                .Artist { uri } => desktop.shell.Outcome.requested(enter(mut state, uri, owner, ctx)),
+                _ => desktop.shell.Outcome.none()
             }
-            .Left => {}
-            .Resized => {}
-            .Answer(_) => {}
-            .Image(_) => {}
+            .Left => {
+                state.meta_req = .None
+                state.page_req = .None
+                state.follow_req = .None
+                state.follow_pending = false
+                desktop.shell.Outcome.none()
+            }
+            .Resized => {
+                resize(mut state, ctx)
+                desktop.shell.Outcome.none()
+            }
+            .Answer(answer) => match answer {
+                .Catalog(ev) => desktop.shell.Outcome.requested(receive_catalog(mut state, move ev, ctx)),
+                .ArtworkStore(ev) => {
+                    match ev {
+                        .Ready { request, url, outcome } => match outcome {
+                            .Ok(_) => {}
+                            .Err(_) => {
+                                let _ = state.art.reject(request, url)
+                            }
+                        }
+                        _ => {}
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                _ => desktop.shell.Outcome.none()
+            }
+            .Image(ready) => {
+                let _ = state.art.receive_image(ready.request, ready.image)
+                desktop.shell.Outcome.none()
+            }
         }
-        .Reload => {}
+        .Scrolled(dy) => {
+            let _ = state.list.scroll_by(dy)
+            let at = state.list.shown()
+            state.need_end = at.end
+            let n1 = ensure_visible_art(mut state, ctx)
+            let n2 = load_more(mut state, ctx)
+            desktop.shell.Outcome.requested(n1 + n2)
+        }
+        .LoadMore => desktop.shell.Outcome.requested(load_more(mut state, ctx)),
+        .Retry => desktop.shell.Outcome.requested(retry(mut state, ctx)),
+        .ToggleFollow => desktop.shell.Outcome.requested(toggle_follow(mut state, ctx)),
+        .OpenAlbum(ix) => {
+            if ix < state.albums.len() {
+                let uri = state.albums[ix].uri.clone()
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri })))
+            }
+            desktop.shell.Outcome.none()
+        }
     }
-    desktop.shell.Outcome.none()
+}
+
+priv fn enter(mut state: State, uri: music.Uri, owner: music.OwnerId, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
+    state.owner = owner
+    state.uri = .Some(uri.clone())
+    state.artist = .None
+    state.albums.clear()
+    state.total = 0u64
+    state.followed = false
+    state.follow_pending = false
+    state.note = ""
+    state.status = .Loading
+    state.need_end = 0u64
+    state.view_h = list_height(ctx.window_h)
+    state.list = empty_list(state.view_h)
+    state.list_total = 0u64
+    state.meta_req = .None
+    state.page_req = .None
+    state.follow_req = .None
+    state.art.clear()
+    let meta = music.Catalog.artist(owner, uri)
+    let page = music.Catalog.artist_albums(owner, uri, music.PageCursor { offset: 0u64, limit: PAGE_SIZE })
+    state.meta_req = .Some(meta)
+    state.page_req = .Some(page)
+    2u64
+}
+
+priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
+    match ev {
+        .Artist { request, outcome } => {
+            if state.meta_req != .Some(request) { return 0u64 }
+            state.meta_req = .None
+            match outcome {
+                .Ok(info) => {
+                    let url = artwork_url(info.artwork, 320u64)
+                    let owner = state.owner
+                    state.followed = info.followed
+                    state.artist = .Some(info)
+                    if state.status is .Loading && state.page_req is .None {
+                        state.status = .Ready
+                    }
+                    if url.len() > 0u64 {
+                        if state.art.request(owner, url, 320u64) { return 1u64 }
+                    }
+                    0u64
+                }
+                .Err(problem) => {
+                    state.status = .Failed { problem }
+                    state.page_req = .None
+                    0u64
+                }
+            }
+        }
+        .ArtistAlbums { request, outcome } => {
+            if state.page_req != .Some(request) { return 0u64 }
+            state.page_req = .None
+            match outcome {
+                .Ok(page) => {
+                    let total = page.total
+                    for item in move page.items { state.albums.push(item) }
+                    state.total = total
+                    if total == 0u64 {
+                        state.status = .Empty
+                    } else {
+                        state.status = .Ready
+                    }
+                    state.note = ""
+                    rebuild_list(mut state, true)
+                    ensure_visible_art(mut state, ctx)
+                }
+                .Err(problem) => {
+                    if state.albums.is_empty() {
+                        state.status = .Failed { problem }
+                    } else {
+                        state.note = desktop.text.problem_line(problem)
+                    }
+                    0u64
+                }
+            }
+        }
+        .ArtistFollowed { request, followed, outcome, .. } => {
+            if state.follow_req != .Some(request) { return 0u64 }
+            state.follow_req = .None
+            state.follow_pending = false
+            match outcome {
+                .Ok(_) => {
+                    state.followed = followed
+                    state.note = ""
+                }
+                .Err(problem) => {
+                    state.followed = !followed
+                    state.note = desktop.text.problem_line(problem)
+                }
+            }
+            0u64
+        }
+        _ => 0u64
+    }
+}
+
+priv fn toggle_follow(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
+    if state.artist is .None || state.follow_pending { return 0u64 }
+    let uri = match state.uri { .Some(u) => u.clone(), .None => return 0u64 }
+    let desired = !state.followed
+    state.followed = desired
+    state.follow_pending = true
+    let req = music.Catalog.set_artist_followed(ctx.owner, uri, desired)
+    state.follow_req = .Some(req)
+    1u64
+}
+
+priv fn retry(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
+    if state.meta_req is .Some(_) || state.page_req is .Some(_) { return 0u64 }
+    let uri = match state.uri { .Some(u) => u.clone(), .None => return 0u64 }
+    let owner = ctx.owner
+    if state.artist is .None {
+        state.status = .Loading
+        state.albums.clear()
+        state.total = 0u64
+        rebuild_list(mut state, false)
+        state.meta_req = .Some(music.Catalog.artist(owner, uri))
+        state.page_req = .Some(music.Catalog.artist_albums(owner, uri, music.PageCursor { offset: 0u64, limit: PAGE_SIZE }))
+        return 2u64
+    }
+    state.status = .Loading
+    let cursor = music.PageCursor { offset: state.albums.len(), limit: PAGE_SIZE }
+    state.page_req = .Some(music.Catalog.artist_albums(owner, uri, cursor))
+    1u64
+}
+
+priv fn load_more(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
+    if !(state.status is .Ready) { return 0u64 }
+    if state.page_req is .Some(_) { return 0u64 }
+    if state.albums.len() >= state.total { return 0u64 }
+    let visible_end = state.need_end
+    if visible_end + LOAD_AHEAD_ROWS < state.albums.len() { return 0u64 }
+    let uri = match state.uri { .Some(u) => u.clone(), .None => return 0u64 }
+    let cursor = music.PageCursor { offset: state.albums.len(), limit: PAGE_SIZE }
+    state.page_req = .Some(music.Catalog.artist_albums(ctx.owner, uri, cursor))
+    1u64
+}
+
+priv fn rebuild_list(mut state: State, keep_offset: bool) {
+    let old = state.list.offset()
+    state.list = build_list(state.albums.len(), state.view_h)
+    state.list_total = state.albums.len()
+    if keep_offset { let _ = state.list.scroll_to(old) }
+    let at = state.list.shown()
+    state.need_end = at.end
+}
+
+priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
+    state.view_h = list_height(ctx.window_h)
+    rebuild_list(mut state, true)
+}
+
+priv fn build_list(total: u64, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(ROW_H))
+    let heads: Vec<bool> = Vec.filled<bool>(total, false)
+    ui.VList.from(total, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv fn empty_list(view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    ui.VList.from(0u64, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv fn artwork_url(a: music.Artwork, want: u64) -> str {
+    match a.image_for(want) {
+        .Some(img) => img.url
+        .None => ""
+    }
+}
+
+priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
+    let _ = ctx
+    let at = state.list.shown()
+    let owner = state.owner
+    let n: u64 = 0u64
+    let i = at.first
+    while i < at.end && i < state.albums.len() {
+        let url = artwork_url(state.albums[i].artwork, 64u64)
+        if url.len() > 0u64 {
+            if state.art.request(owner, url, 64u64) { n += 1u64 }
+        }
+        i += 1u64
+    }
+    n
+}
+
+pub struct CoverCache {
+    urls: Vec<str> = []
+    images: Vec<ui.ImageId> = []
+    failed: Vec<str> = []
+    pending_req: Vec<music.RequestId> = []
+    pending_url: Vec<str> = []
+}
+
+pub fn CoverCache.new() -> CoverCache {
+    CoverCache {}
+}
+
+pub fn CoverCache.clear(mut c: CoverCache) {
+    c.urls.clear()
+    c.images.clear()
+    c.failed.clear()
+    c.pending_req.clear()
+    c.pending_url.clear()
+}
+
+priv fn CoverCache.has(mut c: CoverCache, url: str) -> bool {
+    for u in c.urls { if u == url { return true } }
+    for u in c.failed { if u == url { return true } }
+    for u in c.pending_url { if u == url { return true } }
+    false
+}
+
+priv fn CoverCache.request(mut c: CoverCache, owner: music.OwnerId, url: str, want_px: u64) -> bool needs { music.ArtworkStore } {
+    if url.len() == 0u64 { return false }
+    if c.has(url) { return false }
+    if c.urls.len() + c.failed.len() + c.pending_url.len() >= MAX_ART { return false }
+    let req = music.ArtworkStore.get(owner, url, want_px)
+    c.pending_req.push(req)
+    c.pending_url.push(url.clone())
+    true
+}
+
+pub fn CoverCache.image_for_url(c: CoverCache, url: str) -> Option<ui.ImageId> {
+    if url.len() == 0u64 { return .None }
+    for i in 0..c.urls.len() {
+        if c.urls[i] == url { return .Some(c.images[i]) }
+    }
+    .None
+}
+
+pub fn CoverCache.reject(mut c: CoverCache, request: music.RequestId, url: str) -> bool {
+    let found = for i in 0..c.pending_req.len() {
+        if c.pending_req[i] == request {
+            let _ = c.pending_req.try_remove(i)
+            let _ = c.pending_url.try_remove(i)
+            break true
+        }
+    } else { false }
+    if found && c.failed.len() < MAX_ART && url.len() > 0u64 {
+        let seen = false
+        for u in c.failed { if u == url { seen = true } }
+        if !seen { c.failed.push(url.clone()) }
+    }
+    found
+}
+
+pub fn CoverCache.receive_image(mut c: CoverCache, request: music.RequestId, image: ui.ImageId) -> bool {
+    for i in 0..c.pending_req.len() {
+        if c.pending_req[i] == request {
+            let url = c.pending_url[i].clone()
+            let _ = c.pending_req.try_remove(i)
+            let _ = c.pending_url.try_remove(i)
+            if c.urls.len() < MAX_ART {
+                c.urls.push(url)
+                c.images.push(image)
+            }
+            return true
+        }
+    }
+    false
 }
