@@ -1,0 +1,578 @@
+/// Pure update rules: semantic version ordering, the manifest and release feed parsers, the
+/// GitHub release URL allowlist, signature decoding and `update.json` validation. Nothing here
+/// touches the network, the disk or the clock.
+namespace desktop.updates
+
+/// Largest installer the updater will download, 64 MiB.
+pub const MAX_INSTALLER_BYTES: u64 = 64u64 * 1024u64 * 1024u64
+
+/// Largest release feed, manifest and signature bodies accepted from GitHub.
+pub const MAX_RELEASES_BYTES: u64 = 512u64 * 1024u64
+pub const MAX_MANIFEST_BYTES: u64 = 64u64 * 1024u64
+pub const MAX_SIGNATURE_BYTES: u64 = 4u64 * 1024u64
+
+/// Minimum time between automatic checks, one day in milliseconds.
+pub const CHECK_INTERVAL_MS: u64 = 24u64 * 60u64 * 60u64 * 1000u64
+
+/// Time limits passed to `music.Http`.
+pub const RELEASES_TIMEOUT_MS: u64 = 15_000u64
+pub const INSTALLER_TIMEOUT_MS: u64 = 120_000u64
+
+/// Release assets carrying the signed manifest and its signature.
+pub const MANIFEST_ASSET: str = "update.json"
+pub const SIGNATURE_ASSET: str = "update.json.sig"
+
+/// A parsed semantic version: major, minor, patch and an optional prerelease string.
+@derive(Eq, Show)
+pub struct Semver {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub pre: str
+    pub has_pre: bool
+}
+
+/// A signed `update.json` manifest that passed parsing and URL validation.
+@derive(Eq, Show)
+pub struct UpdateManifest {
+    pub version: str
+    pub installer_url: str
+    pub sha256: str
+    /// Declared installer size, or 0 when the manifest omits it.
+    pub size_bytes: u64
+    pub min_version: str
+    pub notes: str
+}
+
+/// A published release with both update assets, taken from the GitHub releases feed.
+@derive(Eq, Show)
+pub struct ReleaseCandidate {
+    pub tag: str
+    pub published_at: str
+    pub manifest_url: str
+    pub signature_url: str
+}
+
+/// The GitHub release download prefix for the repository in `product.RELEASES_URL`, or `""` when
+/// the product URL is not a GitHub API releases URL.
+priv fn release_download_prefix() -> str {
+    let api = "https://api.github.com/repos/"
+    let suffix = "/releases"
+    let url = music.product.RELEASES_URL
+    if !url.starts_with(api) || !url.ends_with(suffix) { return "" }
+    let start = api.len()
+    let end = url.len()
+    if end <= start + suffix.len() { return "" }
+    let repo = url[start .. end - suffix.len()]
+    if repo.contains("/") == false || repo.contains("..") { return "" }
+    "https://github.com/${repo}/releases/download/"
+}
+
+/// True when `url` is an https download from this repository's GitHub releases path. Only
+/// lowercase-safe ASCII asset names are accepted; schemes, hosts, ports, queries, fragments and
+/// parent segments cannot pass.
+priv fn url_allowed(url: str) -> bool {
+    let prefix = release_download_prefix()
+    if prefix.len() == 0u64 || url.len() == 0u64 || url.len() > 512u64 { return false }
+    if !url.starts_with(prefix) { return false }
+    let rest = url[prefix.len() ..]
+    if rest.len() < 3u64 || rest.ends_with("/") || rest.contains("..") || rest.contains("//") { return false }
+    let slash = false
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~' || b == '/'
+        if !ok { return false }
+        if b == '/' { slash = true }
+    }
+    slash
+}
+
+priv fn ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn parse_semver_number(s: str, start: u64, end: u64) -> Option<u64> {
+    if end <= start { return .None }
+    if end - start > 1u64 && s.byte(start) == '0' { return .None }
+    let value = 0u64
+    for i in start..end {
+        let b = s.byte(i)
+        if !ascii_digit(b) { return .None }
+        let d = (b - '0').to_u64()
+        if value > (u64.MAX - d) / 10u64 { return .None }
+        value = value * 10u64 + d
+    }
+    .Some(value)
+}
+
+priv fn valid_ident_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+/// Parses `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` with the SemVer rules the updater needs.
+/// Build metadata is validated and ignored in ordering; a prerelease is kept for comparison.
+priv fn parse_semver(text: str) -> Option<Semver> {
+    if text.len() == 0u64 || text.len() > 64u64 { return .None }
+    let base_end = text.len()
+    let plus = find_from(text, "+", 0u64)
+    if plus is .Some(at) {
+        if at + 1u64 >= text.len() { return .None }
+        let segment_len = 0u64
+        for i in at + 1u64..text.len() {
+            let b = text.byte(i)
+            if b == '.' {
+                if segment_len == 0u64 { return .None }
+                segment_len = 0u64
+            } else if valid_ident_char(b) {
+                segment_len += 1u64
+            } else {
+                return .None
+            }
+        }
+        if segment_len == 0u64 { return .None }
+        base_end = at
+    }
+    let minus = find_from(text, "-", 0u64)
+    let core_end = if minus is .Some(at) && at < base_end { at } else { base_end }
+    let pre = if minus is .Some(at) && at < base_end {
+        if at + 1u64 >= base_end { return .None }
+        let segment_len = 0u64
+        let numeric = true
+        let seg_numeric = true
+        let first_char = text.byte(at + 1u64)
+        let seg_start = at + 1u64
+        for i in at + 1u64..base_end {
+            let b = text.byte(i)
+            if b == '.' {
+                if segment_len == 0u64 { return .None }
+                if !numeric && seg_numeric { return .None }
+                segment_len = 0u64
+                seg_numeric = true
+            } else if valid_ident_char(b) {
+                if b < '0' || b > '9' { seg_numeric = false }
+                segment_len += 1u64
+            } else {
+                return .None
+            }
+        }
+        if segment_len == 0u64 { return .None }
+        let _ = first_char
+        let _ = seg_start
+        text[minus_at(minus) + 1u64 .. base_end].clone()
+    } else {
+        ""
+    }
+    // Leading zeroes are not allowed on numeric prerelease identifiers.
+    if pre.len() > 0u64 {
+        let seg_start = 0u64
+        for i in 0..pre.len() + 1u64 {
+            let end = i == pre.len() || pre.byte(i) == '.'
+            if end {
+                let seg_len = i - seg_start
+                let all_digits = seg_len > 0u64
+                if all_digits {
+                    for j in seg_start..i {
+                        if !ascii_digit(pre.byte(j)) { all_digits = false }
+                    }
+                }
+                if all_digits && seg_len > 1u64 && pre.byte(seg_start) == '0' { return .None }
+                seg_start = i + 1u64
+            }
+        }
+    }
+    let dot1 = find_from(text, ".", 0u64)
+    let .Some(d1) = dot1 else { return .None }
+    if d1 >= core_end { return .None }
+    let dot2 = find_from(text, ".", d1 + 1u64)
+    let .Some(d2) = dot2 else { return .None }
+    if d2 >= core_end { return .None }
+    if find_from(text, ".", d2 + 1u64) is .Some(at) && at < core_end { return .None }
+    let major = match parse_semver_number(text, 0u64, d1) {
+        .Some(v) => v
+        .None => return .None
+    }
+    let minor = match parse_semver_number(text, d1 + 1u64, d2) {
+        .Some(v) => v
+        .None => return .None
+    }
+    let patch = match parse_semver_number(text, d2 + 1u64, core_end) {
+        .Some(v) => v
+        .None => return .None
+    }
+    let has_pre = pre.len() > 0u64
+    .Some(Semver { major, minor, patch, pre, has_pre })
+}
+
+priv fn minus_at(v: Option<u64>) -> u64 {
+    match v {
+        .Some(x) => x
+        .None => 0u64
+    }
+}
+
+/// Finds `needle` in `text` starting at `from`, or `.None`.
+priv fn find_from(text: str, needle: str, from: u64) -> Option<u64> {
+    if needle.len() == 0u64 || from + needle.len() > text.len() { return .None }
+    let last = text.len() - needle.len()
+    let i = from
+    while i <= last {
+        let same = true
+        for k in 0..needle.len() {
+            if text.byte(i + k) != needle.byte(k) {
+                same = false
+                break
+            }
+        }
+        if same { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn cmp_u64(a: u64, b: u64) -> i32 {
+    if a < b { -1i32 } else if a > b { 1i32 } else { 0i32 }
+}
+
+priv fn cmp_pre_ident(a: str, b: str) -> i32 {
+    let a_num = a.len() > 0u64
+    for i in 0..a.len() {
+        if !ascii_digit(a.byte(i)) { a_num = false }
+    }
+    let b_num = b.len() > 0u64
+    for i in 0..b.len() {
+        if !ascii_digit(b.byte(i)) { b_num = false }
+    }
+    if a_num && b_num {
+        if a.len() < b.len() { return -1i32 }
+        if a.len() > b.len() { return 1i32 }
+    } else if a_num {
+        return -1i32
+    } else if b_num {
+        return 1i32
+    }
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        if ca < cb { return -1i32 }
+        if ca > cb { return 1i32 }
+    }
+    cmp_u64(a.len(), b.len())
+}
+
+priv fn cmp_prerelease(a: Semver, b: Semver) -> i32 {
+    if !a.has_pre && !b.has_pre { return 0i32 }
+    if !a.has_pre { return 1i32 }
+    if !b.has_pre { return -1i32 }
+    let ai = 0u64
+    let bi = 0u64
+    let while_check = true
+    while while_check {
+        let a_end = match find_from(a.pre, ".", ai) {
+            .Some(at) => at
+            .None => a.pre.len()
+        }
+        let b_end = match find_from(b.pre, ".", bi) {
+            .Some(at) => at
+            .None => b.pre.len()
+        }
+        if ai >= a.pre.len() && bi >= b.pre.len() { return 0i32 }
+        if ai >= a.pre.len() { return -1i32 }
+        if bi >= b.pre.len() { return 1i32 }
+        let c = cmp_pre_ident(a.pre[ai .. a_end], b.pre[bi .. b_end])
+        if c != 0i32 { return c }
+        if a_end >= a.pre.len() && b_end >= b.pre.len() { return 0i32 }
+        if a_end >= a.pre.len() { return -1i32 }
+        if b_end >= b.pre.len() { return 1i32 }
+        ai = a_end + 1u64
+        bi = b_end + 1u64
+    }
+    0i32
+}
+
+/// Orders two parsed versions: negative when `a < b`, zero when equal, positive when `a > b`.
+priv fn compare_semver(a: Semver, b: Semver) -> i32 {
+    let major = cmp_u64(a.major, b.major)
+    if major != 0i32 { return major }
+    let minor = cmp_u64(a.minor, b.minor)
+    if minor != 0i32 { return minor }
+    let patch = cmp_u64(a.patch, b.patch)
+    if patch != 0i32 { return patch }
+    cmp_prerelease(a, b)
+}
+
+/// Compares two version strings. `.None` when either is not a valid semantic version.
+priv fn compare_versions(a: str, b: str) -> Option<i32> {
+    let left = match parse_semver(a) {
+        .Some(v) => v
+        .None => return .None
+    }
+    let right = match parse_semver(b) {
+        .Some(v) => v
+        .None => return .None
+    }
+    .Some(compare_semver(left, right))
+}
+
+/// True when `candidate` is a valid semantic version strictly newer than `current`.
+priv fn is_newer_version(candidate: str, current: str) -> bool {
+    match compare_versions(candidate, current) {
+        .Some(c) => c > 0i32
+        .None => false
+    }
+}
+
+/// Lowercase hex for a 32-byte digest.
+priv fn sha256_hex(digest: [u8; 32]) -> str {
+    std.enc.hex_str(digest)
+}
+
+/// Validates a manifest sha256 string as 64 hex digits and returns it in lowercase.
+priv fn normalize_sha256(text: str) -> Option<str> {
+    if text.len() != 64u64 { return .None }
+    let clean = std.text.ascii_lower_str(text)
+    for i in 0..clean.len() {
+        let b = clean.byte(i)
+        let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+        if !hex { return .None }
+    }
+    .Some(clean)
+}
+
+priv fn is_hex_byte(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// Decodes `update.json.sig`: hex (128 chars) or standard base64 of the 64-byte raw IEEE P1363
+/// signature. Surrounding whitespace is ignored. Anything else is rejected.
+priv fn decode_signature(text: str) -> Option<Vec<u8>> {
+    let clean = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { continue }
+        clean.push_scalar(b.to_u32())
+    }
+    if clean.len() == 0u64 || clean.len() > 1024u64 { return .None }
+    let bytes: Vec<u8> = []
+    if clean.len() == 128u64 {
+        let hex = true
+        for i in 0..clean.len() {
+            if !is_hex_byte(clean.byte(i)) { hex = false }
+        }
+        if hex {
+            match try std.enc.hex_decode_vec(clean) {
+                .Ok(out) => bytes = out
+                .Err(_) => return .None
+            }
+            if bytes.len() == 64u64 { return .Some(bytes) }
+            return .None
+        }
+    }
+    let input = std.bytes.of_str(clean)
+    match try std.enc.base64_decode_vec(input.view_of(), .Standard) {
+        .Ok(out) => return if out.len() == 64u64 { .Some(out) } else { .None }
+        .Err(_) => ()
+    }
+    match try std.enc.base64_decode_vec(input.view_of(), .StandardNoPad) {
+        .Ok(out) => return if out.len() == 64u64 { .Some(out) } else { .None }
+        .Err(_) => .None
+    }
+}
+
+priv fn root_cursor(bytes: [u8]) -> Option<std.json.Cursor> {
+    let c = std.json.Cursor.new(bytes)
+    let good: bool = try {
+        let raw: [u8] = c.raw()?
+        let _ = raw
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    if good { .Some(c) } else { .None }
+}
+
+priv fn j_str(c: std.json.Cursor, key: str) -> Option<str> {
+    let got: Option<str> = try {
+        c.opt_str(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_bool(c: std.json.Cursor, key: str) -> Option<bool> {
+    let got: Option<bool> = try {
+        c.opt_bool(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_u64(c: std.json.Cursor, key: str) -> Option<u64> {
+    let got: Option<u64> = try {
+        c.opt_u64(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_key(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    let got: Option<std.json.Cursor> = try {
+        c.opt_field(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_next(mut c: std.json.Cursor) -> Option<std.json.Cursor> {
+    let got: Option<std.json.Cursor> = try {
+        c.next_elem()?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+/// Parses and validates `update.json` bytes. The signature must already have verified over these
+/// exact bytes before this is called. The version, installer URL, checksum, optional size and
+/// minimum version are all rejected with a short reason when invalid.
+priv fn parse_manifest(bytes: [u8]) -> Result<UpdateManifest, str> {
+    if bytes.len() == 0u64 || bytes.len() > MAX_MANIFEST_BYTES { return .Err("manifest size is invalid") }
+    let c = match root_cursor(bytes) {
+        .Some(v) => v
+        .None => return .Err("manifest is not valid JSON")
+    }
+    let version = match j_str(c, "version") {
+        .Some(v) => v
+        .None => return .Err("manifest version is missing")
+    }
+    if parse_semver(version) is .None { return .Err("manifest version is not a semantic version") }
+    let installer_url = match j_str(c, "installer_url") {
+        .Some(v) => v
+        .None => return .Err("manifest installer_url is missing")
+    }
+    if !url_allowed(installer_url) { return .Err("manifest installer_url is not an allowed release URL") }
+    let raw_sha = match j_str(c, "sha256") {
+        .Some(v) => v
+        .None => return .Err("manifest sha256 is missing")
+    }
+    let sha256 = match normalize_sha256(raw_sha) {
+        .Some(v) => v
+        .None => return .Err("manifest sha256 is not 64 hex digits")
+    }
+    let size_bytes = 0u64
+    if j_key(c, "size_bytes") is .Some(field) {
+        let parsed: Option<u64> = try {
+            .Some(field.as_u64()?)
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        match parsed {
+            .Some(n) => {
+                if n == 0u64 || n > MAX_INSTALLER_BYTES { return .Err("manifest size_bytes is out of range") }
+                size_bytes = n
+            }
+            .None => return .Err("manifest size_bytes is not an unsigned integer")
+        }
+    }
+    let min_version = ""
+    if j_key(c, "minimum_version") is .Some(field) {
+        let parsed: Option<str> = try {
+            .Some(field.as_str()?)
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        let got = match parsed {
+            .Some(v) => v
+            .None => return .Err("manifest minimum_version is not a string")
+        }
+        if got.len() > 0u64 {
+            if parse_semver(got) is .None { return .Err("manifest minimum_version is not a semantic version") }
+            min_version = got
+        }
+    }
+    let notes = match j_str(c, "notes") {
+        .Some(v) => {
+            if v.len() > 4000u64 { return .Err("manifest notes are too long") }
+            v
+        }
+        .None => ""
+    }
+    .Ok(UpdateManifest { version, installer_url, sha256, size_bytes, min_version, notes })
+}
+
+/// Picks the newest published release that is neither a draft nor a prerelease and carries both
+/// `update.json` and `update.json.sig` assets under this repository's release URL.
+priv fn pick_release(bytes: [u8]) -> Result<Option<ReleaseCandidate>, str> {
+    if bytes.len() == 0u64 || bytes.len() > MAX_RELEASES_BYTES { return .Err("release feed size is invalid") }
+    let root = match root_cursor(bytes) {
+        .Some(v) => v
+        .None => return .Err("release feed is not valid JSON")
+    }
+    let arr = root
+    let best: Option<ReleaseCandidate> = .None
+    let count = 0u64
+    let more = true
+    while more && count < 100u64 {
+        let next = j_next(mut arr)
+        match next {
+            .Some(item) => {
+                count += 1u64
+                let draft = j_bool(item, "draft")
+                let prerelease = j_bool(item, "prerelease")
+                if draft is .Some(true) || prerelease is .Some(true) { continue }
+                if draft is .None || prerelease is .None { continue }
+                let published = j_str(item, "published_at") ?? ""
+                let tag = j_str(item, "tag_name") ?? ""
+                if published.len() == 0u64 || published.len() > 40u64 || tag.len() > 64u64 { continue }
+                let manifest_url = ""
+                let signature_url = ""
+                if j_key(item, "assets") is .Some(assets_cursor) {
+                    let assets = assets_cursor
+                    let asset_count = 0u64
+                    let more_assets = true
+                    while more_assets && asset_count < 64u64 {
+                        let asset_next = j_next(mut assets)
+                        match asset_next {
+                            .Some(asset) => {
+                                asset_count += 1u64
+                                let name = j_str(asset, "name") ?? ""
+                                let url = j_str(asset, "browser_download_url") ?? ""
+                                if name == MANIFEST_ASSET { manifest_url = url.clone() }
+                                if name == SIGNATURE_ASSET { signature_url = url.clone() }
+                            }
+                            .None => more_assets = false
+                        }
+                    }
+                }
+                if manifest_url.len() == 0u64 || signature_url.len() == 0u64 { continue }
+                if !url_allowed(manifest_url) || !url_allowed(signature_url) { continue }
+                let candidate = ReleaseCandidate {
+                    tag: tag.clone()
+                    published_at: published.clone()
+                    manifest_url
+                    signature_url
+                }
+                let better = match best {
+                    .Some(current) => published > current.published_at
+                    .None => true
+                }
+                if better { best = .Some(candidate) }
+            }
+            .None => more = false
+        }
+    }
+    let _ = count
+    .Ok(best)
+}
+
+/// True when an update check is due at `now_ms` given the previous check time. A clock that
+/// moved backwards does not make checks repeat.
+priv fn is_check_due(last_checked_ms: u64, now_ms: u64) -> bool {
+    if last_checked_ms == 0u64 { return true }
+    if now_ms < last_checked_ms { return false }
+    now_ms - last_checked_ms >= CHECK_INTERVAL_MS
+}

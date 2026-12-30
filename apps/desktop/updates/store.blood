@@ -1,0 +1,353 @@
+/// Files the updater keeps under `%LOCALAPPDATA%\Bloodify`: the daily check state, the pending
+/// install marker, the probe health marker, the helper result and the staging/backup folders.
+/// Every write is bounded and atomic; every read is bounded and treats damaged files as absent.
+namespace desktop.updates
+
+/// Largest state, marker and result files accepted.
+pub const SMALL_FILE_MAX_BYTES: u64 = 4096u64
+
+/// Shortest and longest accepted updater detail text.
+priv const DETAIL_MAX_BYTES: u64 = 240u64
+
+/// Paths under `%LOCALAPPDATA%\Bloodify`.
+@derive(Eq, Show)
+pub struct UpdatePaths {
+    pub app_dir: str
+    pub updates_dir: str
+    pub staging_dir: str
+    pub backup_dir: str
+    pub state_file: str
+    pub pending_file: str
+    pub healthy_file: str
+    pub result_file: str
+    pub script_file: str
+    pub installer_backup: str
+    pub exe_backup: str
+}
+
+/// Builds every updater path from the app data folder.
+priv fn make_paths(app_dir: str) -> UpdatePaths {
+    let updates = std.path.join(app_dir, "updates")
+    let staging = std.path.join(updates, "staging")
+    let backup = std.path.join(updates, "backup")
+    UpdatePaths {
+        app_dir: app_dir.clone()
+        updates_dir: updates.clone()
+        staging_dir: staging.clone()
+        backup_dir: backup.clone()
+        state_file: std.path.join(app_dir, "updates.json")
+        pending_file: std.path.join(updates, "pending.json")
+        healthy_file: std.path.join(updates, "healthy.json")
+        result_file: std.path.join(updates, "apply-result.json")
+        script_file: std.path.join(updates, "apply-update.ps1")
+        installer_backup: std.path.join(updates, "current-installer.exe")
+        exe_backup: std.path.join(backup, "Bloodify.exe")
+    }
+}
+
+/// Builds paths from `%LOCALAPPDATA%` through `std.sys.state_dir()`.
+priv fn paths_from_env() -> UpdatePaths needs { std.sys.Env } {
+    let base = std.sys.state_dir() ?? "."
+    let app_dir = std.path.join(base, music.product.DATA_DIR_NAME)
+    make_paths(app_dir)
+}
+
+/// The deterministic staging path for a validated version.
+priv fn staged_installer_for(p: UpdatePaths, version: str) -> str {
+    std.path.join(p.staging_dir, "Bloodify-Setup-${version}.exe")
+}
+
+/// Daily check state stored in `updates.json`.
+@derive(std.Json, Eq, Show)
+pub struct SavedState {
+    pub last_checked_ms: u64 = 0
+    pub last_status: str = ""
+    pub available_version: str = ""
+    pub detail: str = ""
+    pub staged_version: str = ""
+}
+
+/// Pending update marker stored in `updates\pending.json`.
+@derive(std.Json, Eq, Show)
+pub struct PendingMarker {
+    pub version: str = ""
+    pub previous_version: str = ""
+    pub installer_path: str = ""
+    pub sha256: str = ""
+    pub size_bytes: u64 = 0
+    pub staged_ms: u64 = 0
+}
+
+/// Probe health marker written by the new app and read by the helper.
+@derive(std.Json, Eq, Show)
+pub struct HealthyMarker {
+    pub version: str = ""
+}
+
+/// Result the apply helper leaves behind, read on the next start.
+@derive(std.Json, Eq, Show)
+pub struct ApplyResult {
+    pub status: str = ""
+    pub version: str = ""
+    pub previous_version: str = ""
+    pub detail: str = ""
+}
+
+pub const RESULT_HEALTHY: str = "healthy"
+pub const RESULT_ROLLED_BACK: str = "rolled_back"
+pub const RESULT_FAILED: str = "failed"
+
+/// Keeps only short strings from files other programs can edit.
+priv fn bounded_text(text: str, max_bytes: u64) -> str {
+    if text.len() > max_bytes { return "" }
+    let ok = true
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { ok = false }
+        if b == 127u8 { ok = false }
+    }
+    if ok { text.clone() } else { "" }
+}
+
+priv fn sanitize_saved(s: SavedState) -> SavedState {
+    SavedState {
+        last_checked_ms: s.last_checked_ms
+        last_status: bounded_text(s.last_status, 32u64)
+        available_version: bounded_text(s.available_version, 32u64)
+        detail: bounded_text(s.detail, DETAIL_MAX_BYTES)
+        staged_version: bounded_text(s.staged_version, 32u64)
+    }
+}
+
+priv fn sanitize_pending(p: PendingMarker) -> PendingMarker {
+    PendingMarker {
+        version: bounded_text(p.version, 32u64)
+        previous_version: bounded_text(p.previous_version, 32u64)
+        installer_path: bounded_text(p.installer_path, 512u64)
+        sha256: bounded_text(p.sha256, 64u64)
+        size_bytes: p.size_bytes
+        staged_ms: p.staged_ms
+    }
+}
+
+priv fn sanitize_result(r: ApplyResult) -> ApplyResult {
+    ApplyResult {
+        status: bounded_text(r.status, 32u64)
+        version: bounded_text(r.version, 32u64)
+        previous_version: bounded_text(r.previous_version, 32u64)
+        detail: bounded_text(r.detail, DETAIL_MAX_BYTES)
+    }
+}
+
+/// Lowercased text for Windows path prefix comparisons.
+priv fn lower_path(path: str) -> str {
+    std.text.ascii_lower_str(path)
+}
+
+/// True when a pending marker is internally valid and its installer sits directly inside this
+/// user's staging folder. The caller still checks the file's size and digest.
+priv fn pending_valid(m: PendingMarker, paths: UpdatePaths) -> bool {
+    if parse_semver(m.version) is .None { return false }
+    if m.previous_version.len() > 0u64 && parse_semver(m.previous_version) is .None { return false }
+    match normalize_sha256(m.sha256) {
+        .Some(normalized) => if normalized != m.sha256 { return false }
+        .None => return false
+    }
+    if m.size_bytes == 0u64 || m.size_bytes > MAX_INSTALLER_BYTES { return false }
+    if m.installer_path.len() == 0u64 || m.installer_path.len() > 512u64 { return false }
+    if m.installer_path.contains("..") || !m.installer_path.ends_with(".exe") { return false }
+    let lower_installer = lower_path(m.installer_path)
+    let lower_staging = lower_path(paths.staging_dir)
+    if !lower_installer.starts_with(lower_staging) { return false }
+    if lower_installer.len() <= lower_staging.len() + 1u64 { return false }
+    let sep = lower_installer.byte(lower_staging.len())
+    let fwd: u8 = '/'
+    let bwd: u8 = '\\'
+    if sep != fwd && sep != bwd { return false }
+    let rest = lower_installer[lower_staging.len() + 1u64 ..]
+    rest.len() > 4u64 && !rest.contains("/") && !rest.contains("\\")
+}
+
+/// True when a result status is one the helper writes.
+priv fn valid_result_status(status: str) -> bool {
+    status == RESULT_HEALTHY || status == RESULT_ROLLED_BACK || status == RESULT_FAILED
+}
+
+priv enum FileData {
+    Missing
+    TooLarge
+    Failed
+    Data(Vec<u8>)
+}
+
+priv fn read_bounded(path: str, max_bytes: u64) -> FileData needs { std.sys.Fs } {
+    match try std.sys.Fs.read_regular_bounded(path, max_bytes) {
+        .Ok(bytes) => .Data(std.bytes.Bytes.into_vec(move bytes))
+        .Err(err) => match err.kind {
+            .NotFound => .Missing
+            .Invalid => .TooLarge
+            _ => .Failed
+        }
+    }
+}
+
+/// Reads a small UTF-8 file, returning `.None` when it is missing, too large, damaged or not text.
+priv fn read_small_text(path: str, max_bytes: u64) -> Option<str> needs { std.sys.Fs } {
+    match read_bounded(path, max_bytes) {
+        .Data(bytes) => match try std.bytes.Bytes.from_vec(move bytes).to_str() {
+            .Ok(text) => .Some(text)
+            .Err(_) => .None
+        }
+        .Missing | .TooLarge | .Failed => .None
+    }
+}
+
+/// Reads bounded raw bytes, or `.None` when missing, oversized or unreadable.
+priv fn read_small_bytes(path: str, max_bytes: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    match read_bounded(path, max_bytes) {
+        .Data(bytes) => .Some(bytes)
+        _ => .None
+    }
+}
+
+/// Creates `path`'s parent folder when needed.
+priv fn ensure_parent(path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match std.path.parent_view(path) {
+        .Some(parent) => {
+            let owned = parent.to_owned()
+            match try std.sys.Fs.make_dir_all(owned) {
+                .Ok(()) => .Ok(())
+                .Err(_) => .Err(music.Problem.Unexpected { detail: "could not create the updater folder" })
+            }
+        }
+        .None => .Ok(())
+    }
+}
+
+/// Replaces `path` atomically with `bytes`.
+priv fn write_atomic(path: str, bytes: [u8]) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match ensure_parent(path) {
+        .Ok(()) => ()
+        .Err(problem) => return .Err(problem)
+    }
+    match try std.sys.Fs.write_atomic(path, bytes) {
+        .Ok(()) => .Ok(())
+        .Err(_) => .Err(music.Problem.Unexpected { detail: "could not write an updater file" })
+    }
+}
+
+/// Replaces a small file with UTF-8 text.
+priv fn write_text_atomic(path: str, text: str, max_bytes: u64) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > max_bytes {
+        return .Err(music.Problem.Unexpected { detail: "updater file would exceed its size limit" })
+    }
+    write_atomic(path, bytes.view_of())
+}
+
+/// Deletes a file, treating an already-missing file as success.
+priv fn remove_file(path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    match try std.sys.Fs.remove(path) {
+        .Ok(()) => .Ok(())
+        .Err(err) => match err.kind {
+            .NotFound => .Ok(())
+            _ => .Err(music.Problem.Unexpected { detail: "could not remove an updater file" })
+        }
+    }
+}
+
+/// Reads `updates.json`. A missing, damaged or oversized file yields empty defaults.
+priv fn read_state_file(path: str) -> SavedState needs { std.sys.Fs } {
+    let text = match read_small_text(path, SMALL_FILE_MAX_BYTES) {
+        .Some(t) => t
+        .None => return SavedState {}
+    }
+    let saved: SavedState = try {
+        std.json.decode<SavedState>(text)?
+    } catch {
+        std.json.Bad { .. } => return SavedState {}
+    }
+    sanitize_saved(saved)
+}
+
+/// Writes `updates.json` atomically.
+priv fn write_state_file(path: str, saved: SavedState) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let clean = sanitize_saved(saved)
+    let text = std.json.encode(clean)
+    write_text_atomic(path, text, SMALL_FILE_MAX_BYTES)
+}
+
+/// Reads and validates `pending.json` against the staging folder. Identity, digest and path shape
+/// are checked; the file itself is checked separately when applying.
+priv fn read_pending(paths: UpdatePaths) -> Option<PendingMarker> needs { std.sys.Fs } {
+    let text = match read_small_text(paths.pending_file, SMALL_FILE_MAX_BYTES) {
+        .Some(t) => t
+        .None => return .None
+    }
+    let raw: PendingMarker = try {
+        std.json.decode<PendingMarker>(text)?
+    } catch {
+        std.json.Bad { .. } => return .None
+    }
+    let marker = sanitize_pending(raw)
+    if !pending_valid(marker, paths) { return .None }
+    .Some(marker)
+}
+
+/// Writes `pending.json` atomically after validating it.
+priv fn write_pending(paths: UpdatePaths, marker: PendingMarker) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let clean = sanitize_pending(marker)
+    if !pending_valid(clean, paths) {
+        return .Err(music.Problem.Unexpected { detail: "pending update marker is invalid" })
+    }
+    let text = std.json.encode(clean)
+    write_text_atomic(paths.pending_file, text, SMALL_FILE_MAX_BYTES)
+}
+
+/// Reads `apply-result.json` when the helper wrote a valid result.
+priv fn read_result(paths: UpdatePaths) -> Option<ApplyResult> needs { std.sys.Fs } {
+    let text = match read_small_text(paths.result_file, SMALL_FILE_MAX_BYTES) {
+        .Some(t) => t
+        .None => return .None
+    }
+    let raw: ApplyResult = try {
+        std.json.decode<ApplyResult>(text)?
+    } catch {
+        std.json.Bad { .. } => return .None
+    }
+    let result = sanitize_result(raw)
+    if !valid_result_status(result.status) || parse_semver(result.version) is .None { return .None }
+    .Some(result)
+}
+
+/// Writes `apply-result.json` atomically (used by tests and recovery paths).
+priv fn write_result(paths: UpdatePaths, result: ApplyResult) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let clean = sanitize_result(result)
+    let text = std.json.encode(clean)
+    write_text_atomic(paths.result_file, text, SMALL_FILE_MAX_BYTES)
+}
+
+/// Writes the health marker the probe and helper use.
+priv fn write_healthy(paths: UpdatePaths, version: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    if parse_semver(version) is .None {
+        return .Err(music.Problem.Unexpected { detail: "healthy marker version is invalid" })
+    }
+    let marker = HealthyMarker { version: version.clone() }
+    let text = std.json.encode(marker)
+    write_text_atomic(paths.healthy_file, text, SMALL_FILE_MAX_BYTES)
+}
+
+/// Reads the health marker, if present and valid.
+priv fn read_healthy(paths: UpdatePaths) -> Option<HealthyMarker> needs { std.sys.Fs } {
+    let text = match read_small_text(paths.healthy_file, SMALL_FILE_MAX_BYTES) {
+        .Some(t) => t
+        .None => return .None
+    }
+    let raw: HealthyMarker = try {
+        std.json.decode<HealthyMarker>(text)?
+    } catch {
+        std.json.Bad { .. } => return .None
+    }
+    if parse_semver(raw.version) is .None { return .None }
+    .Some(raw)
+}

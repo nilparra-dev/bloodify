@@ -1,0 +1,551 @@
+/// Headless updater tests: manifest and semver rules, URL allowlist, scripted signature and
+/// checksum policy, staging, the daily gate, the playback gate and the apply/rollback plan. No
+/// real network, clock or process is used.
+namespace desktop.updates
+
+priv struct ScriptedResponse {
+    status: u16
+    body: Vec<u8>
+    truncated: bool
+    offline: bool
+}
+
+priv struct ScriptedTransportState {
+    responses: std.VecDeque<ScriptedResponse>
+    pending: Option<ScriptedResponse>
+    urls: Vec<str>
+    max_bytes: Vec<u64>
+    timeouts: Vec<u64>
+    get_calls: u64
+    cancels: u64
+}
+
+@derive(Copy)
+priv struct ScriptedHashingState {
+    verify: u8
+    sha_byte: u8
+    verify_calls: u64
+    sha_calls: u64
+}
+
+priv layer ScriptedTransport(state: std.sync.Shared<std.sync.Mutex<ScriptedTransportState>>): Transport {
+    fn get(owner: music.OwnerId, request: music.HttpRequest) -> Result<(), music.Problem> {
+        let _ = owner
+        std.sync.Shared.with_mutex(state, |mut st: ScriptedTransportState| {
+            st.urls.push(request.url.clone())
+            st.max_bytes.push(request.max_bytes)
+            st.timeouts.push(request.timeout_ms)
+            st.get_calls += 1u64
+            let next = match st.responses.pop_front() {
+                .Some(r) => r
+                .None => ScriptedResponse { status: 500u16, body: Vec.new<u8>(), truncated: false, offline: false }
+            }
+            st.pending = .Some(next)
+        })
+        .Ok(())
+    }
+
+    fn poll() -> Option<Result<music.HttpResponse, music.Problem>> {
+        let got = std.sync.Shared.with_mutex(state, |mut st: ScriptedTransportState| -> Option<ScriptedResponse> {
+            let out = st.pending.clone()
+            st.pending = .None
+            out
+        })
+        match got {
+            .Some(r) => {
+                if r.offline {
+                    .Some(.Err(music.Problem.Offline { detail: "scripted offline" }))
+                } else {
+                    .Some(.Ok(music.HttpResponse { status: r.status, body: r.body, truncated: r.truncated }))
+                }
+            }
+            .None => .None
+        }
+    }
+
+    fn busy() -> bool {
+        std.sync.Shared.with_mutex(state, |mut st: ScriptedTransportState| -> bool { st.pending is .Some(_) })
+    }
+
+    fn cancel() {
+        std.sync.Shared.with_mutex(state, |mut st: ScriptedTransportState| {
+            st.cancels += 1u64
+            st.pending = .None
+        })
+    }
+}
+
+priv layer ScriptedHashing(state: std.sync.Shared<std.sync.Mutex<ScriptedHashingState>>): music.Hashing {
+    fn sha256(data: [u8]) -> [u8; 32] {
+        let _ = data
+        let b = std.sync.Shared.with_mutex(state, |mut st: ScriptedHashingState| -> u8 {
+            st.sha_calls += 1u64
+            st.sha_byte
+        })
+        let out: [u8; 32] = [b; 32]
+        out
+    }
+
+    fn random_bytes(count: u64) -> Result<Vec<u8>, music.Problem> {
+        .Ok(Vec.filled(count, 0u8))
+    }
+
+    fn verify_p256_sha256(public_key: [u8], message: [u8], signature: [u8]) -> Result<bool, music.Problem> {
+        let _ = (public_key, message, signature)
+        let mode = std.sync.Shared.with_mutex(state, |mut st: ScriptedHashingState| -> u8 {
+            st.verify_calls += 1u64
+            st.verify
+        })
+        if mode == 1u8 { .Ok(true) } else if mode == 2u8 { .Err(music.Problem.Unexpected { detail: "scripted provider failure" }) } else { .Ok(false) }
+    }
+}
+
+priv fn set_root(path: str) needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("LOCALAPPDATA", path)
+}
+
+priv fn hex_digit(n: u8) -> u8 {
+    if n < 10u8 { let zero: u8 = '0'; zero + n } else { let a: u8 = 'a'; a + (n - 10u8) }
+}
+
+priv fn all_sha(byte: u8) -> str {
+    let out = ""
+    let hi: u8 = byte >> 4u8
+    let lo: u8 = byte & 15u8
+    for _ in 0..32u64 {
+        out.push_scalar(hex_digit(hi).to_u32())
+        out.push_scalar(hex_digit(lo).to_u32())
+    }
+    out
+}
+
+priv fn sig_hex() -> str {
+    let out = ""
+    for i in 0..64u64 {
+        if i % 2u64 == 0u64 { out.push("ab") } else { out.push("cd") }
+    }
+    out
+}
+
+priv fn manifest_json(version: str, installer_url: str, sha: str, size: u64, minimum: str) -> str {
+    let min_part = if minimum.len() > 0u64 { ",\"minimum_version\":\"${minimum}\"" } else { "" }
+    "{\"version\":\"${version}\",\"installer_url\":\"${installer_url}\",\"sha256\":\"${sha}\",\"size_bytes\":${size},\"notes\":\"test notes\"${min_part}}"
+}
+
+priv fn release_feed(tag: str, published: str, download_base: str, draft: bool, prerelease: bool) -> str {
+    let draft_text = if draft { "true" } else { "false" }
+    let pre_text = if prerelease { "true" } else { "false" }
+    "[{\"tag_name\":\"${tag}\",\"draft\":${draft_text},\"prerelease\":${pre_text},\"published_at\":\"${published}\",\"assets\":[{\"name\":\"update.json\",\"browser_download_url\":\"${download_base}/update.json\"},{\"name\":\"update.json.sig\",\"browser_download_url\":\"${download_base}/update.json.sig\"},{\"name\":\"notes.txt\",\"browser_download_url\":\"${download_base}/notes.txt\"}]}]"
+}
+
+priv fn ok(body: Vec<u8>) -> ScriptedResponse {
+    ScriptedResponse { status: 200u16, body: body.clone(), truncated: false, offline: false }
+}
+
+priv fn text_response(text: str) -> ScriptedResponse {
+    ScriptedResponse { status: 200u16, body: std.bytes.of_str(text), truncated: false, offline: false }
+}
+
+priv fn scripted_transport(responses: Vec<ScriptedResponse>) -> std.sync.Shared<std.sync.Mutex<ScriptedTransportState>> {
+    let queue = std.VecDeque.new<ScriptedResponse>()
+    for r in responses {
+        queue.push_back(ScriptedResponse { status: r.status, body: r.body.clone(), truncated: r.truncated, offline: r.offline })
+    }
+    std.sync.Shared.new_mutex<ScriptedTransportState>(ScriptedTransportState {
+        responses: queue
+        pending: .None
+        urls: Vec.new<str>()
+        max_bytes: Vec.new<u64>()
+        timeouts: Vec.new<u64>()
+        get_calls: 0u64
+        cancels: 0u64
+    })
+}
+
+priv fn scripted_hashing(mode: u8, sha_byte: u8) -> std.sync.Shared<std.sync.Mutex<ScriptedHashingState>> {
+    std.sync.Shared.new_mutex<ScriptedHashingState>(ScriptedHashingState {
+        verify: mode
+        sha_byte
+        verify_calls: 0u64
+        sha_calls: 0u64
+    })
+}
+
+priv fn live_ctx() -> desktop.shell.Ctx {
+    desktop.shell.Ctx { owner: music.new_owner(), window_w: 1120.0, window_h: 720.0, live: true }
+}
+
+priv fn pump_tick(mut state: State, ctx: desktop.shell.Ctx) needs { Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let cmds = ui.Cmds.new<desktop.Msg>()
+    let _ = on_impl(mut state, Msg.Tick, ctx, mut cmds)
+}
+
+priv fn get_calls(transport: view std.sync.Shared<std.sync.Mutex<ScriptedTransportState>>) -> u64 {
+    std.sync.Shared.with_mutex(transport, |mut st: ScriptedTransportState| -> u64 { st.get_calls })
+}
+
+
+test "manifest parsing, semver ordering and release URL allowlist" {
+    assert compare_versions("0.10.0", "0.9.9") is .Some(c) && c > 0i32
+    assert compare_versions("1.0.0-alpha", "1.0.0") is .Some(c) && c < 0i32
+    assert compare_versions("1.0.0-alpha.2", "1.0.0-alpha.10") is .Some(c) && c < 0i32
+    assert compare_versions("1.0.0+build.1", "1.0.0+build.2") is .Some(c) && c == 0i32
+    assert compare_versions("1.2", "1.2.0") is .None
+    assert is_newer_version("0.2.0", "0.1.0")
+    assert !is_newer_version("0.1.0", music.product.VERSION)
+
+    assert release_download_prefix() == "https://github.com/nilparra-dev/bloodify/releases/download/"
+    let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/Bloodify-Setup-0.2.0.exe"
+    assert url_allowed(base)
+    assert !url_allowed("http://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/x.exe")
+    assert !url_allowed("https://github.com/other/bloodify/releases/download/v0.2.0/x.exe")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/../evil.exe")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/x.exe?token=1")
+    assert !url_allowed("https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/")
+    assert !url_allowed("")
+
+    let sha = all_sha(0xa5u8)
+    let good = manifest_json("0.2.0", base, sha, 2048u64, "0.1.0")
+    match parse_manifest(std.bytes.of_str(good).view_of()) {
+        .Ok(m) => {
+            assert m.version == "0.2.0" && m.installer_url == base && m.sha256 == sha && m.size_bytes == 2048u64 && m.min_version == "0.1.0"
+        }
+        .Err(_) => assert false
+    }
+    let bad_url = manifest_json("0.2.0", "https://example.invalid/setup.exe", sha, 2048u64, "")
+    assert parse_manifest(std.bytes.of_str(bad_url).view_of()) is .Err(_)
+    let bad_sha = manifest_json("0.2.0", base, "abc", 2048u64, "")
+    assert parse_manifest(std.bytes.of_str(bad_sha).view_of()) is .Err(_)
+    assert parse_manifest(std.bytes.of_str("not json").view_of()) is .Err(_)
+
+    let hex_sig = sig_hex()
+    assert decode_signature(hex_sig) is .Some(s) && s.len() == 64u64
+    let sig_bytes = match decode_signature(hex_sig) {
+        .Some(s) => s
+        .None => Vec.new<u8>()
+    }
+    let b64 = std.enc.base64_str(sig_bytes.view_of(), .Standard)
+    assert decode_signature(b64) is .Some(s) && s.len() == 64u64
+    assert decode_signature("short") is .None
+    assert decode_signature("zz") is .None
+
+    assert is_check_due(0u64, 1_000u64)
+    assert !is_check_due(1_000u64, 1_000u64 + CHECK_INTERVAL_MS - 1u64)
+    assert is_check_due(1_000u64, 1_000u64 + CHECK_INTERVAL_MS)
+    assert !is_check_due(2_000u64, 1_000u64)
+}
+
+test "signature policy rejects an unsigned or tampered manifest before staging" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-sig-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
+        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let sha = all_sha(0xa5u8)
+        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let responses: Vec<ScriptedResponse> = []
+        responses.push(text_response(feed))
+        responses.push(text_response(manifest))
+        responses.push(text_response(sig_hex()))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(0u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                pump_tick(mut state, ctx) // start releases request
+                pump_tick(mut state, ctx) // releases -> manifest request
+                pump_tick(mut state, ctx) // manifest -> signature request
+                pump_tick(mut state, ctx) // signature -> verify (false)
+                assert state.phase is .Rejected { detail } && detail.contains("signature")
+                assert get_calls(transport) == 3u64
+                let paths = paths_from_env()
+                assert read_pending(paths) is .None
+                assert !std.sys.Fs.exists(staged_installer_for(paths, "0.2.0"))?
+                assert take_settled_impl(mut state) == 3u64
+            }
+        }
+    }
+}
+
+test "checksum mismatch is rejected and never staged" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-sha-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
+        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        // The installer hashes to 0xa5 bytes but the manifest claims 0x11.
+        let manifest = manifest_json("0.2.0", installer_url, all_sha(0x11u8), 4u64, "")
+        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let responses: Vec<ScriptedResponse> = []
+        responses.push(text_response(feed))
+        responses.push(text_response(manifest))
+        responses.push(text_response(sig_hex()))
+        responses.push(ok(std.bytes.of_str("exe!")))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                assert state.phase is .Rejected { detail } && detail.contains("checksum")
+                let paths = paths_from_env()
+                assert read_pending(paths) is .None
+                assert !std.sys.Fs.exists(staged_installer_for(paths, "0.2.0"))?
+                assert take_settled_impl(mut state) == 4u64
+            }
+        }
+    }
+}
+
+test "verified update downloads in the background and writes a staged marker" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-stage-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
+        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let sha = all_sha(0xa5u8)
+        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let responses: Vec<ScriptedResponse> = []
+        responses.push(text_response(feed))
+        responses.push(text_response(manifest))
+        responses.push(text_response(sig_hex()))
+        responses.push(ok(std.bytes.of_str("exe!")))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let first = on_impl(mut state, Msg.Tick, ctx, mut cmds)
+                assert first.requests == 1u64
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                assert state.phase is .Staged { version } && version == "0.2.0"
+                assert state.staged is .Some(s) && s.version == "0.2.0" && s.size_bytes == 4u64 && s.sha256 == sha
+                assert take_settled_impl(mut state) == 4u64
+
+                let paths = paths_from_env()
+                let staged_path = staged_installer_for(paths, "0.2.0")
+                let staged_bytes = std.sys.Fs.read_regular_bounded(staged_path, 16u64)?
+                assert staged_bytes.to_str()? == "exe!"
+                let marker = match read_pending(paths) {
+                    .Some(m) => m
+                    .None => { assert false; PendingMarker {} }
+                }
+                assert marker.version == "0.2.0" && marker.previous_version == music.product.VERSION
+                assert marker.sha256 == sha && marker.size_bytes == 4u64 && marker.installer_path == staged_path
+                let saved = read_state_file(paths.state_file)
+                assert saved.last_status == "staged" && saved.staged_version == "0.2.0"
+                assert saved.last_checked_ms == 1_700_000_000_000u64
+
+                std.sync.Shared.with_mutex(transport, |mut st: ScriptedTransportState| {
+                    assert st.get_calls == 4u64
+                    assert st.urls[0] == music.product.RELEASES_URL
+                    assert st.max_bytes[0] == MAX_RELEASES_BYTES
+                    assert st.urls[1] == "${base}/update.json"
+                    assert st.max_bytes[1] == MAX_MANIFEST_BYTES
+                    assert st.urls[2] == "${base}/update.json.sig"
+                    assert st.max_bytes[2] == MAX_SIGNATURE_BYTES
+                    assert st.urls[3] == installer_url
+                    assert st.max_bytes[3] == 4u64
+                    assert st.timeouts[3] == INSTALLER_TIMEOUT_MS
+                })
+
+                // Once staged, more ticks do not hit the network again.
+                pump_tick(mut state, ctx)
+                std.sync.Shared.with_mutex(transport, |mut st: ScriptedTransportState| {
+                    assert st.get_calls == 4u64
+                })
+            }
+        }
+    }
+}
+
+test "daily check runs once, survives a restart and repeats after a day" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-gate-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let responses: Vec<ScriptedResponse> = []
+        responses.push(text_response("[]"))
+        responses.push(text_response("[]"))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                assert state.phase is .UpToDate
+                assert get_calls(transport) == 1u64
+                assert take_settled_impl(mut state) == 1u64
+
+                // A restarted state reads last_checked_ms and leaves the network alone.
+                let restarted = new_state_impl()
+                pump_tick(mut restarted, ctx)
+                assert get_calls(transport) == 1u64
+                assert restarted.last_checked_ms == 1_700_000_000_000u64
+
+                // A day later the check runs again.
+                std.sys.Clock.Test.advance(std.time.millis(CHECK_INTERVAL_MS.to_i64()))
+                pump_tick(mut restarted, ctx)
+                assert get_calls(transport) == 2u64
+                pump_tick(mut restarted, ctx)
+                assert restarted.phase is .UpToDate
+            }
+        }
+    }
+}
+
+test "apply waits while playing and defers until the next launch" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-play-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0"
+        let installer_url = "${base}/Bloodify-Setup-0.2.0.exe"
+        let sha = all_sha(0xa5u8)
+        let manifest = manifest_json("0.2.0", installer_url, sha, 4u64, "")
+        let feed = release_feed("v0.2.0", "2026-12-30T00:00:00Z", base, false, false)
+        let responses: Vec<ScriptedResponse> = []
+        responses.push(text_response(feed))
+        responses.push(text_response(manifest))
+        responses.push(text_response(sig_hex()))
+        responses.push(ok(std.bytes.of_str("exe!")))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                pump_tick(mut state, ctx)
+                assert state.phase is .Staged { .. }
+
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let playback = music.Playback { status: .Playing, item: .None, speed: 1.0 }
+                let answer = desktop.shell.ServiceAnswer.Player(music.PlayerEvent.Playback { playback })
+                let _ = on_impl(mut state, Msg.Service(answer), ctx, mut cmds)
+                assert state.playing
+
+                let _ = on_impl(mut state, Msg.ApplyNow, ctx, mut cmds)
+                assert state.phase is .Deferred { version } && version == "0.2.0"
+                let paths = paths_from_env()
+                assert read_pending(paths) is .Some(_)
+
+                // The gate itself is a simple check of the latest snapshot.
+                assert !(state.playing == false)
+            }
+        }
+    }
+}
+
+test "apply plan cleans up on health and restores the previous version on failure" {
+    assert post_probe_plan(true, true, false) is .Healthy
+    assert post_probe_plan(true, false, false) is .Healthy
+    assert post_probe_plan(false, true, true) is .RollbackWithInstaller
+    assert post_probe_plan(false, false, true) is .RollbackWithExe
+    assert post_probe_plan(false, false, false) is .RollbackUnavailable
+
+    let healthy = cleanup_plan(true, false)
+    assert healthy.remove_pending && healthy.remove_healthy && healthy.remove_staged && healthy.remove_script
+    assert healthy.remove_backup_exe && healthy.promote_installer && healthy.launch_app
+    let rolled_back = cleanup_plan(false, true)
+    assert rolled_back.remove_pending && rolled_back.remove_healthy && rolled_back.remove_staged && rolled_back.remove_script
+    assert rolled_back.remove_backup_exe && !rolled_back.promote_installer && rolled_back.launch_app
+
+    let script = helper_script()
+    assert script.contains("/VERYSILENT") && script.contains("/NORESTART") && script.contains("/SUPPRESSMSGBOXES") && script.contains("/CLOSEAPPLICATIONS")
+    assert script.contains("--update-probe") == false // passed as a parameter, never interpolated
+    assert script.contains("$$ProbeFlag")
+    assert script.contains("Rollback") || script.contains("Run-Installer $$BackupInstaller")
+    assert script.contains("'healthy'") && script.contains("'rolled_back'") && script.contains("'failed'")
+    assert (script.contains("-LiteralPath $$StagedInstaller") || script.contains("Run-Installer $$StagedInstaller")) && script.contains("$$WaitPid")
+
+    let paths = make_paths("C:\\Users\\test\\AppData\\Local\\Bloodify")
+    let marker = PendingMarker {
+        version: "0.2.0"
+        previous_version: "0.1.0"
+        installer_path: staged_installer_for(paths, "0.2.0")
+        sha256: all_sha(0xa5u8)
+        size_bytes: 4u64
+        staged_ms: 1u64
+    }
+    assert pending_valid(marker, paths)
+    let bad_path = PendingMarker {
+        version: "0.2.0"
+        previous_version: "0.1.0"
+        installer_path: "C:\\Users\\test\\AppData\\Local\\Bloodify\\updates\\staging\\..\\evil.exe"
+        sha256: all_sha(0xa5u8)
+        size_bytes: 4u64
+        staged_ms: 1u64
+    }
+    assert !pending_valid(bad_path, paths)
+    let args = helper_args(paths.script_file.clone(), paths, marker, "C:\\Program Files\\Bloodify\\Bloodify.exe", "C:\\Program Files\\Bloodify\\Bloodify.exe", 1234u32, 45u64)
+    assert args.contains("-File") && args.contains(paths.script_file) && args.contains("-WaitPid") && args.contains("1234")
+    assert args.contains("-ProbeFlag") && args.contains("--update-probe")
+    assert args.contains(paths.pending_file) && args.contains(paths.healthy_file) && args.contains(paths.result_file)
+}

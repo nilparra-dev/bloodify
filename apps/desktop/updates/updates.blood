@@ -1,0 +1,613 @@
+/// Background app updates: check GitHub Releases once a day, accept only a manifest signed with
+/// the built-in public key whose installer comes from this repository over https, stage the
+/// installer, and hand installation to the detached helper on restart or at the next launch.
+/// This file is a chrome feature: the shell gives it the shell owner and calls `on` on every
+/// pump tick, and the README documents the small wiring snippet.
+namespace desktop.updates
+
+/// What the updater is doing, as one state enum for drawing.
+@derive(Eq, Show)
+pub enum Phase {
+    Idle
+    Checking
+    UpToDate
+    Downloading { version: str, total_bytes: u64 }
+    Staged { version: str }
+    Deferred { version: str }
+    Applying
+    Updated { version: str }
+    RolledBack { version: str }
+    Rejected { detail: str }
+    Failed { detail: str }
+}
+
+/// One staged update ready to install.
+@derive(Eq, Show)
+pub struct StagedUpdate {
+    pub version: str
+    pub installer_path: str
+    pub sha256: str
+    pub size_bytes: u64
+}
+
+@derive(Eq, Show)
+priv enum Step {
+    None
+    Releases
+    Manifest { candidate: ReleaseCandidate }
+    Signature { candidate: ReleaseCandidate, manifest_bytes: Vec<u8> }
+    Installer { manifest: UpdateManifest }
+}
+
+/// Updater state held by the shell as one chrome feature.
+@derive(Eq, Show)
+pub struct State {
+    pub phase: Phase
+    pub playing: bool
+    pub current_version: str
+    pub staged: Option<StagedUpdate>
+    pub last_checked_ms: u64
+    booted: bool,
+    step: Step,
+    settled: u64,
+}
+
+/// Updater messages. `Tick` is sent by the shell pump; `Service` and `Image` are the chrome
+/// feature plumbing so playback snapshots reach the playback gate and artwork ids are ignored.
+@derive(Eq, Show)
+pub enum Msg {
+    Tick
+    /// The user asked to restart and install the staged update now.
+    ApplyNow
+    Service(desktop.shell.ServiceAnswer)
+    Image(desktop.shell.ImageReady)
+}
+
+pub fn State.new() -> State { new_state_impl() }
+
+priv fn new_state_impl() -> State {
+    State {
+        phase: .Idle
+        playing: false
+        current_version: music.product.VERSION.clone()
+        staged: .None
+        last_checked_ms: 0u64
+        booted: false
+        step: .None
+        settled: 0u64
+    }
+}
+
+/// Number of HTTP requests whose answers arrived since the last call, so the shell can complete
+/// the matching tracked requests (`Outcome.requested` counts each `Transport.get`).
+pub fn State.take_settled(mut state: State) -> u64 { take_settled_impl(mut state) }
+
+priv fn take_settled_impl(mut state: State) -> u64 {
+    let n = state.settled
+    state.settled = 0u64
+    n
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
+}
+
+priv fn problem_detail(problem: music.Problem) -> str {
+    match problem {
+        .Offline { .. } => "network is unavailable"
+        .RateLimited { .. } => "GitHub rate limit reached"
+        .NotFound { .. } => "not found"
+        .NotAllowed { .. } => "not allowed"
+        .SessionExpired => "request expired"
+        .Unexpected { .. } => "unexpected network error"
+    }
+}
+
+priv fn http_headers() -> Vec<music.HttpHeader> {
+    let headers: Vec<music.HttpHeader> = []
+    headers.push(music.HttpHeader { name: "Accept", value: "application/vnd.github+json" })
+    headers.push(music.HttpHeader { name: "User-Agent", value: music.product.NAME })
+    headers
+}
+
+/// Handles one updater message. Requests use `ctx.owner` (the shell owner) and are counted in
+/// `Outcome.requests`; `Transport.poll` answers are counted into `take_settled`.
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    on_impl(mut state, move msg, ctx, mut cmds)
+}
+
+priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    if !state.booted { boot(mut state) }
+    match msg {
+        .Tick => tick(mut state, ctx, mut cmds),
+        .ApplyNow => apply_now(mut state, ctx, mut cmds),
+        .Service(answer) => {
+            match answer {
+                .Player(ev) => match ev {
+                    .Playback { playback } => {
+                        state.playing = playback.status == .Playing
+                    }
+                    _ => ()
+                }
+                _ => ()
+            }
+            desktop.shell.Outcome.none()
+        }
+        .Image(_) => desktop.shell.Outcome.none(),
+    }
+}
+
+priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
+    state.booted = true
+    let paths = paths_from_env()
+    let saved = read_state_file(paths.state_file)
+    state.last_checked_ms = saved.last_checked_ms
+
+    // A staged marker from an earlier run is still valid only while the installer matches its size.
+    match read_pending(paths) {
+        .Some(marker) => {
+            let size = file_size(marker.installer_path.clone())
+            if size == .Some(marker.size_bytes) {
+                let staged = StagedUpdate {
+                    version: marker.version.clone()
+                    installer_path: marker.installer_path.clone()
+                    sha256: marker.sha256.clone()
+                    size_bytes: marker.size_bytes
+                }
+                state.staged = .Some(staged)
+                state.phase = .Staged { version: marker.version }
+            } else {
+                let _ = remove_file(paths.pending_file)
+            }
+        }
+        .None => {
+            let _ = remove_file(paths.script_file)
+        }
+    }
+
+    // The helper's result tells the user why the previous install came back or moved on.
+    match read_result(paths) {
+        .Some(result) => {
+            match result.status {
+                "healthy" => {
+                    state.phase = .Updated { version: result.version.clone() }
+                }
+                "rolled_back" => {
+                    state.phase = .RolledBack { version: result.version.clone() }
+                }
+                _ => {
+                    state.phase = .Failed { detail: result.detail.clone() }
+                }
+            }
+            let _ = remove_file(paths.result_file)
+        }
+        .None => ()
+    }
+    if state.staged is .Some(staged) && state.phase is .Updated { .. } { state.phase = .Staged { version: staged.version.clone() } }
+}
+
+priv fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let got: Option<u64> = try {
+        let meta = std.sys.Fs.stat(path)?
+        .Some(meta.len)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    got
+}
+
+priv fn persist(paths: UpdatePaths, state: State, status: str, detail: str, available_version: str)
+    needs { std.sys.Fs } {
+    let saved = SavedState {
+        last_checked_ms: state.last_checked_ms
+        last_status: status.clone()
+        available_version: available_version.clone()
+        detail: detail.clone()
+        staged_version: match state.staged {
+            .Some(s) => s.version.clone()
+            .None => ""
+        }
+    }
+    let _ = write_state_file(paths.state_file, saved)
+}
+
+priv fn tick(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let _ = cmds
+    if !(state.step is .None) {
+        match desktop.updates.Transport.poll() {
+            .Some(result) => {
+                state.settled += 1u64
+                let started = handle_response(mut state, result, ctx)
+                return desktop.shell.Outcome.requested(started)
+            }
+            .None => return desktop.shell.Outcome.none()
+        }
+    }
+    if !ctx.live { return desktop.shell.Outcome.none() }
+    if state.staged is .None {
+        let now = now_ms()
+        if is_check_due(state.last_checked_ms, now) {
+            return start_check(mut state, ctx, now)
+        }
+    }
+    desktop.shell.Outcome.none()
+}
+
+priv fn start_check(mut state: State, ctx: desktop.shell.Ctx, now: u64) -> desktop.shell.Outcome
+    needs { desktop.updates.Transport, std.sys.Fs, std.sys.Env } {
+    let paths = paths_from_env()
+    state.last_checked_ms = now
+    state.phase = .Checking
+    state.step = .Releases
+    persist(paths, state, "checking", "", "")
+    let request = music.HttpRequest {
+        url: music.product.RELEASES_URL.clone()
+        headers: http_headers()
+        max_bytes: MAX_RELEASES_BYTES
+        timeout_ms: RELEASES_TIMEOUT_MS
+    }
+    match desktop.updates.Transport.get(ctx.owner, request) {
+        .Ok(()) => desktop.shell.Outcome.requested(1u64)
+        .Err(problem) => {
+            state.step = .None
+            let detail = "could not start the update check"
+            state.phase = .Failed { detail: detail.clone() }
+            persist(paths, state, "failed", detail, "")
+            desktop.shell.Outcome.none()
+        }
+    }
+}
+
+priv fn handle_response(mut state: State, result: Result<music.HttpResponse, music.Problem>, ctx: desktop.shell.Ctx) -> u64
+    needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let step = state.step.clone()
+    state.step = .None
+    match step {
+        .None => 0u64
+        .Releases => handle_releases(mut state, result, ctx),
+        .Manifest { candidate } => handle_manifest(mut state, result, candidate, ctx),
+        .Signature { candidate, manifest_bytes } => handle_signature(mut state, result, candidate, manifest_bytes, ctx),
+        .Installer { manifest } => handle_installer(mut state, result, manifest),
+    }
+}
+
+priv fn send_get(owner: music.OwnerId, url: str, max_bytes: u64, timeout_ms: u64) -> Result<(), music.Problem>
+    needs { desktop.updates.Transport } {
+    let request = music.HttpRequest {
+        url: url.clone()
+        headers: http_headers()
+        max_bytes
+        timeout_ms
+    }
+    desktop.updates.Transport.get(owner, request)
+}
+
+priv fn handle_releases(mut state: State, result: Result<music.HttpResponse, music.Problem>, ctx: desktop.shell.Ctx) -> u64
+    needs { desktop.updates.Transport, std.sys.Fs, std.sys.Env } {
+    let paths = paths_from_env()
+    let resp = match result {
+        .Ok(r) => r
+        .Err(problem) => {
+            fail_state(mut state, paths, "update check failed: ${problem_detail(problem)}")
+            return 0u64
+        }
+    }
+    if resp.status != 200u16 {
+        fail_state(mut state, paths, "release feed returned HTTP ${resp.status}")
+        return 0u64
+    }
+    if resp.truncated {
+        reject_state(mut state, paths, "release feed exceeded its size limit")
+        return 0u64
+    }
+    let candidate = match pick_release(resp.body.view_of()) {
+        .Ok(.Some(c)) => c
+        .Ok(.None) => {
+            state.phase = .UpToDate
+            persist(paths, state, "up_to_date", "no published release with update assets", "")
+            return 0u64
+        }
+        .Err(reason) => {
+            reject_state(mut state, paths, reason)
+            return 0u64
+        }
+    }
+    if !url_allowed(candidate.manifest_url) {
+        reject_state(mut state, paths, "release manifest URL is not an allowed release URL")
+        return 0u64
+    }
+    state.phase = .Checking
+    state.step = .Manifest { candidate: candidate.clone() }
+    match send_get(ctx.owner, candidate.manifest_url.clone(), MAX_MANIFEST_BYTES, RELEASES_TIMEOUT_MS) {
+        .Ok(()) => 1u64
+        .Err(problem) => {
+            state.step = .None
+            fail_state(mut state, paths, "could not start the manifest download: ${problem_detail(problem)}")
+            0u64
+        }
+    }
+}
+
+priv fn handle_manifest(mut state: State, result: Result<music.HttpResponse, music.Problem>, candidate: ReleaseCandidate, ctx: desktop.shell.Ctx) -> u64
+    needs { desktop.updates.Transport, std.sys.Fs, std.sys.Env } {
+    let paths = paths_from_env()
+    let resp = match result {
+        .Ok(r) => r
+        .Err(problem) => {
+            fail_state(mut state, paths, "manifest download failed: ${problem_detail(problem)}")
+            return 0u64
+        }
+    }
+    if resp.status != 200u16 {
+        fail_state(mut state, paths, "manifest download returned HTTP ${resp.status}")
+        return 0u64
+    }
+    if resp.truncated || resp.body.len() == 0u64 || resp.body.len() > MAX_MANIFEST_BYTES {
+        reject_state(mut state, paths, "manifest size is invalid")
+        return 0u64
+    }
+    if !url_allowed(candidate.signature_url) {
+        reject_state(mut state, paths, "release signature URL is not an allowed release URL")
+        return 0u64
+    }
+    state.phase = .Checking
+    state.step = .Signature { candidate: candidate.clone(), manifest_bytes: resp.body.clone() }
+    match send_get(ctx.owner, candidate.signature_url.clone(), MAX_SIGNATURE_BYTES, RELEASES_TIMEOUT_MS) {
+        .Ok(()) => 1u64
+        .Err(problem) => {
+            state.step = .None
+            fail_state(mut state, paths, "could not start the signature download: ${problem_detail(problem)}")
+            0u64
+        }
+    }
+}
+
+priv fn handle_signature(mut state: State, result: Result<music.HttpResponse, music.Problem>, candidate: ReleaseCandidate, manifest_bytes: Vec<u8>, ctx: desktop.shell.Ctx) -> u64
+    needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env } {
+    let paths = paths_from_env()
+    let _ = candidate
+    let resp = match result {
+        .Ok(r) => r
+        .Err(problem) => {
+            fail_state(mut state, paths, "signature download failed: ${problem_detail(problem)}")
+            return 0u64
+        }
+    }
+    if resp.status != 200u16 {
+        fail_state(mut state, paths, "signature download returned HTTP ${resp.status}")
+        return 0u64
+    }
+    if resp.truncated || resp.body.len() == 0u64 || resp.body.len() > MAX_SIGNATURE_BYTES {
+        reject_state(mut state, paths, "signature asset size is invalid")
+        return 0u64
+    }
+    let body = resp.body.clone()
+    let sig_text = match try std.bytes.Bytes.from_vec(move body).to_str() {
+        .Ok(t) => t
+        .Err(_) => {
+            reject_state(mut state, paths, "signature asset is not text")
+            return 0u64
+        }
+    }
+    let signature = match decode_signature(sig_text) {
+        .Some(s) => s
+        .None => {
+            reject_state(mut state, paths, "signature asset is not a 64-byte ECDSA P-256 signature")
+            return 0u64
+        }
+    }
+    let verified = match music.Hashing.verify_p256_sha256(SIGNING_PUBLIC_KEY, manifest_bytes.view_of(), signature.view_of()) {
+        .Ok(true) => true
+        .Ok(false) => {
+            reject_state(mut state, paths, "manifest signature does not verify")
+            false
+        }
+        .Err(_) => {
+            reject_state(mut state, paths, "signature verification is unavailable")
+            false
+        }
+    }
+    if !verified { return 0u64 }
+
+    let manifest = match parse_manifest(manifest_bytes.view_of()) {
+        .Ok(m) => m
+        .Err(reason) => {
+            reject_state(mut state, paths, reason)
+            return 0u64
+        }
+    }
+    if !is_newer_version(manifest.version, state.current_version) {
+        state.phase = .UpToDate
+        let detail = "release ${manifest.version} is not newer than ${state.current_version}"
+        persist(paths, state, "up_to_date", detail, "")
+        return 0u64
+    }
+    if manifest.min_version.len() > 0u64 {
+        if compare_versions(manifest.version, manifest.min_version) is .Some(c) && c < 0i32 {
+            reject_state(mut state, paths, "manifest minimum_version is newer than the update version")
+            return 0u64
+        }
+        match compare_versions(state.current_version, manifest.min_version) {
+            .Some(c) => if c < 0i32 {
+                reject_state(mut state, paths, "this update requires version ${manifest.min_version} or newer")
+                return 0u64
+            }
+            .None => {
+                reject_state(mut state, paths, "this update requires version ${manifest.min_version} or newer")
+                return 0u64
+            }
+        }
+    }
+    let limit = if manifest.size_bytes == 0u64 { MAX_INSTALLER_BYTES } else { manifest.size_bytes }
+    if limit == 0u64 || limit > MAX_INSTALLER_BYTES {
+        reject_state(mut state, paths, "installer size is out of range")
+        return 0u64
+    }
+    state.phase = .Downloading { version: manifest.version.clone(), total_bytes: manifest.size_bytes }
+    state.step = .Installer { manifest: manifest.clone() }
+    match send_get(ctx.owner, manifest.installer_url.clone(), limit, INSTALLER_TIMEOUT_MS) {
+        .Ok(()) => 1u64
+        .Err(problem) => {
+            state.step = .None
+            fail_state(mut state, paths, "could not start the installer download: ${problem_detail(problem)}")
+            0u64
+        }
+    }
+}
+
+priv fn handle_installer(mut state: State, result: Result<music.HttpResponse, music.Problem>, manifest: UpdateManifest) -> u64
+    needs { music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let paths = paths_from_env()
+    let resp = match result {
+        .Ok(r) => r
+        .Err(problem) => {
+            fail_state(mut state, paths, "installer download failed: ${problem_detail(problem)}")
+            return 0u64
+        }
+    }
+    if resp.status != 200u16 {
+        fail_state(mut state, paths, "installer download returned HTTP ${resp.status}")
+        return 0u64
+    }
+    if resp.truncated {
+        reject_state(mut state, paths, "installer download exceeded its size limit")
+        return 0u64
+    }
+    if resp.body.len() == 0u64 || resp.body.len() > MAX_INSTALLER_BYTES {
+        reject_state(mut state, paths, "installer size is out of range")
+        return 0u64
+    }
+    if manifest.size_bytes > 0u64 && resp.body.len() != manifest.size_bytes {
+        reject_state(mut state, paths, "installer size does not match the manifest")
+        return 0u64
+    }
+    let digest = music.Hashing.sha256(resp.body.view_of())
+    if sha256_hex(digest) != manifest.sha256 {
+        reject_state(mut state, paths, "installer checksum does not match the manifest")
+        return 0u64
+    }
+    let staged_path = staged_installer_for(paths, manifest.version.clone())
+    match ensure_parent(staged_path.clone()) {
+        .Ok(()) => ()
+        .Err(_) => {
+            fail_state(mut state, paths, "could not create the staging folder")
+            return 0u64
+        }
+    }
+    match write_atomic(staged_path.clone(), resp.body.view_of()) {
+        .Ok(()) => ()
+        .Err(_) => {
+            fail_state(mut state, paths, "could not write the staged installer")
+            return 0u64
+        }
+    }
+    let marker = PendingMarker {
+        version: manifest.version.clone()
+        previous_version: state.current_version.clone()
+        installer_path: staged_path.clone()
+        sha256: manifest.sha256.clone()
+        size_bytes: resp.body.len()
+        staged_ms: now_ms()
+    }
+    match write_pending(paths, marker) {
+        .Ok(()) => ()
+        .Err(_) => {
+            let _ = remove_file(staged_path);
+            fail_state(mut state, paths, "could not write the pending update marker")
+            return 0u64
+        }
+    }
+    state.staged = .Some(StagedUpdate {
+        version: manifest.version.clone()
+        installer_path: staged_path
+        sha256: manifest.sha256.clone()
+        size_bytes: resp.body.len()
+    })
+    state.phase = .Staged { version: manifest.version.clone() }
+    persist(paths, state, "staged", "", manifest.version)
+    0u64
+}
+
+priv fn reject_state(mut state: State, paths: UpdatePaths, detail: str) needs { std.sys.Fs } {
+    state.step = .None
+    state.phase = .Rejected { detail: detail.clone() }
+    persist(paths, state, "rejected", detail, "")
+}
+
+priv fn fail_state(mut state: State, paths: UpdatePaths, detail: str) needs { std.sys.Fs } {
+    state.step = .None
+    state.phase = .Failed { detail: detail.clone() }
+    persist(paths, state, "failed", detail, "")
+}
+
+/// Reads the pending marker's staged installer and checks its size and digest before applying.
+priv fn verify_staged(marker: PendingMarker) -> Result<(), str> needs { std.sys.Fs, music.Hashing } {
+    let bytes = match read_small_bytes(marker.installer_path, marker.size_bytes) {
+        .Some(b) => b
+        .None => return .Err("staged installer is missing or unreadable")
+    }
+    if bytes.len() != marker.size_bytes {
+        return .Err("staged installer size does not match the marker")
+    }
+    let digest = music.Hashing.sha256(bytes.view_of())
+    if sha256_hex(digest) != marker.sha256 {
+        return .Err("staged installer checksum does not match the marker")
+    }
+    .Ok(())
+}
+
+priv fn apply_now(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let _ = ctx
+    if state.staged is .None {
+        return desktop.shell.Outcome.none()
+    }
+    let staged = match state.staged {
+        .Some(s) => s.clone()
+        .None => return desktop.shell.Outcome.none()
+    }
+    if state.playing {
+        state.phase = .Deferred { version: staged.version.clone() }
+        return desktop.shell.Outcome.none()
+    }
+    let paths = paths_from_env()
+    let marker = match read_pending(paths) {
+        .Some(m) => m
+        .None => {
+            state.phase = .Failed { detail: "the pending update marker is missing" }
+            return desktop.shell.Outcome.none()
+        }
+    }
+    match verify_staged(marker.clone()) {
+        .Ok(()) => ()
+        .Err(reason) => {
+            let _ = remove_file(paths.pending_file)
+            let _ = remove_file(marker.installer_path.clone())
+            state.staged = .None
+            state.phase = .Failed { detail: reason.clone() }
+            persist(paths, state, "failed", reason, "")
+            return desktop.shell.Outcome.none()
+        }
+    }
+    let current = current_exe_path()
+    let installed = installed_exe_path()
+    let pid = std.os.current_pid()
+    match launch_helper(paths, marker.clone(), current, installed, pid) {
+        .Ok(()) => {
+            state.phase = .Applying
+            persist(paths, state, "applying", "", marker.version.clone())
+            cmds.quit()
+            desktop.shell.Outcome.none()
+        }
+        .Err(_) => {
+            let detail = "could not start the update helper"
+            state.phase = .Failed { detail: detail.clone() }
+            persist(paths, state, "failed", detail, "")
+            desktop.shell.Outcome.none()
+        }
+    }
+}

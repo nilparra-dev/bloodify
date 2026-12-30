@@ -1,0 +1,177 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build draft release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check
+        shell: cmd
+        run: scripts\check.cmd
+
+      - name: Build app
+        shell: powershell
+        run: .\scripts\build.ps1
+
+      # Installer interface: run from the repository root with no required arguments
+      # (`powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1`).
+      # It reads the app version from the manifests, exits 0, and leaves one installer executable
+      # under build\installer\ (prefer build\installer\Bloodify-Setup-<version>.exe). This workflow
+      # signs that executable when certificate secrets exist, then copies it to
+      # dist\Bloodify-Setup-<version>.exe and puts that asset name in update.json.
+      - name: Build installer
+        shell: powershell
+        run: .\installer\build-installer.ps1
+
+      - name: Read version
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Content -Raw apps\desktop\package.blood
+          $match = [regex]::Match($package, 'version:\s*"([^"]+)"')
+          if (-not $match.Success) { throw 'version is missing from apps\desktop\package.blood' }
+          $version = $match.Groups[1].Value
+          $product = Get-Content -Raw packages\music\product.blood
+          $productMatch = [regex]::Match($product, 'VERSION:\s*str\s*=\s*"([^"]+)"')
+          if (-not $productMatch.Success -or $productMatch.Groups[1].Value -ne $version) {
+            throw "packages/music/product.blood VERSION does not match apps/desktop/package.blood ($version)"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "tag $env:GITHUB_REF_NAME does not match package version $version (expected v$version)"
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Optional Authenticode signing. Set WINDOWS_CODESIGN_PFX_BASE64 (base64 of a .pfx) and
+      # WINDOWS_CODESIGN_PFX_PASSWORD as repository secrets to enable it; without them the
+      # installer is published unsigned and Windows SmartScreen may warn users.
+      - name: Sign installer
+        shell: pwsh
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
+            Write-Host 'Code-signing certificate secret is not set; skipping installer signing.'
+            exit 0
+          }
+          $version = '${{ steps.meta.outputs.version }}'
+          $exes = @(Get-ChildItem -LiteralPath build\installer -Filter *.exe -File)
+          if ($exes.Count -eq 0) { throw 'no installer executable under build\installer' }
+          $target = $exes | Where-Object { $_.Name -like "Bloodify-Setup-$version*.exe" } | Select-Object -First 1
+          if (-not $target) {
+            if ($exes.Count -ne 1) { throw 'expected one installer executable under build\installer' }
+            $target = $exes[0]
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+          try {
+            $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw 'signtool.exe was not found in the Windows SDK' }
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CODESIGN_PFX_PASSWORD /tr 'http://timestamp.digicert.com' /td SHA256 $target.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'signtool failed to sign the installer' }
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate signed update manifest
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY_PEM: ${{ secrets.UPDATE_SIGNING_KEY_PEM }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.meta.outputs.version }}'
+          if ([string]::IsNullOrWhiteSpace($env:UPDATE_SIGNING_KEY_PEM)) {
+            throw 'UPDATE_SIGNING_KEY_PEM secret is missing; a release needs the update signing key'
+          }
+          $exes = @(Get-ChildItem -LiteralPath build\installer -Filter *.exe -File)
+          if ($exes.Count -eq 0) { throw 'no installer executable under build\installer' }
+          $source = $exes | Where-Object { $_.Name -like "Bloodify-Setup-$version*.exe" } | Select-Object -First 1
+          if (-not $source) {
+            if ($exes.Count -ne 1) { throw 'expected one installer executable under build\installer' }
+            $source = $exes[0]
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $installer = Join-Path (Resolve-Path dist).Path "Bloodify-Setup-$version.exe"
+          Copy-Item -LiteralPath $source.FullName -Destination $installer -Force
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item -LiteralPath $installer).Length
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/Bloodify-Setup-$version.exe"
+          $manifest = [ordered]@{
+            version = $version
+            installer_url = $url
+            sha256 = $hash
+            size_bytes = $size
+            notes = "Bloodify $version"
+          } | ConvertTo-Json -Compress
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $manifestPath = Join-Path (Resolve-Path dist).Path 'update.json'
+          [IO.File]::WriteAllBytes($manifestPath, $utf8.GetBytes($manifest))
+          $bytes = [IO.File]::ReadAllBytes($manifestPath)
+
+          $ecdsa = [Security.Cryptography.ECDsa]::Create()
+          $ecdsa.ImportFromPem($env:UPDATE_SIGNING_KEY_PEM)
+          $pubText = Get-Content -Raw apps\desktop\updates\public_key.blood
+          $embedded = [byte[]]@([regex]::Matches($pubText, '0x([0-9a-fA-F]{2})u8') | ForEach-Object { [Convert]::ToByte($_.Groups[1].Value, 16) })
+          if ($embedded.Length -ne 65 -or $embedded[0] -ne 4) { throw 'the embedded public key is not a 65-byte SEC1 point' }
+          $parameters = $ecdsa.ExportParameters($false)
+          $x = [Convert]::ToHexString($parameters.Q.X).ToLowerInvariant()
+          $y = [Convert]::ToHexString($parameters.Q.Y).ToLowerInvariant()
+          $embeddedX = [Convert]::ToHexString([byte[]]$embedded[1..32]).ToLowerInvariant()
+          $embeddedY = [Convert]::ToHexString([byte[]]$embedded[33..64]).ToLowerInvariant()
+          if ($x -ne $embeddedX -or $y -ne $embeddedY) {
+            throw 'UPDATE_SIGNING_KEY_PEM does not match the public key compiled into the app'
+          }
+          $signature = $ecdsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
+          if ($signature.Length -ne 64) { throw 'ECDSA signature is not 64 bytes' }
+          if (-not $ecdsa.VerifyData($bytes, $signature, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)) {
+            throw 'generated update signature did not verify'
+          }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'update.json.sig'), [Convert]::ToBase64String($signature) + "`n", $utf8)
+          $ecdsa.Dispose()
+
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.meta.outputs.version }}'
+          $tag = "v$version"
+          $files = @(
+            "dist\Bloodify-Setup-$version.exe",
+            'dist\update.json',
+            'dist\update.json.sig'
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "missing release asset $file" }
+          }
+          $ghArgs = @('release', 'create', $tag) + $files + @(
+            '--draft',
+            '--title', "Bloodify $version",
+            '--notes', "Draft release for Bloodify $version. Review the installer and signed update manifest before publishing."
+          )
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { $ghArgs += @('--target', $env:GITHUB_SHA) }
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
