@@ -1943,6 +1943,19 @@ static inline LRESULT def_window_proc_unborrowed(
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// DefWindowProcW with WS_VISIBLE cleared for the call, so that it skips drawing the classic frame.
+static LRESULT def_window_proc_frameless(UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((st & WS_VISIBLE) == 0) return def_window_proc_unborrowed(wb, hwnd, msg, wp, lp);
+    (void)SetWindowLongPtrW(hwnd, GWL_STYLE, st & ~(LONG_PTR)WS_VISIBLE);
+    LRESULT r = def_window_proc_unborrowed(wb, hwnd, msg, wp, lp);
+    if (IsWindow(hwnd)) {
+        LONG_PTR cur = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        (void)SetWindowLongPtrW(hwnd, GWL_STYLE, cur | (LONG_PTR)WS_VISIBLE);
+    }
+    return r;
+}
+
 static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     UiHostBorrow wb __attribute__((cleanup(ui_host_borrow_end))) = { &g_shells, 0uLL, NULL };
     if (msg == WM_NCCREATE) {
@@ -2038,26 +2051,15 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 // WM_NCACTIVATE carries the true desktop-wide caption activation state (even when
                 // ShowWindow activates a background thread's window while another app is foreground).
                 win_set_active_state(s, wp != FALSE, false);
-                // Passing (LPARAM)-1 prevents DefWindowProcW from repainting the non-client frame.
-                return def_window_proc_unborrowed(&wb, hwnd, msg, wp, (LPARAM)-1);
+                // (LPARAM)-1 asks DefWindowProcW not to repaint the frame, but it still does when the
+                // message arrives after a minimized window was restored.
+                return def_window_proc_frameless(&wb, hwnd, msg, wp, (LPARAM)-1);
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_SETTEXT:
         case WM_SETICON:
-            if (s->unified_toolbar) {
-                LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                if ((st & WS_VISIBLE) != 0) {
-                    // Temporarily clear WS_VISIBLE so DefWindowProcW skips classic caption redraw.
-                    (void)SetWindowLongPtrW(hwnd, GWL_STYLE, st & ~(LONG_PTR)WS_VISIBLE);
-                    LRESULT r = def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
-                    if (IsWindow(hwnd)) {
-                        LONG_PTR cur = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                        (void)SetWindowLongPtrW(hwnd, GWL_STYLE, cur | (LONG_PTR)WS_VISIBLE);
-                    }
-                    return r;
-                }
-            }
+            if (s->unified_toolbar) return def_window_proc_frameless(&wb, hwnd, msg, wp, lp);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_PAINT: {
