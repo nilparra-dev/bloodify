@@ -15,3 +15,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File assets\make-icon.ps1
 ```
 
 Entries up to 128 px are stored as uncompressed 32-bit DIBs with an AND mask, and the 256 px entry is PNG-compressed, which is the standard layout Windows expects in an `.ico` file.
+
+# Fonts
+
+`fonts/` holds the bundled fonts and their licences. The Inter files are made by `make-fonts.py` from Inter's variable font; the script says where to get it and how to run it. Never replace them with Inter's ready-made static files, whose hinting distorts small text on Windows.

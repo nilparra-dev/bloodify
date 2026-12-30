@@ -1,4 +1,4 @@
-/// Monitor work areas and window geometry for the shell's placement and restore logic.
+/// Monitor work areas, window geometry and title bar hit testing and input state for the shell.
 namespace windows_host
 
 /// One physical monitor and its usable work area, with the DPI scale Windows reports for it.
@@ -54,6 +54,12 @@ pub fn monitor_work_areas() -> Vec<MonitorWorkArea> needs { NativeSys } {
     areas
 }
 
+/// Native handle of the resizable window this thread owns, or 0 before it opens. The handle
+/// `ui.app.Runner.window_handle` answers is the toolkit's own and means nothing to Windows.
+pub fn app_window() -> u64 needs { NativeSys } {
+    NativeSys.wh_desktop_app_window()
+}
+
 /// Outer rectangle of the native window behind `handle`, in physical pixels.
 pub fn window_rect(handle: u64) -> Option<WindowRect> needs { NativeSys } {
     if handle == 0u64 { return .None }
@@ -65,4 +71,30 @@ pub fn window_rect(handle: u64) -> Option<WindowRect> needs { NativeSys } {
         width: out[2u64].to_i32()
         height: out[3u64].to_i32()
     })
+}
+
+/// Lets one rectangle of the app-drawn title bar take clicks instead of dragging the window. The
+/// rectangle is in logical points from the window's top-left corner. Call it from the thread that
+/// owns the window; one window at a time is supported.
+pub fn set_titlebar_controls(handle: u64, x: f32, y: f32, w: f32, h: f32) -> bool needs { NativeSys } {
+    if handle == 0u64 { return false }
+    NativeSys.wh_desktop_set_titlebar_controls(handle, x, y, w, h) == 1u32
+}
+
+/// What the window behind [[set_titlebar_controls]] last saw from the mouse and the keyboard.
+@derive(Copy, Eq, Show)
+pub struct InputState {
+    /// The primary button is down now.
+    pub pointer_down: bool = false
+    /// Primary presses so far, so a tap shorter than one frame still counts.
+    pub presses: u32 = 0
+    /// Tab was used after the last mouse press.
+    pub keyboard: bool = false
+}
+
+/// Reads the pointer and Tab state the native window keeps.
+pub fn input_state() -> InputState needs { NativeSys } {
+    let presses: u32 = 0u32
+    let bits = NativeSys.wh_desktop_input_state(mut presses)
+    InputState { pointer_down: (bits & 1u32) != 0u32, presses, keyboard: (bits & 2u32) != 0u32 }
 }

@@ -4,15 +4,24 @@ namespace desktop.shell
 /// Width of the queue panel when it sits beside the content.
 pub const QUEUE_PANEL_W: f32 = 280.0
 
+/// Back and Forward in the title bar, in logical points from the window's top-left corner. The
+/// native window drags from the rest of the strip, so it has to know this rectangle.
+pub const HISTORY_BUTTONS: ui.Rect = ui.Rect {
+    x: design.SIDEBAR_W - design.SPACE_2 - design.ICON_BUTTON_SM * 2.0
+    y: (design.TITLEBAR_H - design.ICON_BUTTON_SM) * 0.5
+    w: design.ICON_BUTTON_SM * 2.0
+    h: design.ICON_BUTTON_SM
+}
+
 /// Width of the window's content panel.
 pub fn content_w(window_w: f32) -> f32 {
-    let w = window_w - design.SIDEBAR_W - design.PANEL_MARGIN
+    let w = window_w - design.SIDEBAR_W - design.PANEL_MARGIN - design.BORDER_W * 2.0
     if w < 0.0 { 0.0 } else { w }
 }
 
 /// Interior height of the content panel.
 pub fn content_h(window_h: f32) -> f32 {
-    let h = window_h - design.PLAYER_BAR_H - design.PANEL_MARGIN * 2.0
+    let h = window_h - design.TITLEBAR_H - design.PLAYER_BAR_H - design.BORDER_W * 2.0
     if h < 0.0 { 0.0 } else { h }
 }
 

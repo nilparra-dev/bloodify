@@ -360,6 +360,92 @@ uint64_t wh_desktop_window_geometry(uint64_t window, int64_t *out) {
     return 1u;
 }
 
+static BOOL CALLBACK app_window_cb(HWND hwnd, LPARAM lp) {
+    if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) return TRUE;
+    *(HWND *)lp = hwnd;
+    return FALSE;
+}
+
+/// The resizable top-level window of the calling thread, or 0 when there is none.
+uint64_t wh_desktop_app_window(void) {
+    HWND found = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), app_window_cb, (LPARAM)&found);
+    return (uint64_t)(uintptr_t)found;
+}
+
+// ---------------------------------------------------------------------------
+// Title bar controls
+// ---------------------------------------------------------------------------
+
+// Written and read only on the thread that owns the window.
+static HWND g_titlebar_hwnd = NULL;
+static WNDPROC g_titlebar_next = NULL;
+static float g_titlebar_rect[4];
+static bool g_pointer_down = false;
+static bool g_keyboard_nav = false;
+static uint32_t g_pointer_presses = 0u;
+
+static LRESULT CALLBACK titlebar_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC next = g_titlebar_next;
+    if (msg == WM_NCHITTEST) {
+        POINT pt = { (LONG)(short)LOWORD(lp), (LONG)(short)HIWORD(lp) };
+        UINT dpi = GetDpiForWindow(hwnd);
+        if (dpi != 0u && ScreenToClient(hwnd, &pt)) {
+            float x = (float)pt.x * 96.0f / (float)dpi;
+            float y = (float)pt.y * 96.0f / (float)dpi;
+            const float *r = g_titlebar_rect;
+            if (x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) return HTCLIENT;
+        }
+    } else if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+        g_pointer_down = true;
+        g_pointer_presses++;
+        g_keyboard_nav = false;
+    } else if (msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED || msg == WM_CANCELMODE) {
+        g_pointer_down = false;
+    } else if (msg == WM_RBUTTONDOWN) {
+        g_keyboard_nav = false;
+    } else if (msg == WM_KEYDOWN && wp == VK_TAB) {
+        g_keyboard_nav = true;
+    } else if (msg == WM_NCDESTROY) {
+        g_pointer_down = false;
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)next);
+        g_titlebar_hwnd = NULL;
+        g_titlebar_next = NULL;
+    }
+    return CallWindowProcW(next, hwnd, msg, wp, lp);
+}
+
+/// Makes one rectangle, in logical points from the client's top-left corner, answer as client
+/// area so controls drawn in the title bar get their clicks. Returns 1 on success, 0 for a window
+/// of another thread or when a different window already uses it.
+uint32_t wh_desktop_set_titlebar_controls(uint64_t window, float x, float y, float w, float h) {
+    HWND hwnd = (HWND)(uintptr_t)window;
+    if (hwnd == NULL || !IsWindow(hwnd)) return 0u;
+    if (GetWindowThreadProcessId(hwnd, NULL) != GetCurrentThreadId()) return 0u;
+    if (g_titlebar_hwnd != NULL && g_titlebar_hwnd != hwnd) return 0u;
+    g_titlebar_rect[0] = x;
+    g_titlebar_rect[1] = y;
+    g_titlebar_rect[2] = w;
+    g_titlebar_rect[3] = h;
+    if (g_titlebar_hwnd == hwnd) return 1u;
+    g_titlebar_next = (WNDPROC)GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+    if (g_titlebar_next == NULL) return 0u;
+    if (SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)titlebar_wndproc) == 0) {
+        g_titlebar_next = NULL;
+        return 0u;
+    }
+    g_titlebar_hwnd = hwnd;
+    return 1u;
+}
+
+/// Bit 0: the primary button is down. Bit 1: Tab was used after the last mouse press. `presses`
+/// counts primary presses. Call it from the thread that owns the window.
+uint32_t wh_desktop_input_state(uint32_t *presses) {
+    if (presses != NULL) *presses = g_pointer_presses;
+    return (g_pointer_down ? 1u : 0u) | (g_keyboard_nav ? 2u : 0u);
+}
+
 // ---------------------------------------------------------------------------
 // Simple desktop actions
 // ---------------------------------------------------------------------------

@@ -315,7 +315,7 @@ pub fn is_owned(state: State) -> bool {
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let row_w = desktop.shell.content_w(screen.win_w) - design.SONG_ROW_PAD_X * 2.0
+    let row_w = desktop.shell.panel_inner_w(screen.win_w)
 
     v.stack("collection_root", ui.Box.fill(), |mut v| {
         v.key(.Up, ui.Mods {}, desktop.Msg.Collection(Msg.KeyUp))
@@ -401,7 +401,7 @@ priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
         })
         v.col("rows_skel", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_3, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_5, right: design.PAGE_EDGE, bottom: 0.0 } }, |mut v| {
             for i in 0..6u64 {
-                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_NO_ART_H }, align: .Center, gap: design.SPACE_3 }, |mut v| {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SPACE_3 }, |mut v| {
                     design.skeleton(mut v, "no", .Fixed { pt: design.SONG_INDEX_W }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
                     v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
                         design.skeleton(mut v, "title", .Fill, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
@@ -538,13 +538,13 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<
             let track_count = state.tracks.len()
             let at = state.list.shown()
             let styles = row_styles(mut v, pal)
-            let rows_open = v.open_list("songs", ui.Box.fill(), at)
+            let rows_open = v.open_list("songs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
             for i in at.first..at.end {
                 if i < track_count {
                     draw_track_row(state, i, pal, row_w, styles, mut v)
                 } else {
                     // The page holding this row has not arrived yet.
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_NO_ART_H } }, |mut _v| {})
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H } }, |mut _v| {})
                 }
             }
             v.end(move rows_open)
@@ -570,10 +570,6 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, mut v: ui.View<
     }
 }
 
-priv fn track_row_h(t: music.Track) -> f32 {
-    if t.artwork.images.is_empty() { design.SONG_ROW_NO_ART_H } else { design.SONG_ROW_H }
-}
-
 priv fn is_selected(state: State, ix: u64) -> bool {
     for s in state.selected { if s == ix { return true } }
     false
@@ -582,8 +578,8 @@ priv fn is_selected(state: State, ix: u64) -> bool {
 priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, styles: RowStyles, mut v: ui.View<desktop.Msg>) {
     let track = state.tracks[ix]
     let playable = track.is_playable()
-    let height = track_row_h(track)
-    let has_art = !track.artwork.images.is_empty()
+    // Every song of an album shares the cover in the header, so its rows leave it out.
+    let has_art = state.kind != .Album
     let art_image = state.art.image_for_url(state.row_art_urls[ix])
     let saved = is_saved(state, track.uri)
     let selected = is_selected(state, ix)
@@ -594,12 +590,12 @@ priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, s
     let playing = current && state.playback.status == .Playing
     let row_id = v.scope_id().index(ix)
     let row_st = v.style(ui.Style {
-        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
+        bg: .Some(if selected { pal.selected } else { ui.Color.clear() })
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
-        focus_for: row_id
+        focus_for: pal.focus_target(row_id)
     })
     let gap = design.SONG_ROW_GAP
     let art_w = if has_art { design.ARTWORK_ROW_SIZE + gap } else { 0.0 }
@@ -612,14 +608,11 @@ priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, s
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
 
-    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap, style: row_st }, |mut v| {
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap, style: row_st }, |mut v| {
         v.describe_label(state.row_labels[ix])
         let sel_flag: u8 = if selected { ui.SELECTED } else { 0u8 }
         let flags: u8 = ui.SELECTABLE | sel_flag
         v.describe(flags, "")
-        if has_art {
-            design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image: art_image, label: "" }, pal)
-        }
         v.row("index", ui.Box { w: .Fixed { pt: design.SONG_INDEX_W }, h: .Hug, align: .Center, justify: .End }, |mut v| {
             if current {
                 design.playing_indicator(mut v, "bars", playing, if current { pal.accent_text } else { pal.text_muted }, design.ICON_SM, "")
@@ -627,6 +620,9 @@ priv fn draw_track_row(state: State, ix: u64, pal: design.Palette, row_w: f32, s
                 v.text_box("no", "${ix + 1u64}", .Fill, .Hug, number_st)
             }
         })
+        if has_art {
+            design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image: art_image, label: "" }, pal)
+        }
         v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
             design.fitted_text_box(mut v, "title", track.name, title_font, text_w, .Fill, title_style)
             if track.artist_names.len() > 0u64 {
@@ -688,12 +684,11 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
                         bg: .Some(ui.Color.clear())
                         hover_bg: .Some(pal.hover)
                         pressed_bg: .Some(pal.raised_strong)
-                        border_w: design.BORDER_W
+                        border_w: pal.hair
                         border: .Some(ui.Color.clear())
-                        pressed_border: .Some(pal.focus)
                         radius: design.RADIUS_SM
                         pad: ui.Insets.xy(design.SPACE_2, 0.0)
-                        focus_for: row_id
+                        focus_for: pal.focus_target(row_id)
                     })
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICKER_ROW_H }, align: .Center, style: row_style }, |mut v| {
                         v.on_click(desktop.Msg.Collection(Msg.PickerPick(i)))
@@ -1289,24 +1284,12 @@ priv fn handle_page_answer(mut state: State, request: music.RequestId, move outc
         .Ok(page) => {
             if state.contents_unavailable { return 0u64 }
             let total = page.total
-            let old_len = state.tracks.len()
             for item in move page.items { push_track(mut state, move item) }
             state.total = total
             state.header_dirty = true
             state.status = if total == 0u64 { .Empty } else { .Ready }
-            if state.list_total != total {
-                rebuild_list(mut state, true)
-            } else {
-                // Rows already exist for the whole collection; only the newly loaded ones can
-                // change from the default no-artwork height.
-                let i = old_len
-                while i < state.tracks.len() {
-                    if !state.tracks[i].artwork.images.is_empty() {
-                        let _ = state.list.resize(i, design.SONG_ROW_H)
-                    }
-                    i += 1u64
-                }
-            }
+            // Rows exist for the whole collection from the first page and never change height.
+            if state.list_total != total { rebuild_list(mut state, true) }
             if state.restore_offset is .Some(saved) {
                 let _ = state.list.scroll_to(saved)
                 state.restore_offset = .None
@@ -1434,44 +1417,26 @@ priv fn move_selection(mut state: State, delta: i64, ctx: desktop.shell.Ctx) -> 
     n1 + n2
 }
 
-priv fn row_height_at(state: State, i: u64) -> f32 {
-    if i < state.tracks.len() { track_row_h(state.tracks[i]) } else { design.SONG_ROW_NO_ART_H }
-}
-
 /// Row whose vertical range holds `y` points from the top of the scrollable content.
 priv fn row_at_y(state: State, y: f32) -> u64 {
     let content_y = y + ui.engine.points(state.list.offset())
     if content_y < 0.0 { return 0u64 }
-    let acc: f32 = 0.0
-    let i = 0u64
-    while i < state.total {
-        let h = row_height_at(state, i)
-        if content_y < acc + h { return i }
-        acc += h
-        i += 1u64
-    }
-    state.total
+    std.num.min<u64>((content_y / design.SONG_ROW_H).to_u64(), state.total)
 }
 
-priv fn row_top(state: State, upto: u64) -> i64 {
-    let sum: i64 = 0i64
-    let i = 0u64
-    while i < upto {
-        sum += ui.engine.units(row_height_at(state, i))
-        i += 1u64
-    }
-    sum
+priv fn row_top(ix: u64) -> i64 {
+    ui.engine.units(design.SONG_ROW_H) * ix.to_i64()
 }
 
 priv fn scroll_row_into_view(mut state: State, ix: u64) {
     if state.total == 0u64 { return }
     let at = state.list.shown()
     if ix < at.first {
-        let top = row_top(state, ix)
+        let top = row_top(ix)
         let _ = state.list.scroll_to(top)
     } else if ix >= at.end {
-        let top = row_top(state, ix)
-        let target = top + ui.engine.units(row_height_at(state, ix)) - ui.engine.units(state.view_h)
+        let top = row_top(ix)
+        let target = top + ui.engine.units(design.SONG_ROW_H) - ui.engine.units(state.view_h)
         let _ = state.list.scroll_to(target)
     }
     let at2 = state.list.shown()
@@ -2042,7 +2007,7 @@ priv fn load_more(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music
 
 priv fn rebuild_list(mut state: State, keep_offset: bool) {
     let old = state.list.offset()
-    state.list = build_list(state.total, state.tracks, state.view_h)
+    state.list = build_list(state.total, state.view_h)
     state.list_total = state.total
     if keep_offset { let _ = state.list.scroll_to(old) }
     let at = state.list.shown()
@@ -2054,7 +2019,7 @@ priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
     state.view_h = h
     if state.list_total > 0u64 || state.total > 0u64 {
         let offset = state.list.offset()
-        state.list = build_list(state.total, state.tracks, h)
+        state.list = build_list(state.total, h)
         let _ = state.list.scroll_to(offset)
         let at = state.list.shown()
         state.need_end = at.end
@@ -2063,12 +2028,8 @@ priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
     }
 }
 
-priv fn build_list(total: u64, tracks: Vec<music.Track>, view_h: f32) -> ui.VList {
-    let heights: Vec<i64> = []
-    for i in 0..total {
-        let h = if i < tracks.len() { track_row_h(tracks[i]) } else { design.SONG_ROW_NO_ART_H }
-        heights.push(ui.engine.units(h))
-    }
+priv fn build_list(total: u64, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SONG_ROW_H))
     let heads: Vec<bool> = Vec.filled<bool>(total, false)
     ui.VList.from(total, 0u64, heights, heads, view_h, LIST_OVERSCAN)
 }

@@ -399,10 +399,13 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         assert music.Desktop.set_start_with_windows(true) is .Ok(())
         assert music.Desktop.verify_authenticode("soloist.exe") is .Ok(status) && status is .Unsigned
         assert music.Desktop.poll_events(8u64).is_empty()
-        let _ = music.ArtworkStore.get(owner, "https://images.bloodify.invalid/art/al001/64.jpg", 64u64)
-        for ev in music.ArtworkStore.poll(8u64) {
-            assert ev is .Ready { outcome: .Err(p), .. } && (p is .NotFound { .. })
-        }
+        // Demo covers are RGBA8 at the asked size; an unknown address has no image.
+        let _ = music.ArtworkStore.get(owner, "${music.demo.ARTWORK_BASE}/al001/64.jpg", 64u64)
+        let _ = music.ArtworkStore.get(owner, "https://example.invalid/64.jpg", 64u64)
+        let art = music.ArtworkStore.poll(8u64)
+        assert art.len() == 2u64
+        assert art[0] is .Ready { outcome: .Ok(cover), .. } && cover.width == 64u32 && cover.pixels.len() == 64u64 * 64u64 * 4u64
+        assert art[1] is .Ready { outcome: .Err(p), .. } && (p is .NotFound { .. })
         // The in-memory artwork cache is empty with the default limit, and clearing succeeds.
         let _ = music.ArtworkStore.cache_info(owner)
         let _ = music.ArtworkStore.clear_cache(owner)

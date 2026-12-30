@@ -114,10 +114,13 @@ priv fn launch_helper(paths: UpdatePaths, marker: PendingMarker, current_exe: st
     }
 }
 
-/// Reads the running executable path from the process arguments.
-priv fn current_exe_path() -> str needs { std.sys.Env } {
-    let args = std.os.args()
-    if args.get_view(0) is .Some(exe) { exe.to_owned() } else { "" }
+/// Full path of the running program, or empty when Windows does not report it. `std.os.args()`
+/// leaves the program out, so it cannot answer this.
+pub fn current_exe_path() -> str needs { std.sys.Process } {
+    match try std.sys.Process.self_path() {
+        .Ok(path) => path
+        .Err(_) => ""
+    }
 }
 
 /// Checked at startup before the window opens. When a valid pending marker and verified installer

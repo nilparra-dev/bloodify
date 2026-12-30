@@ -11,6 +11,9 @@ pub const WINDOW_H: f32 = 720.0
 /// check is due, so waking hourly keeps an idle window able to check on time.
 pub const UPDATES_TICK_INTERVAL_MS: i64 = 3_600_000i64
 
+/// Shortest time a press stays drawn, so a quick tap is still seen.
+const PRESS_SHOWN_MS: i64 = 70i64
+
 /// Everything the window holds.
 pub struct App {
     pub window_w: f32
@@ -30,6 +33,11 @@ pub struct App {
     pub notices: Notices
     pub live: bool
     pub windows_dark: bool
+    /// The primary mouse button is down, or was until [`PRESS_SHOWN_MS`] ago.
+    pub pointer_down: bool
+    pub press_token: u64
+    /// Tab was used after the last click, so focus rings are drawn.
+    pub keyboard: bool
     pub theme_ticks: u64
     pub media: MediaSync
     pub tray: TraySync
@@ -87,6 +95,9 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         notices: Notices.new()
         live
         windows_dark
+        pointer_down: false
+        press_token: 0u64
+        keyboard: false
         theme_ticks: 0u64
         media: MediaSync.new()
         tray: TraySync.new()
@@ -204,6 +215,8 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
             min: .Some(ui.Size { w: design.WINDOW_MIN_W, h: design.WINDOW_MIN_H })
             close: ui.app.ClosePolicy.Ask
             visible: s.placement.visible
+            // The app draws its own title bar, so Windows' accent colour never paints over it.
+            toolbar: .Unified {}
         }
         theme
         motion: .Full
@@ -342,6 +355,18 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         }
         .DesktopEvent(ev) => {
             apply_desktop_event(mut s, move ev, mut cmds)
+        }
+        .InputChanged { pointer_down, keyboard } => {
+            s.keyboard = keyboard
+            if pointer_down {
+                s.pointer_down = true
+                s.press_token += 1u64
+            } else if s.pointer_down {
+                cmds.after(std.time.millis(PRESS_SHOWN_MS), desktop.Msg.Shell(desktop.ShellMsg.PressEnded(s.press_token)))
+            }
+        }
+        .PressEnded(token) => {
+            if token == s.press_token { s.pointer_down = false }
         }
         .GeometryTick => {
             s.geometry_due = true
@@ -699,25 +724,35 @@ priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
 /// state that arrived while hidden.
 pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
     if !s.placement.visible { return }
-    let pal = design.resolve(s.preferences.theme, s.windows_dark)
+    let pal = design.Palette {
+        pointer_down: s.pointer_down
+        keyboard: s.keyboard
+        hair: if s.placement.scale > 0.0 { 1.0 / s.placement.scale } else { 1.0 }
+        ..design.resolve(s.preferences.theme, s.windows_dark)
+    }
     let screen = Screen { win_w: s.window_w, win_h: s.window_h }
+    let queue_side = s.queue.open && queue_beside(s.window_w)
+    // Pages size their columns from the window width, so take off what the queue uses.
+    let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h }
     let notice = current_notice(s)
     let root_style = v.style(ui.Style { bg: .Some(pal.backdrop) })
-    let panel_style = v.style(ui.Style { bg: .Some(pal.panel), radius: design.RADIUS_XL, clip_children: true })
+    let panel_style = v.style(ui.Style { bg: .Some(pal.panel), border_w: pal.hair, border: .Some(pal.border), radius: design.RADIUS_XL, clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
         v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_titlebar(s.nav, pal, mut v)
             v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.row("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
-                    v.col("content_margin", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
+                    v.col("content_margin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
                             draw_notice(mut v, notice, pal)
-                            draw_page(s, pal, screen, mut v)
+                            draw_page(s, pal, page_screen, mut v)
                         }
                     }
-                    if s.queue.open && queue_beside(s.window_w) {
-                        v.col("queue_margin", ui.Box { w: .Fixed { pt: QUEUE_PANEL_W + design.PANEL_MARGIN }, h: .Fill, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
+                    if queue_side {
+                        v.spacer("queue_gap", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
+                        v.col("queue_margin", ui.Box { w: .Fixed { pt: QUEUE_PANEL_W + design.PANEL_MARGIN }, h: .Fill }) { mut v =>
                             desktop.queue.draw_panel(s.queue, pal, screen, mut v)
                         }
                     } else {
@@ -727,7 +762,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
             }
             desktop.player.draw_bar(s.player, pal, screen, mut v)
         }
-        if s.queue.open && !queue_beside(s.window_w) {
+        if s.queue.open && !queue_side {
             // Below the breakpoint the queue is a modal overlay covering the whole window, so
             // Tab and global player shortcuts stay with the queue until it closes.
             let overlay_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(pal.scrim) })
@@ -740,7 +775,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                     w: .Fill
                     h: .Fill
                     justify: .End
-                    pad: ui.Insets { left: 0.0, top: design.PANEL_MARGIN, right: design.PANEL_MARGIN, bottom: design.PLAYER_BAR_H + design.PANEL_MARGIN }
+                    pad: ui.Insets { left: 0.0, top: design.TITLEBAR_H, right: design.PANEL_MARGIN, bottom: design.PLAYER_BAR_H }
                 }) { mut v =>
                     desktop.queue.draw_panel(s.queue, pal, screen, mut v)
                 }
@@ -766,7 +801,7 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal
     }
     let banner_st = v.style(ui.Style {
         bg: .Some(pal.raised)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(pal.border)
         pad: ui.Insets.xy(design.PAGE_EDGE, 0.0)
     })
@@ -802,33 +837,28 @@ fn draw_page(s: App, pal: design.Palette, screen: Screen, mut v: ui.View<desktop
     }
 }
 
-/// Registers the bundled Inter and OpenMono faces before the first frame, looking for
-/// `assets\fonts` under the working directory, the executable folder and its parent (the
-/// repository root when running from `build\`). Missing files fall back to Windows families.
+/// Registers the bundled Inter and OpenMono faces before the first frame. Missing files fall
+/// back to Windows families.
 priv fn install_app_fonts(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>)
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
-    if fonts_under(".") {
-        design.install_fonts(mut runner, ".")
-        return
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    match font_base(desktop.updates.current_exe_path()) {
+        .Some(base) => design.install_fonts(mut runner, base)
+        .None => design.install_system_fonts(mut runner)
     }
-    let args = std.os.args()
-    if args.get_view(0) is .Some(exe) {
-        if std.path.parent_view(exe) is .Some(dir) {
-            let base = dir.to_owned()
-            if fonts_under(base) {
-                design.install_fonts(mut runner, base)
-                return
-            }
-            if std.path.parent_view(base) is .Some(parent) {
-                let up = parent.to_owned()
-                if fonts_under(up) {
-                    design.install_fonts(mut runner, up)
-                    return
-                }
-            }
+}
+
+/// Folder that holds `assets\fonts` for the program at `exe`: its own folder in an installed
+/// copy, its parent when running from `build\`, or else the working directory.
+pub fn font_base(exe: str) -> Option<str> needs { std.sys.Fs } {
+    if std.path.parent_view_in(.Windows, exe) is .Some(dir) {
+        let own = dir.to_owned()
+        if fonts_under(own) { return .Some(own) }
+        if std.path.parent_view_in(.Windows, own) is .Some(parent) {
+            let up = parent.to_owned()
+            if fonts_under(up) { return .Some(up) }
         }
     }
-    design.install_system_fonts(mut runner)
+    if fonts_under(".") { .Some(".") } else { .None }
 }
 
 priv fn fonts_under(base: str) -> bool needs { std.sys.Fs } {
@@ -842,7 +872,7 @@ priv fn fonts_under(base: str) -> bool needs { std.sys.Fs } {
 /// Reads the native window's physical outer rectangle and logical content size.
 priv fn observe_window(runner: ui.app.Runner<ui.app.Main, desktop.Msg>) -> Option<WindowGeometry>
     needs { ui.WindowHost, windows_host.NativeSys } {
-    let handle = runner.window_handle(ui.app.MAIN)
+    let handle = windows_host.app_window()
     if handle == 0u64 { return .None }
     let info = match runner.window(ui.app.MAIN) {
         .Some(value) => value
@@ -1047,6 +1077,7 @@ pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
     let timing = FrameLog.new(timings)
     if timings { print_timing("state", elapsed_ms(state_started, std.perf.now_ns())) }
     let healthy_marked = false
+    let input = windows_host.InputState {}
     let first_frame_done = false
     while runner.next(
         mut state,
@@ -1064,10 +1095,41 @@ pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
     ) {
         if !first_frame_done {
             first_frame_done = true
+            // Edges are drawn one physical pixel wide, so the next frame needs the real scale.
+            if runner.window(ui.app.MAIN) is .Some(info) && info.scale > 0.0 {
+                state.placement.scale = info.scale
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Shell(desktop.ShellMsg.GeometryTick),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
+            }
+            let _ = windows_host.set_titlebar_controls(windows_host.app_window(), HISTORY_BUTTONS.x, HISTORY_BUTTONS.y, HISTORY_BUTTONS.w, HISTORY_BUTTONS.h)
             if timings { print_timing("first-frame", elapsed_ms(started_ns, std.perf.now_ns())) }
             if live {
                 request_player_snapshots(mut state)
             }
+        }
+        let seen = windows_host.input_state()
+        if seen != input {
+            // A tap can start and end between two turns; show its press before its release.
+            let tapped = seen.presses != input.presses && !seen.pointer_down
+            input = seen
+            if tapped {
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Shell(desktop.ShellMsg.InputChanged { pointer_down: true, keyboard: seen.keyboard }),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
+            }
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Shell(desktop.ShellMsg.InputChanged { pointer_down: seen.pointer_down, keyboard: seen.keyboard }),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
         }
         if live && !healthy_marked {
             healthy_marked = true

@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 The installer is written to `build\installer\Bloodify-1.0.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
 
-You can also run `build\Bloodify.exe` straight from the repository after `scripts\build.cmd`. The app looks for `assets\fonts` in the current directory, next to `Bloodify.exe` or one folder above it, and falls back to Segoe UI and Consolas when the files are missing.
+You can also run `build\Bloodify.exe` straight from the repository after `scripts\build.cmd`. The app looks for `assets\fonts` next to `Bloodify.exe`, one folder above it or in the current directory, and falls back to Segoe UI and Consolas when the files are missing.
 
 There is no code-signing certificate yet, so builds and installers are unsigned. Windows SmartScreen may warn you when you run them. Choose "More info" and "Run anyway" only if you trust the build.
 
@@ -60,7 +60,7 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - **Collections** load songs as you scroll, including a 10,000-song playlist. Double-click a song or press `Enter` to play it in its context. `Ctrl` and `Shift` select several songs. Right-click a song for play, add to queue, save or remove from Liked Songs, add to a playlist, go to the album or artist, remove or reorder it in a playlist you own, and copy its link. You can rename a playlist you own. Removing songs offers Undo. An artist page lists that artist's albums and singles and lets you follow or unfollow them.
 - **Search** finds songs, albums, artists and playlists in groups of ten and loads more on demand. It waits for a pause in typing, cancels the previous request and ignores answers from older queries.
 - **Command palette** on `Ctrl+K` searches your cached library first and adds Spotify results when they arrive. `Up` and `Down` move, `Enter` plays or opens, `Ctrl+Enter` queues the highlighted song, and `Esc` closes and returns focus. It also runs commands: play, pause, next song, shuffle on or off, dark or light theme, follow the Windows theme, open settings, set up playback and sign out.
-- **Player bar** shows artwork, title, artist, a save button for Liked Songs, previous, play/pause, next, a seek bar that jumps on release, shuffle and repeat controls, the queue button, device name and volume. Controls that Soloist cannot use are disabled.
+- **Player bar** shows artwork, title, artist, a save button for Liked Songs, previous, play/pause, next, a seek bar that jumps on release, shuffle and repeat controls, the queue button and volume. The device name appears only when Spotify reports a device other than Bloodify. Controls that Soloist cannot use are disabled.
 - **Keyboard shortcuts:** `Space` plays or pauses (it types a space in a text field), `Ctrl+Left` and `Ctrl+Right` change song, and `Ctrl+Up` and `Ctrl+Down` change volume.
 - **Queue** shows the current song, previous songs and what is up next. Spotify shares only the next 10 queue items, so the app cannot show more, reorder or remove them.
 - **Settings** holds appearance (dark, light or follow Windows theme, start with Windows, close to tray), playback status, account sign-in and sign-out, your client ID, artwork cache usage with a clear button, the version and third-party notices. Signing out removes the cached library, artwork and saved Spotify sign-in.
@@ -102,7 +102,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries. A normal run prints none.
 
-Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 104 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
+Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 106 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 
 Repository layout:
 

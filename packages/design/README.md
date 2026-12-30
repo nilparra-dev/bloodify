@@ -16,7 +16,7 @@ let pal = design.resolve(prefs.theme, windows_is_dark)
 
 ## Tokens
 
-`Palette` holds fourteen roles: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus` and `scrim`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `focus_ring(pal, radius)` returns the ring style. `text_faint` is only for placeholders and disabled text; light `text_faint` is `#6e6e6e` (5.1:1 on white, 4.9:1 on the `#fafafa` backdrop). Rows that stay clickable and selectable, such as unplayable collection and library rows, use `text_muted` instead.
+`Palette` holds `backdrop`, `panel`, `card`, `raised`, `selected`, `groove`, `plate`, `track`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text` and `scrim`, the control shadow strength, and the flags `pointer_down` and `keyboard`. `on_accent()` is the white ink for anything on `accent` (4.9:1). `accent_text` is the red for small text on `panel` and `raised`. Never put `accent_text` on `raised_strong`: it falls below 4.5:1 in the dark palette. `text_faint` is only for placeholders and disabled text; light `text_faint` is `#6e6e6e` (5.1:1 on white, 4.9:1 on the `#fafafa` backdrop). Rows that stay clickable and selectable, such as unplayable collection and library rows, use `text_muted` instead.
 
 Type uses Inter at sizes `TYPE_XS` (12), `TYPE_CONTROL` (13), `TYPE_BODY` (14), `TYPE_TITLE` (16), `TYPE_HEADING` (20) and `TYPE_DISPLAY` (28), with weights `WEIGHT_REGULAR` (440), `WEIGHT_MEDIUM` (530) and `WEIGHT_BOLD` (670). `font(size, weight)` and `font_aligned(size, weight, align)` pick Inter. `numbers_font(size)` is the only function that picks the numbers face behind the `font_numbers` token.
 
@@ -26,14 +26,17 @@ Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are `RA
 
 ## Fonts
 
-The package bundles four files in `assets/fonts`:
+The package bundles five files in `assets/fonts`:
 
 | File | Face slot | Token |
 |---|---|---|
 | `Inter-Regular.ttf` | `FACE_INTER_REGULAR` (16) | `font(size, WEIGHT_REGULAR)` |
 | `Inter-Medium.ttf` | `FACE_INTER_MEDIUM` (17) | `font(size, WEIGHT_MEDIUM)` |
 | `Inter-Bold.ttf` | `FACE_INTER_BOLD` (18) | `font(size, WEIGHT_BOLD)` |
+| `Inter-Display.ttf` | `FACE_INTER_DISPLAY` (20) | `font(size, WEIGHT_BOLD)` from `TYPE_HEADING` up |
 | `OpenMono-Regular.ttf` | `FACE_NUMBERS` (19) | `numbers_font(size)` |
+
+The Inter files are cut from the variable font by `assets/make-fonts.py`, at the exact weights above and without hinting. Inter's ready-made static files carry hinting, which Blood's Windows text code always applies and which bends small letters at 125% and 150% scale.
 
 Licences ship beside them: `assets/fonts/Inter-LICENSE.txt` (Inter 4.1, SIL OFL 1.1, https://github.com/rsms/inter) and `assets/fonts/OpenMono-OFL.txt` (OpenMono 1.002, SIL OFL 1.1, https://github.com/anomalyco/openmono). `font_numbers` in `tokens.blood` is the only token naming OpenMono.
 
@@ -45,7 +48,7 @@ let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
 design.install_fonts(mut runner, base_dir)
 ```
 
-`base_dir` is the folder that contains `assets\fonts`. It can be the current working directory when the app is started from the repository root or from its install folder, or the executable's folder read through `windows_host`. `design.font_path(base_dir, file)` builds the full path and `design.font_files()` lists the four registrations. The app must register the fonts before its first frame, because `font()` and `numbers_font()` return the user face slots above. If the bundled files are missing, the same slots can be filled with Windows families through `design.install_system_fonts(mut runner)` (Segoe UI for Inter, Consolas for the numbers face). A failed registration leaves a slot empty and its text draws nothing, so ship `assets/fonts` with the executable.
+`base_dir` is the folder that contains `assets\fonts`. It can be the current working directory when the app is started from the repository root or from its install folder, or the executable's folder. `design.font_path(base_dir, file)` builds the full path and `design.font_files()` lists the registrations. The app must register the fonts before its first frame, because `font()` and `numbers_font()` return the user face slots above. If the bundled files are missing, the same slots can be filled with Windows families through `design.install_system_fonts(mut runner)` (Segoe UI for Inter, Consolas for the numbers face). A failed registration leaves a slot empty and its text draws nothing, so ship `assets/fonts` with the executable.
 
 `ui.app.Runner.set_fonts(runner, fonts)` takes a `ui.app.FontSet`. `install_fonts` uses `runner.font` directly.
 
@@ -74,7 +77,8 @@ design.icon(mut v, "liked", .HeartFilled, design.IconSpec {
 Every control takes `mut v`, a `key` (stable across frames), a `pal: design.Palette` and messages owned by the caller. Enabled controls:
 
 - draw hover with the palette's `hover` or a shifted fill, and press with `raised_strong` or a deeper shift;
-- draw the toolkit focus ring and a `pal.focus` border while focused from the keyboard (`focus_for`);
+- draw the toolkit focus ring only while the person moves with Tab (`pal.focus_target(id)`), never after a click;
+- sink while held and spring back (`press_amount`);
 - activate on Enter or Space when focused, and on click or accessibility `Activate`;
 - expose a role and name to screen readers (`Button`, `Switch`, `TextField`, `Dialog`, slider range and value).
 
@@ -114,15 +118,15 @@ Single-line field bound to `value`. `label` is its accessible name. `send` recei
 design.switch(mut v, "startup", "Start with Windows", design.SwitchSpec { checked: s.start_with_windows }, pal, .Toggle)
 ```
 
-A 40 pt row with the label on the left and a 36 × 20 track on the right. `msg` is sent when the user toggles the switch and the caller flips its state. Exposes the `Switch` role and `CHECKED` flag. `SwitchSpec` has `checked` and `disabled`.
+A 56 pt row with an optional icon and the label on the left and a 36 × 20 track on the right. `msg` is sent when the user toggles the switch and the caller flips its state. Exposes the `Switch` role and `CHECKED` flag. `SwitchSpec` has `checked`, `disabled`, `icon` and `pad_x`.
 
 ### segments
 
 ```blood
-design.segments(mut v, "tabs", ["Songs", "Albums", "Artists"], s.tab, 300.0, pal, |i| .Segment(i))
+design.segments(mut v, "tabs", ["Songs", "Albums", "Artists"], s.tab, pal, |i| .Segment(i))
 ```
 
-`labels` must be unique. `selected` is the chosen index and `width` is the whole control width. Each segment is a button with `SELECTABLE` and, for the chosen one, `SELECTED`.
+`labels` must be unique. `selected` is the chosen index. Every segment is as wide as the widest label needs. Each segment is a button with `SELECTABLE` and, for the chosen one, `SELECTED`.
 
 ### menu
 
@@ -201,7 +205,7 @@ Vertically scrolling column filling its parent with `gap` between children. For 
 design.divider(mut v, "line", pal)
 ```
 
-1 pt hairline in `pal.border`, full width, decorative.
+Hairline in `pal.border`, `pal.hair` tall (one physical pixel), full width, decorative.
 
 ### empty_state
 
@@ -252,13 +256,36 @@ For hot rows that already cache their text, `design.fit_bytes(mut v, text, font,
 
 ## Music components
 
+### search_field
+
+```blood
+design.search_field(mut v, "filter", "Filter library", s.filter, "Clear", pal, |move text| .Filter(text), .None)
+```
+
+Filled field with a magnifier and, once it holds text, a button that empties it. The field's own node is `key/input`, which is the id to focus. The last argument holds the messages Up and Down send, for a list of results below.
+
+### card, card_row, section_label
+
+```blood
+design.section_label(mut v, "heading", "Playback", design.CARD_PAD_X, pal)
+design.card(mut v, "card", pal, |mut v| {
+    design.card_row(mut v, "player", design.CardRowSpec { icon: .Some(.Music), title: "Soloist", detail: "Ready" }, pal, |mut v| {
+        design.button(mut v, "setup", "Open Setup", design.ButtonSpec {}, pal, .OpenSetup)
+    })
+    design.divider(mut v, "line", pal)
+    design.switch(mut v, "tray", "Close to tray", design.SwitchSpec { checked: s.tray, icon: .Some(.Tray), pad_x: design.CARD_PAD_X }, pal, .ToggleTray)
+})
+```
+
+A group of related rows with a hairline edge. The last argument of `card_row` draws what sits at its right end.
+
 ### artwork
 
 ```blood
 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image: .None, label: "Album cover" }, pal)
 ```
 
-Square artwork with 4 pt corners, or 8 pt when `large` is true. Drawn uncropped with nothing on top: no overlay, blur, text or controls. A missing image draws a neutral `raised` placeholder with a faint music icon. `label` names the image and an empty label makes it decorative.
+Square artwork with 4 pt corners, or 8 pt when `large` is true. Drawn uncropped with nothing on top: no overlay, blur, text or controls. The box around the image clips its corners. A missing image draws a neutral `raised` placeholder with a faint music icon. `label` names the image and an empty label makes it decorative.
 
 ### song_row and song_row_ix
 

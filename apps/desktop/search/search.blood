@@ -13,6 +13,8 @@ pub const LIST_OVERSCAN: f32 = 96.0
 pub const MAX_ARTWORK: u64 = 64
 
 const ART_WANT_PX: u64 = 64
+/// Widest the search field gets in a large window.
+const FIELD_MAX_W: f32 = 560.0
 const HEADER_ROW_H: f32 = 32.0
 const MORE_ROW_H: f32 = 40.0
 const KIND_COL_W: f32 = 72.0
@@ -143,21 +145,24 @@ pub fn State.new() -> State {
 /// The node id of the search field, so opening the page can move keyboard focus there.
 pub fn field_id() -> ui.Id {
     ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
-        .child("search").child("search_header").child("field")
+        .child("search").child("search_header").child("field_box").child("field").child("input")
 }
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let title_style = desktop.shell.title_style(mut v, pal)
     let inner_w = desktop.shell.panel_inner_w(screen.win_w)
-    let title_w = 140.0
 
     v.col("search", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("search_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-            v.text_box("title", desktop.text.nav_search(), .Fixed { pt: title_w }, .Hug, title_style)
+            v.text("title", desktop.text.nav_search(), title_style)
             v.describe_heading()
-            design.text_field(mut v, "field", desktop.text.search_query_label(), state.query, pal, false, |move text| desktop.Msg.Search(Msg.Typed(text)))
+            v.col("field_box", ui.Box { w: .Fill, max_w: FIELD_MAX_W, h: .Hug }) { mut v =>
+                design.search_field(mut v, "field", desktop.text.search_query_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Search(Msg.Typed(text)), .None)
+            }
         }
+        design.divider(mut v, "header_line", pal)
+        v.spacer("header_gap", .Fill, .Fixed { pt: design.SPACE_2 })
         match state.status {
             .Loading => draw_skeleton(pal, mut v),
             .Empty => {
@@ -183,7 +188,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             }
             .Ready => {
                 let at = state.list.shown()
-                let rows_open = v.open_list("results", ui.Box { w: .Fill, h: .Fill }, at)
+                let rows_open = v.open_list("results", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
                 for i in at.first..at.end {
                     if i < state.rows.len() {
                         draw_row(state, state.rows[i], i, inner_w, pal, mut v)
@@ -293,16 +298,15 @@ priv fn row_height(row: Row) -> f32 {
 
 priv fn build_list(rows: Vec<Row>, view_h: f32) -> ui.VList {
     let heights: Vec<i64> = []
-    let heads: Vec<bool> = []
-    for row in rows {
-        heights.push(ui.engine.units(row_height(row)))
-        heads.push(row is .Header(_))
-    }
+    for row in rows { heights.push(ui.engine.units(row_height(row))) }
+    // A row marked as a head is pinned: the list expects it drawn again after the others. The
+    // section headers just scroll.
+    let heads: Vec<bool> = Vec.filled<bool>(rows.len(), false)
     ui.VList.from(heights.len(), 0u64, heights, heads, view_h, LIST_OVERSCAN)
 }
 
 priv fn list_h(window_h: f32) -> f32 {
-    let h = desktop.shell.content_h(window_h) - design.PAGE_HEADER_H
+    let h = desktop.shell.content_h(window_h) - design.PAGE_HEADER_H - design.DIVIDER_H - design.SPACE_2
     if h < 0.0 { 0.0 } else { h }
 }
 
@@ -756,19 +760,18 @@ priv fn draw_nav_row(ix: u64, title: str, subtitle: str, label: str, kind_label:
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
-        focus_for: id
+        focus_for: pal.focus_target(id)
     })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
     let kind_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
     let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
-    let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted) })
+    let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
     let text_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 80.0 }
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
         v.on_click(move msg)

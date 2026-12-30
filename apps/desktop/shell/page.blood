@@ -4,7 +4,7 @@ namespace desktop.shell
 /// Draws a page with a header title and a centred empty state until the feature fills it in.
 pub fn draw_empty_page(key: str, title: str, heading: str, body: str, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     let _ = screen
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let title_style = title_style(mut v, pal)
     let heading_style = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -16,4 +16,9 @@ pub fn draw_empty_page(key: str, title: str, heading: str, body: str, pal: desig
             v.text("body", body, body_style)
         }
     }
+}
+
+/// Style of a page's title.
+pub fn title_style(mut v: ui.View<desktop.Msg>, pal: design.Palette) -> ui.StyleId {
+    v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
 }

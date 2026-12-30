@@ -1,7 +1,7 @@
 /// In-memory `ArtworkStore`: there is no image decoder in memory and the demo artwork URLs use
-/// the `.invalid` domain, so every `get` answers `NotFound`. The cache is always empty and
-/// reports [[ARTWORK_DISK_LIMIT_BYTES]] as its limit; clearing it succeeds. The shell draws a
-/// neutral placeholder instead of an image.
+/// the `.invalid` domain, so `get` answers demo URLs with a cover drawn by [[music.demo.cover]]
+/// and any other URL with `NotFound`. The cache is always empty and reports
+/// [[ARTWORK_DISK_LIMIT_BYTES]] as its limit; clearing it succeeds.
 namespace music.memory
 
 pub layer ArtworkStore.Memory: music.ArtworkStore {
@@ -9,8 +9,10 @@ pub layer ArtworkStore.Memory: music.ArtworkStore {
 
     fn get(owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId {
         let req = music.new_request(owner)
-        let _ = want_px
-        let outcome: Result<music.ArtworkBitmap, music.Problem> = .Err(music.Problem.NotFound { detail: "no image decoder in memory" })
+        let outcome: Result<music.ArtworkBitmap, music.Problem> = match music.demo.cover(url, want_px) {
+            .Some(bitmap) => .Ok(bitmap)
+            .None => .Err(music.Problem.NotFound { detail: "no image decoder in memory" })
+        }
         push_artwork(events, music.ArtworkStoreEvent.Ready { request: req, url: url.clone(), outcome })
         req
     }

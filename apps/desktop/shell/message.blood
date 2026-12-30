@@ -49,6 +49,10 @@ pub enum ShellMsg {
     CloseRequested
     /// A tray command, media key or second-instance signal from the desktop host.
     DesktopEvent(music.DesktopEvent)
+    /// The primary mouse button went down or up, or Tab took over from the mouse.
+    InputChanged { pointer_down: bool, keyboard: bool }
+    /// Ends the press with this number once it has been on screen long enough to notice.
+    PressEnded(u64)
     /// Periodic wake so the launcher can notice a window move while it is visible.
     GeometryTick
     /// The launcher measured the window rectangle.

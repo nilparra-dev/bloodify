@@ -1,4 +1,5 @@
-﻿/// The sidebar: brand, Back and Forward, the fixed destinations and the playlist list.
+/// The title bar and the sidebar: app name, Back and Forward, the fixed destinations and the
+/// playlist list.
 namespace desktop.shell
 
 /// Extra height `v.list` realizes above and below the sidebar viewport, in points.
@@ -22,9 +23,9 @@ pub struct Sidebar {
 
 /// Visible height of the sidebar playlist list at `window_h`.
 pub fn sidebar_list_h(window_h: f32) -> f32 {
-    // Brand, logo, three top destinations, playlist heading and the two bottom destinations
-    // sit above the list, with one gap between every child of the sidebar column.
-    let fixed = design.SPACE_3 * 2.0 + design.SIDEBAR_ITEM_H * 6.0 + design.SPACE_6 + design.text_scaled(28.0) + design.SPACE_1 * 9.0
+    // The find button, three destinations and the playlist heading sit above the list, and a divider with its
+    // spacing and two destinations below it.
+    let fixed = design.TITLEBAR_H + design.SIDEBAR_ITEM_H * 6.0 + design.FIELD_H + design.SPACE_2 * 4.0 + design.DIVIDER_H
     let h = window_h - design.PLAYER_BAR_H - fixed
     if h < 0.0 { 0.0 } else { h }
 }
@@ -104,58 +105,58 @@ priv fn Sidebar.rebuild_list(mut sidebar: Sidebar, keep_offset: bool) {
 }
 
 priv fn build_list(total: u64, view_h: f32) -> ui.VList {
-    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SIDEBAR_ITEM_H + design.SPACE_1))
+    let heights: Vec<i64> = Vec.filled<i64>(total, ui.engine.units(design.SIDEBAR_ITEM_H))
     let heads: Vec<bool> = Vec.filled<bool>(total, false)
     ui.VList.from(total, 0u64, heights, heads, view_h, PLAYLIST_OVERSCAN)
+}
+
+/// Draws the strip that replaces the Windows title bar. Windows drags the window from it and
+/// draws the window buttons at its right end; [[HISTORY_BUTTONS]] is the part that takes clicks.
+pub fn draw_titlebar(nav: Nav, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let name = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    v.row("titlebar", ui.Box { w: .Fill, h: .Fixed { pt: design.TITLEBAR_H } }) { mut v =>
+        v.row("brand", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, align: .Center, pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.SPACE_2, bottom: 0.0 } }) { mut v =>
+            v.text("name", desktop.text.window_title(), name)
+            v.space()
+            design.icon_button(mut v, "back", desktop.text.nav_back(), .ChevronLeft, design.IconButtonSpec { size: .Sm, disabled: nav.back.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Back))
+            design.icon_button(mut v, "forward", desktop.text.nav_forward(), .ChevronRight, design.IconButtonSpec { size: .Sm, disabled: nav.forward.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Forward))
+        }
+    }
 }
 
 /// Draws the sidebar column.
 pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Screen, mut v: ui.View<desktop.Msg>) {
     let _ = screen
-    let brand = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
-    let label_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let section = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     let hint = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let control = v.style(ui.Style {
-        font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM)
-        color: .Some(pal.text_muted)
-        hover_color: .Some(pal.text)
-        hover_bg: .Some(pal.hover)
-        pressed_bg: .Some(pal.raised)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_2, design.SPACE_1)
-    })
     let playlist_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
-    let playlist_label_w = design.SIDEBAR_W - design.SPACE_3 * 4.0
+    let playlist_selected_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+    let playlist_label_w = design.SIDEBAR_W - design.SPACE_2 * 2.0 - design.SIDEBAR_ITEM_PAD_X * 2.0
     let playlist_label_st = v.style(ui.Style { font: playlist_font, color: .Some(pal.text_muted) })
-    let playlist_label_selected_st = v.style(ui.Style { font: playlist_font, color: .Some(pal.text) })
+    let playlist_label_selected_st = v.style(ui.Style { font: playlist_selected_font, color: .Some(pal.text) })
 
-    v.col("sidebar", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, gap: design.SPACE_1, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_3) }) { mut v =>
-        v.row("brand", ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, gap: design.SPACE_2 }) { mut v =>
-            v.text("name", desktop.text.window_title(), brand)
-            v.space()
-            v.button_styled("back", desktop.text.nav_back(), control, desktop.Msg.Shell(desktop.ShellMsg.Back))
-            v.button_styled("forward", desktop.text.nav_forward(), control, desktop.Msg.Shell(desktop.ShellMsg.Forward))
-        }
-        draw_spotify_logo(mut v, pal)
-        nav_item(mut v, "nav_home", desktop.text.nav_home(), nav.current is .Home, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Home)))
-        nav_item(mut v, "nav_search", desktop.text.nav_search(), nav.current is .Search, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Search)))
-        nav_item(mut v, "nav_library", desktop.text.nav_library(), nav.current is .Library, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Library)))
-        v.row("playlists_head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_2) }) { mut v =>
+    v.col("sidebar", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, pad: ui.Insets.xy(design.SPACE_2, 0.0) }) { mut v =>
+        draw_find(mut v, pal)
+        v.spacer("find_gap", .Fill, .Fixed { pt: design.SPACE_2 })
+        nav_item(mut v, "nav_home", desktop.text.nav_home(), .Home, nav.current is .Home, pal, Route.Home)
+        nav_item(mut v, "nav_search", desktop.text.nav_search(), .Search, nav.current is .Search, pal, Route.Search)
+        nav_item(mut v, "nav_library", desktop.text.nav_library(), .Library, nav.current is .Library, pal, Route.Library)
+        v.spacer("playlists_gap", .Fill, .Fixed { pt: design.SPACE_2 })
+        v.row("playlists_head", ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0) }) { mut v =>
             v.text("label", desktop.text.nav_playlists(), section)
         }
         if !sidebar.loaded && sidebar.playlists.is_empty() {
-            v.row("playlists_loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
+            v.row("playlists_loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_loading(), hint)
             }
             v.space()
         } else if sidebar.failed is .Some(_) && sidebar.playlists.is_empty() {
-            v.row("playlists_failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
+            v.row("playlists_failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_failed(), hint)
             }
             v.space()
         } else if sidebar.playlists.is_empty() {
-            v.row("playlists_empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SPACE_3, design.SPACE_1) }) { mut v =>
+            v.row("playlists_empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
                 v.text("text", desktop.text.playlists_empty(), hint)
             }
             v.space()
@@ -165,7 +166,7 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
                 let rows_open = v.open_list("playlists", ui.Box.fill(), at)
                 for i in at.first..at.end {
                     if i < sidebar.playlists.len() {
-                        draw_playlist_row(sidebar, nav, i, pal, label_font, playlist_label_w, playlist_label_st, playlist_label_selected_st, mut v)
+                        draw_playlist_row(sidebar, nav, i, pal, playlist_font, playlist_label_w, playlist_label_st, playlist_label_selected_st, mut v)
                     } else {
                         v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H } }, |mut _v| {})
                     }
@@ -177,8 +178,37 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
                 } })
             }
         }
-        nav_item(mut v, "nav_setup", desktop.text.nav_setup(), nav.current is .Setup, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
-        nav_item(mut v, "nav_settings", desktop.text.nav_settings(), nav.current is .Settings, pal, label_font, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Settings)))
+        v.col("sidebar_foot", ui.Box { w: .Fill, h: .Fixed { pt: design.SPACE_2 * 2.0 + design.DIVIDER_H }, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_2) }) { mut v =>
+            design.divider(mut v, "line", pal)
+        }
+        nav_item(mut v, "nav_setup", desktop.text.nav_setup(), .Download, nav.current is .Setup, pal, Route.Setup)
+        nav_item(mut v, "nav_settings", desktop.text.nav_settings(), .Settings, nav.current is .Settings, pal, Route.Settings)
+    }
+}
+
+/// The way into the command palette: looks like a field and shows its shortcut.
+priv fn draw_find(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
+    let id = v.scope_id().child("find")
+    let press = design.press_amount(mut v, "find", id, pal)
+    let st = v.style(ui.Style {
+        bg: .Some(pal.card)
+        hover_bg: .Some(pal.raised)
+        pressed_bg: .Some(pal.raised)
+        border_w: pal.hair
+        border: .Some(pal.border)
+        radius: design.RADIUS_LG
+        scale: 1.0 - design.PRESS_SINK * press
+        focus_for: pal.focus_target(id)
+    })
+    let text_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let keys_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_faint) })
+    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X - design.BORDER_W, 0.0), style: st }) { mut v =>
+        v.on_click(desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
+        v.describe_label(desktop.text.nav_find())
+        design.icon(mut v, "icon", .Search, design.IconSpec { size: design.ICON_SM, color: pal.text_faint })
+        v.text("text", desktop.text.nav_find(), text_st)
+        v.space()
+        v.text("keys", desktop.text.nav_find_keys(), keys_st)
     }
 }
 
@@ -189,15 +219,14 @@ priv fn draw_playlist_row(sidebar: Sidebar, nav: Nav, i: u64, pal: design.Palett
         _ => false
     }
     let st = v.style(ui.Style {
-        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
-        hover_bg: .Some(if selected { pal.raised } else { pal.hover })
+        bg: .Some(if selected { pal.selected } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { pal.selected } else { pal.hover })
         pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_3, 0.0)
-        focus_for: row_id
+        pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0)
+        focus_for: pal.focus_target(row_id)
     })
     let name = sidebar.playlists[i].name
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }, |mut v| {
@@ -208,46 +237,6 @@ priv fn draw_playlist_row(sidebar: Sidebar, nav: Nav, i: u64, pal: design.Palett
     })
 }
 
-priv fn nav_item(mut v: ui.View<desktop.Msg>, key: str, text: str, selected: bool, pal: design.Palette, label_font: ui.Font, move msg: desktop.Msg) {
-    let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
-        hover_bg: .Some(pal.hover)
-        pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
-        border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
-        radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_3, 0.0)
-        focus_for: id
-    })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, style: st }, |mut v| {
-        v.on_click(msg)
-        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.describe_label(text)
-        let label_st = v.style(ui.Style { font: label_font, color: .Some(if selected { pal.text } else { pal.text_muted }) })
-        v.text("label", text, label_st)
-    })
-}
-
-/// Full Spotify logo (mark and wordmark), at least 70 pt wide. The sidebar is never pure black
-/// or pure white, so the logo uses the one-colour version in the palette's text colour.
-priv fn draw_spotify_logo(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
-    let side: f32 = design.SPACE_6
-    let disc = v.style(ui.Style { corners: .Circle, bg: .Some(pal.text) })
-    let word = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
-    v.row("spotify_logo", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: side }, align: .Center, gap: design.SPACE_2 }) { mut v =>
-        v.stack("mark", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
-            v.col("disc", ui.Box { w: .Fill, h: .Fill, style: disc }, |mut v| { v.decorative() })
-            v.canvas_static("waves", ui.Size { w: side, h: side }, |mut c| {
-                let ink = pal.backdrop
-                let st = ui.canvas.StrokeStyle { width: side * 0.085, ink, caps: ui.CAP_ROUND }
-                // Three curved bands, widest at the top, cut out of the solid disc.
-                c.quad_bezier(ui.canvas.Pt.new(side * 0.24, side * 0.38), ui.canvas.Pt.new(side * 0.5, side * 0.29), ui.canvas.Pt.new(side * 0.76, side * 0.4), st)
-                c.quad_bezier(ui.canvas.Pt.new(side * 0.3, side * 0.52), ui.canvas.Pt.new(side * 0.5, side * 0.45), ui.canvas.Pt.new(side * 0.7, side * 0.54), st)
-                c.quad_bezier(ui.canvas.Pt.new(side * 0.36, side * 0.66), ui.canvas.Pt.new(side * 0.51, side * 0.61), ui.canvas.Pt.new(side * 0.64, side * 0.68), st)
-            })
-        }
-        v.text("word", desktop.text.spotify_wordmark(), word)
-    }
+priv fn nav_item(mut v: ui.View<desktop.Msg>, key: str, move text: str, icon: design.Icon, selected: bool, pal: design.Palette, move route: Route) {
+    design.sidebar_item(mut v, key, design.SidebarItemSpec { label: text, icon: .Some(icon), selected }, pal, .Some(desktop.Msg.Shell(desktop.ShellMsg.Go(route))))
 }

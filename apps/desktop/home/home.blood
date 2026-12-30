@@ -10,10 +10,13 @@ pub const PLAYLISTS_LIMIT: u64 = 50u64
 
 /// Pixel size asked from the artwork store for recent song rows and playlist cards.
 const RECENT_ART_PX: u64 = 64u64
-const PLAYLIST_ART_PX: u64 = 160u64
+const PLAYLIST_ART_PX: u64 = 320u64
 
 /// Cards per row on the playlist grid.
 const GRID_COLUMNS: u64 = 4u64
+
+/// Narrowest a playlist card gets once the window has room for more than four.
+const CARD_MIN_W: f32 = 190.0
 
 /// The four states of one home section.
 @derive(Eq, Show)
@@ -80,13 +83,14 @@ pub fn State.new() -> State {
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let title_style = desktop.shell.title_style(mut v, pal)
     let inner_w = desktop.shell.panel_inner_w(screen.win_w)
     v.col("home", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.nav_home(), title_style)
             v.describe_heading()
         }
+        design.divider(mut v, "header_line", pal)
         if state.recent_status is .Loading && state.playlists_status is .Loading {
             draw_skeleton(mut v, pal, inner_w)
         } else {
@@ -95,7 +99,9 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     w: .Fill
                     h: .Hug
                     gap: design.SPACE_6
-                    pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+                    // Rows and cards sit closer to the panel edge than text, so their hover fill
+                    // has room and their content still starts on `PAGE_EDGE`.
+                    pad: ui.Insets { left: design.PANEL_MARGIN, top: design.PAGE_TOP, right: design.PANEL_MARGIN, bottom: design.PAGE_EDGE }
                 }) { mut v =>
                     draw_recent_section(state, pal, inner_w, mut v)
                     draw_playlists_section(state, pal, inner_w, mut v)
@@ -112,7 +118,7 @@ priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w:
         w: .Fill
         h: .Fill
         gap: design.SPACE_6
-        pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_2, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+        pad: ui.Insets { left: design.PAGE_EDGE, top: design.PAGE_TOP, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
     }) { mut v =>
         v.decorative()
         design.skeleton(mut v, "playlists_heading", .Fixed { pt: 120.0 }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
@@ -139,19 +145,11 @@ priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w:
     }
 }
 
-priv fn draw_section_heading(mut v: ui.View<desktop.Msg>, pal: design.Palette, label: str) {
-    let st = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
-    v.row("heading", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-        v.text("label", label, st)
-        v.describe_heading()
-    }
-}
-
 priv fn draw_section_error(mut v: ui.View<desktop.Msg>, pal: design.Palette, failed_title: str, problem: music.Problem, retry_key: str, move on_retry: desktop.Msg) {
     let title = if problem is .Offline { desktop.text.offline_title() } else { failed_title }
     let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    v.col("failed", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+    v.col("failed", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, design.SPACE_2) }) { mut v =>
         v.text("title", title, title_st)
         v.text("body", desktop.text.problem_line(problem), body_st)
         v.row("retry_row", ui.Box { h: .Hug, justify: .Start }) { mut v =>
@@ -162,7 +160,7 @@ priv fn draw_section_error(mut v: ui.View<desktop.Msg>, pal: design.Palette, fai
 
 priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
     v.col("recent_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-        draw_section_heading(mut v, pal, desktop.text.home_recent_title())
+        design.section_label(mut v, "heading", desktop.text.home_recent_title(), design.SONG_ROW_PAD_X, pal)
         match state.recent_status {
             .Loading => {
                 design.skeleton_lines(mut v, "recent_loading", 3u64, design.SONG_ROW_NO_ART_H, design.SPACE_2, pal)
@@ -170,7 +168,7 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
             .Empty => {
                 let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
                 let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-                v.col("recent_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+                v.col("recent_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, design.SPACE_2) }) { mut v =>
                     v.text("title", desktop.text.home_empty_title(), title_st)
                     v.text("body", desktop.text.home_empty_body(), body_st)
                 }
@@ -179,38 +177,45 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
                 draw_section_error(mut v, pal, desktop.text.home_recent_failed_title(), problem, "recent_retry", desktop.Msg.Home(Msg.Reload))
             }
             .Ready => {
-                let text_w = if inner_w > 360.0 { inner_w - 220.0 } else { 120.0 }
-                let title_w = text_w * 0.55
-                let artist_w = text_w * 0.4
-                for i in 0..state.recent.len() {
-                    let item = state.recent[i]
-                    let playable = item.track.is_playable()
-                    design.song_row(
-                        mut v,
-                        "recent_${i}",
-                        design.SongRowSpec {
-                            title: item.track.name
-                            artist: item.track.artist_names
-                            label: item.label
-                            duration: item.duration
-                            show_artwork: true
-                            disabled: !playable
-                            artwork_image: item.image
-                            title_w
-                            artist_w
-                        },
-                        pal,
-                        .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
-                    )
+                let text_w = inner_w - design.ARTWORK_ROW_SIZE - design.SONG_DURATION_W - design.SONG_ROW_GAP * 3.0
+                let title_w = if text_w > 120.0 { text_w } else { 120.0 }
+                v.col("recent_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    for i in 0..state.recent.len() {
+                        let item = state.recent[i]
+                        let playable = item.track.is_playable()
+                        design.song_row(
+                            mut v,
+                            "recent_${i}",
+                            design.SongRowSpec {
+                                title: item.track.name
+                                artist: item.track.artist_names
+                                label: item.label
+                                duration: item.duration
+                                show_artwork: true
+                                disabled: !playable
+                                artwork_image: item.image
+                                title_w
+                                artist_w: title_w
+                            },
+                            pal,
+                            .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/// Playlist cards per row: as many as fit at [`CARD_MIN_W`], and never fewer than four.
+priv fn grid_columns(row_w: f32, gap: f32) -> u64 {
+    let fit = ((row_w + gap) / (CARD_MIN_W + gap)).to_u64()
+    if fit < GRID_COLUMNS { GRID_COLUMNS } else { fit }
+}
+
 priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
     v.col("playlists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
-        draw_section_heading(mut v, pal, desktop.text.home_playlists_title())
+        design.section_label(mut v, "heading", desktop.text.home_playlists_title(), design.SONG_ROW_PAD_X, pal)
         match state.playlists_status {
             .Loading => {
                 v.row("playlists_loading_cards", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Start }) { mut v =>
@@ -227,7 +232,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
             .Empty => {
                 let title_st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
                 let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-                v.col("playlists_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(0.0, design.SPACE_2) }) { mut v =>
+                v.col("playlists_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, design.SPACE_2) }) { mut v =>
                     v.text("title", desktop.text.home_playlists_empty_title(), title_st)
                     v.text("body", desktop.text.home_playlists_empty_body(), body_st)
                 }
@@ -236,11 +241,14 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                 draw_section_error(mut v, pal, desktop.text.home_playlists_failed_title(), problem, "playlists_retry", desktop.Msg.Home(Msg.Reload))
             }
             .Ready => {
-                let gap = design.SPACE_3
-                let gap_total = gap * (GRID_COLUMNS - 1u64).to_f32()
-                let card_w = if inner_w > gap_total + 4.0 * 96.0 { (inner_w - gap_total) / GRID_COLUMNS.to_f32() } else { 120.0 }
+                // Cards are inset so their covers line up with the text above and the rows' artwork.
+                let inset = design.PAGE_EDGE - design.PANEL_MARGIN - design.SPACE_2
+                let gap = design.SPACE_2
+                let row_w = inner_w + design.SPACE_2 * 2.0
+                let columns = grid_columns(row_w, gap)
+                let card_w = (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
                 let art_w = card_w - design.SPACE_4
-                let art_size = if art_w > design.ARTWORK_HEADER_SIZE { design.ARTWORK_HEADER_SIZE } else { art_w }
+                let art_size = art_w
                 let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
                 let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
                 let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
@@ -248,9 +256,9 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                 let label_w = card_w - design.SPACE_4
                 let i: u64 = 0u64
                 while i < state.playlists.len() {
-                    v.row("playlist_row_${i}", ui.Box { w: .Fill, h: .Hug, gap, align: .Start }) { mut v =>
+                    v.row("playlist_row_${i}", ui.Box { w: .Fill, h: .Hug, gap, align: .Start, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
                         let j = i
-                        while j < state.playlists.len() && j < i + GRID_COLUMNS {
+                        while j < state.playlists.len() && j < i + columns {
                             let image = state.playlists[j].image
                             let name = state.playlists[j].playlist.name
                             let owner = state.playlists[j].playlist.owner_name
@@ -258,17 +266,16 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                             let card_st = v.style(ui.Style {
                                 hover_bg: .Some(pal.hover)
                                 pressed_bg: .Some(pal.raised)
-                                border_w: design.BORDER_W
+                                border_w: pal.hair
                                 border: .Some(ui.Color.clear())
-                                pressed_border: .Some(pal.focus)
                                 radius: design.RADIUS_LG
                                 pad: ui.Insets.all(design.SPACE_2)
-                                focus_for: card_id
+                                focus_for: pal.focus_target(card_id)
                             })
                             v.col("playlist_card_${j}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: card_st }) { mut v =>
                                 v.on_click(desktop.Msg.Home(Msg.OpenPlaylist(j)))
                                 v.describe_label(state.playlists[j].label)
-                                design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: false, image, label: "" }, pal)
+                                design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: true, image, label: "" }, pal)
                                 design.fitted_text_box(mut v, "name", name, name_font, label_w, .Fill, name_st)
                                 if owner.len() > 0u64 {
                                     design.fitted_text_box(mut v, "owner", owner, meta_font, label_w, .Fill, meta_st)
@@ -277,7 +284,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                             j += 1u64
                         }
                     }
-                    i += GRID_COLUMNS
+                    i += columns
                 }
             }
         }

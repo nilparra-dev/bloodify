@@ -70,15 +70,19 @@ pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palet
     let named = spec.label.len() > 0u64
     match spec.image {
         .Some(id) => {
+            // An image ignores its own radius; the box around it clips the corners.
             let st = v.style(ui.Style { radius, bg: .Some(pal.raised), clip_children: true })
-            v.image_styled(key, ui.Size { w: side, h: side }, id, st)
-            if named { v.describe_image(spec.label) } else { v.decorative() }
+            v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }, |mut v| {
+                if named { v.describe_image(spec.label) } else { v.decorative() }
+                v.image("image", ui.Size { w: side, h: side }, id)
+                v.decorative()
+            })
         }
         .None => {
             let st = v.style(ui.Style {
                 radius
                 bg: .Some(pal.raised)
-                border_w: BORDER_W
+                border_w: pal.hair
                 border: .Some(pal.border)
             })
             v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }, |mut v| {
@@ -124,7 +128,8 @@ pub fn playing_indicator<Msg>(mut v: ui.View<Msg>, key: str, playing: bool, colo
 // --- Song row ---
 
 /// One row of a song list. Height is 48 with artwork and 36 without. A playing song shows the
-/// playing indicator and its title uses `accent_text`; an unplayable song is muted and cannot be
+/// playing indicator (in the index column, or at the end of the row when there is none) and its
+/// title uses `accent_text`; an unplayable song is muted and cannot be
 /// activated. Set `title_w` and `artist_w` to cut long text with an ellipsis.
 pub struct SongRowSpec {
     pub title: view str
@@ -176,12 +181,9 @@ priv fn song_row_style<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
-        border_w: BORDER_W
-        border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
         radius: RADIUS_MD
         pad: ui.Insets.xy(SONG_ROW_PAD_X, 0.0)
-        focus_for: id
+        focus_for: pal.focus_target(id)
     })
 }
 
@@ -197,11 +199,7 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     if spec.disabled { v.describe(ui.DISABLED, "") }
     if spec.selected { v.describe(ui.SELECTED, "") }
 
-    if spec.show_artwork {
-        let art = ArtworkSpec { size: ARTWORK_ROW_SIZE, large: false, image: spec.artwork_image, label: "" }
-        artwork(mut v, "art", art, pal)
-    }
-    if spec.show_index || spec.playing {
+    if spec.show_index {
         let col_st = v.style(ui.Style { pad: ui.Insets.zero() })
         v.row("index", ui.Box { w: .Fixed { pt: SONG_INDEX_W }, h: .Hug, align: .Center, justify: .Center, style: col_st }, |mut v| {
             if spec.playing {
@@ -214,6 +212,10 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
                 v.text_box("no", "${spec.index + 1u64}", .Fill, .Hug, index_st)
             }
         })
+    }
+    if spec.show_artwork {
+        let art = ArtworkSpec { size: ARTWORK_ROW_SIZE, large: false, image: spec.artwork_image, label: "" }
+        artwork(mut v, "art", art, pal)
     }
     let title_font = font(TYPE_BODY, WEIGHT_MEDIUM)
     let artist_font = font(TYPE_CONTROL, WEIGHT_REGULAR)
@@ -250,8 +252,12 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     } else {
         v.text_box("title", spec.title, .Fill, .Hug, title_st)
     }
-    if spec.duration.len() > 0u64 {
+    if spec.playing && !spec.show_index {
         if spec.title_w > 0.0 { v.space() }
+        playing_indicator(mut v, "bars", true, pal.accent_text, ICON_SM, "")
+    }
+    if spec.duration.len() > 0u64 {
+        if spec.title_w > 0.0 && (!spec.playing || spec.show_index) { v.space() }
         let duration_st = v.style(ui.Style {
             font: numbers_font(TYPE_XS)
             color: .Some(if spec.disabled { pal.text_faint } else { pal.text_muted })
@@ -315,6 +321,7 @@ pub struct SidebarItemSpec {
 pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, pal: Palette, move on_click: Option<Msg>) {
     let id = v.scope_id().child(key)
     let ink = if spec.selected { pal.text } else { pal.text_muted }
+    let weight = if spec.selected { WEIGHT_MEDIUM } else { WEIGHT_REGULAR }
     let clickable = !spec.disabled && on_click is .Some(_)
     let st = if spec.disabled {
         v.style(ui.Style {
@@ -325,28 +332,28 @@ pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, p
         })
     } else {
         v.style(ui.Style {
-            bg: .Some(if spec.selected { pal.raised } else { ui.Color.clear() })
+            bg: .Some(if spec.selected { pal.selected } else { ui.Color.clear() })
             hover_bg: .Some(pal.hover)
             pressed_bg: .Some(pal.raised_strong)
-            border_w: BORDER_W
-            border: .Some(ui.Color.clear())
-            pressed_border: .Some(pal.focus)
             radius: RADIUS_MD
             pad: ui.Insets.xy(SIDEBAR_ITEM_PAD_X, 0.0)
-            focus_for: id
+            focus_for: pal.focus_target(id)
         })
     }
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: SIDEBAR_ITEM_H }, align: .Center, gap: SPACE_2, style: st }, |mut v| {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: SIDEBAR_ITEM_H }, align: .Center, gap: SPACE_3, style: st }, |mut v| {
         let click = move on_click
         if click is .Some(msg) && clickable { v.on_click(move msg) }
         if clickable { v.describe_label(spec.label) }
-        if spec.selected { v.describe(ui.SELECTED, "") }
-        if spec.disabled { v.describe(ui.DISABLED, "") }
+        if spec.disabled {
+            v.describe(ui.DISABLED, "")
+        } else {
+            v.describe(if spec.selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
         match spec.icon {
             .None => {}
-            .Some(kind) => icon(mut v, "icon", kind, IconSpec { size: ICON_SM, color: ink })
+            .Some(kind) => icon(mut v, "icon", kind, IconSpec { size: ICON_SM, color: if spec.selected { pal.accent_text } else { pal.text_faint } })
         }
-        let label_st = v.style(ui.Style { font: font(TYPE_CONTROL, WEIGHT_REGULAR), color: .Some(ink) })
+        let label_st = v.style(ui.Style { font: font(TYPE_CONTROL, weight), color: .Some(ink) })
         v.text("label", spec.label, label_st)
     })
 }
@@ -396,6 +403,7 @@ pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, 
     let position_s = (pos.to_f64() / 1000.0).to_f32()
     let duration_s = (duration.to_f64() / 1000.0).to_f32()
     let position_whole_s = pos / 1000u64
+    let grip = press_amount(mut v, key, v.scope_id().child(key).child("action"), pal)
     v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: SEEK_BAR_H }, style: root_st }, |mut v| {
         if spec.disabled {
             v.col("action", ui.Box.fill(), |mut v| {
@@ -407,12 +415,9 @@ pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, 
             let action_id = v.scope_id().child("action")
             let action_st = v.style(ui.Style {
                 bg: .Some(ui.Color.clear())
-                border_w: BORDER_W
-                border: .Some(ui.Color.clear())
-                pressed_border: .Some(pal.focus)
                 radius: RADIUS_SM
                 pad: ui.Insets.zero()
-                focus_for: action_id
+                focus_for: pal.focus_target(action_id)
             })
             v.button_box("action", "", .Fill, .Fill, action_st, on_event(SeekEvent.Commit(pos)))
             v.describe_label(label)
@@ -436,7 +441,7 @@ pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, 
             v.on_key(.Home, ui.Mods {}, on_event(SeekEvent.Commit(0u64)))
             v.on_key(.End, ui.Mods {}, on_event(SeekEvent.Commit(duration)))
         }
-        paint_slider_track(mut v, "visual", width, ratio, SEEK_TRACK_H, SEEK_THUMB, pal)
+        paint_slider_track(mut v, "visual", ratio, SliderLook { width, track_h: SEEK_TRACK_H, thumb: SEEK_THUMB, fill: pal.accent, grip }, pal)
     })
 }
 
@@ -464,6 +469,7 @@ pub fn volume_slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: Volum
     let value = ui.clamp01(spec.value)
     let percent = std.f32.round(value * 100.0).to_u64()
     let root_st = v.style(ui.Style { opacity: if spec.disabled { DISABLED_OPACITY } else { 1.0 } })
+    let grip = press_amount(mut v, key, v.scope_id().child(key).child("action"), pal)
     v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: VOLUME_H }, style: root_st }, |mut v| {
         if spec.disabled {
             v.col("action", ui.Box.fill(), |mut v| {
@@ -475,12 +481,9 @@ pub fn volume_slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: Volum
             let action_id = v.scope_id().child("action")
             let action_st = v.style(ui.Style {
                 bg: .Some(ui.Color.clear())
-                border_w: BORDER_W
-                border: .Some(ui.Color.clear())
-                pressed_border: .Some(pal.focus)
                 radius: RADIUS_SM
                 pad: ui.Insets.zero()
-                focus_for: action_id
+                focus_for: pal.focus_target(action_id)
             })
             v.button_box("action", "", .Fill, .Fill, action_st, on_change(value))
             v.describe_label(label)
@@ -504,27 +507,38 @@ pub fn volume_slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: Volum
             v.on_key(.Home, ui.Mods {}, on_change(0.0))
             v.on_key(.End, ui.Mods {}, on_change(1.0))
         }
-        paint_slider_track(mut v, "visual", width, value, VOLUME_TRACK_H, VOLUME_THUMB, pal)
+        paint_slider_track(mut v, "visual", value, SliderLook { width, track_h: VOLUME_TRACK_H, thumb: VOLUME_THUMB, fill: pal.text, grip }, pal)
     })
 }
 
-/// Decorative track, accent fill and circular thumb shared by the seek bar and volume slider.
-priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, width: f32, ratio: f32, track_h: f32, thumb: f32, pal: Palette) {
-    let travel = width - thumb
+/// Sizes and fill of a slider, and how far its thumb is held, from 0 to 1.
+@derive(Copy)
+priv struct SliderLook {
+    width: f32
+    track_h: f32
+    thumb: f32
+    fill: ui.Color
+    grip: f32
+}
+
+/// Decorative track, fill and circular thumb shared by the seek bar and volume slider. The thumb
+/// grows while it is held.
+priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, look: SliderLook, pal: Palette) {
+    let travel = look.width - look.thumb
     let thumb_x = travel * ratio
-    let fill_w = if ratio > 0.0 { thumb_x + thumb * 0.5 } else { 0.0 }
+    let fill_w = if ratio > 0.0 { thumb_x + look.thumb * 0.5 } else { 0.0 }
     v.stack(key, ui.Box.fill(), |mut v| {
         v.decorative()
         v.row("track_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
             let track_st = v.style(ui.Style {
                 corners: .Capsule
-                bg: .Some(pal.raised_strong)
+                bg: .Some(pal.track)
                 clip_children: true
             })
-            v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: track_h }, style: track_st }, |mut v| {
+            v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: look.track_h }, style: track_st }, |mut v| {
                 let fill_st = v.style(ui.Style {
                     corners: .Capsule
-                    bg: .Some(pal.accent)
+                    bg: .Some(look.fill)
                     opacity: if ratio > 0.0 { 1.0 } else { 0.0 }
                 })
                 v.col("fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: fill_st }, |mut _v| {})
@@ -534,8 +548,17 @@ priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, width: f32, ratio
             pad: ui.Insets { left: thumb_x, top: 0.0, right: travel - thumb_x, bottom: 0.0 }
         })
         v.row("thumb_row", ui.Box { w: .Fill, h: .Fill, align: .Center, style: thumb_row_st }, |mut v| {
-            let thumb_st = v.style(ui.Style { corners: .Circle, bg: .Some(pal.text) })
-            v.col("thumb", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: thumb }, style: thumb_st }, |mut _v| {})
+            let thumb_st = v.style(ui.Style {
+                corners: .Circle
+                bg: .Some(on_accent())
+                border_w: pal.hair
+                border: .Some(pal.border_strong)
+                shadow_blur: CONTROL_SHADOW_BLUR
+                shadow_dy: CONTROL_SHADOW_DY
+                shadow_alpha: SHADOW_ALPHA
+                scale: 1.0 + THUMB_GROW * look.grip
+            })
+            v.col("thumb", ui.Box { w: .Fixed { pt: look.thumb }, h: .Fixed { pt: look.thumb }, style: thumb_st }, |mut _v| {})
         })
     })
 }

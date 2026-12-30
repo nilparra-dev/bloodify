@@ -24,7 +24,8 @@ const SORT_ADDED: u64 = 0
 const SORT_NAME: u64 = 1
 const SORT_EXTRA: u64 = 2
 
-const HEADER_CONTROLS_H: f32 = 136.0
+const HEADER_CONTROLS_H: f32 = design.PAGE_HEADER_H + design.DIVIDER_H + design.SEGMENT_H + design.SPACE_3 * 2.0
+const FILTER_W: f32 = 220.0
 const FOOTER_H: f32 = 44.0
 const MAX_ART: u64 = 96
 const LIKED_ENTRY: u64 = 18_446_744_073_709_551_615u64
@@ -144,10 +145,16 @@ pub fn list_height(window_h: f32) -> f32 {
     if h < 80.0 { 80.0 } else { h }
 }
 
+/// Width left for a row's text beside its artwork.
+priv fn row_text_w(inner_w: f32) -> f32 {
+    let w = inner_w - design.ARTWORK_ROW_SIZE - design.SPACE_3
+    if w < 80.0 { 80.0 } else { w }
+}
+
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     let inner_w = desktop.shell.panel_inner_w(screen.win_w)
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let title_style = desktop.shell.title_style(mut v, pal)
     let caption_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let error_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
@@ -162,7 +169,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         title_dim: row_title_dim
         title_font
         subtitle_font
-        text_w: if inner_w > 80.0 { inner_w - 80.0 } else { 80.0 }
+        text_w: row_text_w(inner_w)
     }
 
     let tabs: [str; 4] = [
@@ -178,28 +185,24 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 v.text("title", desktop.text.nav_library(), title_style)
                 v.describe_heading()
                 v.space()
-                design.button(mut v, "new_playlist", desktop.text.library_new_playlist(), design.ButtonSpec { kind: .Primary, icon: .Some(.Plus), size: .Sm }, pal, desktop.Msg.Library(Msg.OpenCreate))
+                v.col("filter_box", ui.Box { w: .Fixed { pt: FILTER_W }, h: .Hug }, |mut v| {
+                    design.search_field(mut v, "filter", desktop.text.library_filter_label(), state.filter, desktop.text.search_clear(), pal, |move text| desktop.Msg.Library(Msg.Filter(text)), .None)
+                })
+                design.button(mut v, "new_playlist", desktop.text.library_new_playlist(), design.ButtonSpec { kind: .Secondary, icon: .Some(.Plus) }, pal, desktop.Msg.Library(Msg.OpenCreate))
             })
-            v.col("controls", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.PAGE_EDGE, bottom: design.SPACE_3 } }, |mut v| {
-                v.row("filter_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_3 }, |mut v| {
-                    v.text("filter_caption", desktop.text.library_filter(), caption_style)
-                    v.col("filter_box", ui.Box { w: .Fixed { pt: 260.0 }, h: .Hug }, |mut v| {
-                        design.text_field(mut v, "filter", desktop.text.library_filter_label(), state.filter, pal, false, |move text| desktop.Msg.Library(Msg.Filter(text)))
-                    })
-                    v.space()
-                    design.segments(mut v, "library_tabs", tabs, state.tab, 360.0, pal, |i| desktop.Msg.Library(Msg.Tab(i)))
-                })
-                v.row("sort_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_3 }, |mut v| {
-                    if state.tab == TAB_ARTISTS {
-                        let labels: [str; 2] = [desktop.text.library_sort_added(), desktop.text.library_sort_name()]
-                        let selected = if state.sort > 1u64 { 1u64 } else { state.sort }
-                        design.segments(mut v, "library_sort", labels, selected, 240.0, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
-                    } else {
-                        let extra = if state.tab == TAB_PLAYLISTS { desktop.text.library_sort_owner() } else { desktop.text.library_sort_artist() }
-                        let shown: [str; 3] = [desktop.text.library_sort_added(), desktop.text.library_sort_name(), extra]
-                        design.segments(mut v, "library_sort", shown, state.sort, 300.0, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
-                    }
-                })
+            design.divider(mut v, "header_line", pal)
+            v.row("controls", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_3, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_3, right: design.PAGE_EDGE, bottom: design.SPACE_3 } }, |mut v| {
+                design.segments(mut v, "library_tabs", tabs, state.tab, pal, |i| desktop.Msg.Library(Msg.Tab(i)))
+                v.space()
+                if state.tab == TAB_ARTISTS {
+                    let labels: [str; 2] = [desktop.text.library_sort_added(), desktop.text.library_sort_name()]
+                    let selected = if state.sort > 1u64 { 1u64 } else { state.sort }
+                    design.segments(mut v, "library_sort", labels, selected, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
+                } else {
+                    let extra = if state.tab == TAB_PLAYLISTS { desktop.text.library_sort_owner() } else { desktop.text.library_sort_artist() }
+                    let shown: [str; 3] = [desktop.text.library_sort_added(), desktop.text.library_sort_name(), extra]
+                    design.segments(mut v, "library_sort", shown, state.sort, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
+                }
             })
             v.col("body", ui.Box.fill(), |mut v| {
                 draw_body(state, pal, inner_w, styles, caption_style, body_style, error_style, mut v)
@@ -232,7 +235,7 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, styles: ListS
                 })
             } else {
                 let at = state.list.shown()
-                let rows_open = v.open_list("library_list", ui.Box.fill(), at)
+                let rows_open = v.open_list("library_list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
                 for i in at.first..at.end {
                     if i < state.view.len() {
                         draw_row(state, state.view[i], i, i == state.need_end, pal, inner_w, styles, mut v)
@@ -341,18 +344,17 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
     let _ = focused
     let title_font = styles.title_font
     let subtitle_font = styles.subtitle_font
-    let text_w = if inner_w > 80.0 { inner_w - 80.0 } else { 80.0 }
+    let text_w = row_text_w(inner_w)
     let row_id = v.scope_id().index(view_ix)
     let row_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_2, 0.0)
-        focus_for: row_id
+        pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
+        focus_for: pal.focus_target(row_id)
     })
     if state.tab == TAB_LIKED && raw == LIKED_ENTRY {
         let tile_st = v.style(ui.Style { bg: .Some(pal.raised), radius: design.ARTWORK_RADIUS_SM })

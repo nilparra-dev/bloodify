@@ -20,6 +20,9 @@ pub fn nav_library() -> str { "Your Library" }
 pub fn nav_setup() -> str { "Set Up Playback" }
 pub fn nav_settings() -> str { "Settings" }
 pub fn nav_playlists() -> str { "Playlists" }
+pub fn search_clear() -> str { "Clear" }
+pub fn nav_find() -> str { "Quick find" }
+pub fn nav_find_keys() -> str { "Ctrl K" }
 pub fn nav_back() -> str { "Back" }
 pub fn nav_forward() -> str { "Forward" }
 
@@ -92,7 +95,6 @@ pub fn player_next() -> str { "Next" }
 pub fn player_queue() -> str { "Queue" }
 pub fn player_queue_hide() -> str { "Hide queue" }
 pub fn player_unknown_artist() -> str { "Unknown artist" }
-pub fn player_device() -> str { "Playing on this device" }
 
 // --- Tray ---
 
@@ -132,11 +134,14 @@ pub fn settings_empty_body() -> str { "Theme, account and player settings live h
 pub fn settings_appearance() -> str { "Appearance" }
 pub fn settings_playback() -> str { "Playback" }
 pub fn settings_account() -> str { "Account" }
+pub fn settings_theme() -> str { "Theme" }
+pub fn settings_player() -> str { "Soloist" }
 pub fn settings_client_id() -> str { "Client ID" }
 pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
 pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID. Check the value and try again." }
 pub fn settings_client_id_saved() -> str { "Client ID saved." }
-pub fn settings_cache() -> str { "Cache" }
+pub fn settings_cache() -> str { "Storage" }
+pub fn settings_cache_artwork() -> str { "Artwork cache" }
 pub fn settings_about() -> str { "About" }
 pub fn settings_saved() -> str { "Saved." }
 pub fn settings_loading() -> str { "Loading settings…" }
@@ -215,7 +220,6 @@ pub fn home_playlists_failed_title() -> str { "Playlists could not be loaded" }
 pub fn home_playlists_empty_title() -> str { "No playlists yet" }
 pub fn home_playlists_empty_body() -> str { "Playlists you create or follow show up here." }
 pub fn offline_title() -> str { "You're offline" }
-pub fn spotify_wordmark() -> str { "Spotify" }
 
 // --- player text ---
 
@@ -403,7 +407,6 @@ pub fn library_tab_playlists() -> str { "Playlists" }
 pub fn library_tab_albums() -> str { "Albums" }
 pub fn library_tab_artists() -> str { "Artists" }
 pub fn library_tab_liked() -> str { "Liked" }
-pub fn library_filter() -> str { "Filter" }
 pub fn library_filter_label() -> str { "Filter library" }
 pub fn library_sort_added() -> str { "Added" }
 pub fn library_sort_name() -> str { "Name" }
