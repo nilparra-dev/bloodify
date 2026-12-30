@@ -2,7 +2,7 @@
 
 Background app updates for Bloodify. It checks the repository's GitHub Releases once a day, accepts only a release whose `update.json` manifest verifies with the public key compiled into the app, downloads the installer to `%LOCALAPPDATA%\Bloodify\updates`, and installs it on restart through a detached PowerShell helper with a startup health probe and rollback. App updates are independent of Soloist updates.
 
-The folder is a chrome feature (`State`, `Msg`, `on`) plus a small transport service. It compiles inside `apps/desktop` before the shell calls it. The wiring block below is the only shell change it needs.
+The folder is a chrome feature (`State`, `Msg`, `on`) plus a small transport service. It compiles inside `apps/desktop` and the shell wires it as `App.updates` and `desktop.Msg.Updates`. The wiring section below records that surface for maintainers.
 
 ## Files
 
@@ -47,12 +47,12 @@ Rejections (bad signature, URL outside this repository's releases, bad manifest,
 
 ```json
 {
-  "version": "0.2.0",
-  "installer_url": "https://github.com/nilparra-dev/bloodify/releases/download/v0.2.0/Bloodify-Setup-0.2.0.exe",
+  "version": "1.1.0",
+  "installer_url": "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/Bloodify-Setup-1.1.0.exe",
   "sha256": "64 lowercase hex digits of the installer",
   "size_bytes": 12345678,
   "notes": "Optional release notes.",
-  "minimum_version": "0.1.0"
+  "minimum_version": "1.0.0"
 }
 ```
 
@@ -65,8 +65,8 @@ Required fields are `version`, `installer_url` and `sha256`. `size_bytes`, `note
 ## Keys
 
 - **Public key:** `public_key.blood` holds the 65-byte uncompressed point (`0x04 || X || Y`) compiled into the app. The release workflow checks that the signing key secret produces this exact public key.
-- **Private key:** kept outside the repository at `C:\dev\bloodify-secrets\update-signing-key.pem`. It is a PKCS#8 P-256 PEM. Never commit it, paste it into a prompt, or write it into a log.
-- **GitHub secret:** `UPDATE_SIGNING_KEY_PEM` holds the PEM contents. The workflow fails when it is missing. Rotating the key requires a release signed with the old key until users have the new public key, then a release built with the new key.
+- **Private key:** kept outside the repository in the owner's secret store. It is a PKCS#8 P-256 PEM. Never commit it, paste it into a prompt, or write it into a log.
+- **GitHub secret:** `UPDATE_SIGNING_KEY_PEM` holds the PEM contents. The workflow fails when it is missing and when it does not match the public key compiled into the commit being built. Rotating the key before a published release means updating `public_key.blood`, replacing the secret and removing the old key from the owner's secret store. Rotating it after a public release needs a bridge release whose app embeds the new public key but whose manifest is signed with the old key, so existing installs accept it. The current workflow refuses that combination and the bridge release has to be signed by hand; see `docs/releasing.md`.
 - **Code signing (optional):** `WINDOWS_CODESIGN_PFX_BASE64` and `WINDOWS_CODESIGN_PFX_PASSWORD` sign the installer with `signtool`. Without them the workflow skips signing and SmartScreen may warn users.
 
 The generated release signature can be base64 or hex; the in-app parser accepts both.
@@ -100,7 +100,7 @@ The helper:
 4. clears a stale `healthy.json` and runs the staged installer with `/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS`;
 5. starts `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe --update-probe` (falling back to the current executable path if missing) and waits up to 45 s for `healthy.json` whose `version` matches the new version. A probe that exits, even with code 0, does not count as healthy; after the marker appears, the probe exits or the deadline passes, the helper waits up to 5 s and stops the probe;
 6. on health, copies the staged installer to `current-installer.exe`, writes `healthy` to `apply-result.json`, removes pending/healthy/backup/staged files and itself, and opens the installed app;
-7. on failure, stops the probe, reruns the previous installer silently (or restores the copied executable), writes `rolled_back`, clears pending/healthy/staged files, deletes itself and relaunches the restored app. `boot` turns that result into `Phase.RolledBack`.
+7. on failure, stops the probe, reruns the previous installer silently (or restores the copied executable), writes `rolled_back` (even when the restore itself fails, with the detail `rollback failed`), clears pending/healthy/staged files, deletes itself and relaunches the restored app (or the current executable when the restore failed). `boot` turns that result into `Phase.RolledBack`.
 
 The probe process writes `healthy.json` from `mark_healthy()` in `--update-probe` mode and returns 0 without opening a window. Main also calls `mark_healthy()` once after the first healthy normal launch turn.
 
@@ -130,12 +130,12 @@ if desktop.updates.is_update_probe() {
 }
 ```
 
-In the live `provide` block add `desktop.updates.Transport.Live` and replace the `desktop.shell.launch(true)` call with:
+In the live `provide` block add `desktop.updates.Transport.Live` and wrap the `desktop.shell.launch_with_timings(true, timings, started_ns)` call:
 
 ```blood
 match desktop.updates.apply_pending_on_startup() {
     .Some(code) => code
-    .None => desktop.shell.launch(true)
+    .None => desktop.shell.launch_with_timings(true, timings, started_ns)
 }
 ```
 
@@ -160,7 +160,7 @@ In the demo `provide` block add `desktop.updates.Transport.Live` so the feature 
 }
 ```
 
-- in the `.Pump` arm send `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))`;
+- in the `.Pump` arm send `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))` when `updates_tick_due(s)` allows it, so a hidden idle window does not rerun the daily gate;
 - in `declare`, declare `sh.every("updates", std.time.millis(UPDATES_TICK_INTERVAL_MS), desktop.Msg.Updates(desktop.updates.Msg.Tick))` when `s.live` so an idle live window still checks once a day; the shell does not declare it in demo, and the updater's `ctx.live` guard returns before any request;
 - in `send_chrome` add `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Service(answer.clone())))`;
 - in `send_image_ready` add `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Image(ready)))`;
@@ -170,7 +170,7 @@ Why the completion loop: update requests use `music.Http` through `Transport`, n
 
 ## Cutting a release
 
-1. Bump `version` in `apps/desktop/package.blood` and `music.product.VERSION` to the same value. Update `notes` in the manifest generation if needed.
+1. Bump `version` in `apps/desktop/package.blood` and `music.product.VERSION` to the same value. Update `notes` in the manifest generation if needed. The full checklist is in `docs/releasing.md`.
 2. Commit, tag `vX.Y.Z`, and push the tag, or run the Release workflow manually (`workflow_dispatch` creates a draft for the current package version at the selected commit).
 3. The workflow runs `scripts\check.cmd`, `scripts\build.ps1`, `installer\build-installer.ps1`, optional installer signing, then generates `update.json` and `update.json.sig` and creates a **draft** GitHub Release with the installer and both manifest files. It never publishes.
 4. Review the installer, manifest and signature, write user notes, then publish the draft. Published non-prerelease releases become visible to the updater; keep test releases as drafts or prereleases.

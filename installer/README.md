@@ -10,7 +10,7 @@ Requirements: Windows 10 or 11 x64, the Blood 0.0.26 toolchain that `scripts\bui
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-The script builds `build\Bloodify.exe` when it is missing, reads `NAME`, `VERSION`, `APP_ID`, `DATA_DIR_NAME` and `SPOTIFY_CREDENTIAL_TARGET` from `packages\music\product.blood`, and passes them to ISCC as `/D` defines. The result is `build\installer\Bloodify-<version>-setup.exe` (for example `build\installer\Bloodify-0.1.0-setup.exe`). Pass `-Rebuild` to rebuild the app first, or `-Iscc <path>` to pick a specific compiler.
+The script builds `build\Bloodify.exe` when it is missing, reads `NAME`, `VERSION`, `APP_ID`, `DATA_DIR_NAME` and `SPOTIFY_CREDENTIAL_TARGET` from `packages\music\product.blood`, and passes them to ISCC as `/D` defines. The result is `build\installer\Bloodify-<version>-setup.exe` (for example `build\installer\Bloodify-1.0.0-setup.exe`). Pass `-Rebuild` to rebuild the app first, or `-Iscc <path>` to pick a specific compiler.
 
 `build\Bloodify.exe` embeds the icon from `apps\desktop\app.ico` and its `VERSIONINFO` from `apps\desktop\package.blood`.
 
@@ -59,7 +59,7 @@ Set one of these before running `build-installer.ps1`:
 Example with a PFX kept outside the repository:
 
 ```powershell
-$env:BLOODIFY_SIGN_CERT_PFX = "C:\secure\bloodify-codesign.pfx"
+$env:BLOODIFY_SIGN_CERT_PFX = "<folder outside the repository>\bloodify-codesign.pfx"
 $env:BLOODIFY_SIGN_CERT_PASSWORD = "<password>"
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
