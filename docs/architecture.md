@@ -11,14 +11,41 @@ apps/desktop ──► spotify, soloist, storage, design ──► music
 | Package | Holds today | May use |
 |---|---|---|
 | `packages/music` | Types, the twelve service contracts, an in-memory layer for each service, demo data | nothing of ours, `caps: []` |
-| `packages/design` | Palettes, type scale, spacing, radii, layout sizes, focus ring | `music`, `ui` for colour and font types |
-| `packages/spotify` | Manifest and namespace for the future `Account` and `Catalog` layers | `music` |
-| `packages/soloist` | Manifest and namespace for the future `Player` layer | `music` |
-| `packages/storage` | Manifest and namespace for the future `Settings`, `LibraryCache` and `ArtworkStore` layers | `music` |
-| `packages/windows_host` | Manifest with an empty `ffi` declaration and a namespace. The only package that may carry C sources | `music` |
-| `apps/desktop` | Entry point, interface text, shell and one folder per feature | all of the above, `ui`, `ui.app`, `ui.tokens` |
+| `packages/design` | Tokens (palettes, type scale, font registration, spacing, radii, layout and control sizes, focus ring), bundled Inter and OpenMono fonts, outline icons, interface and music components | `music`, `ui` and `ui.app` for drawing and font registration, `caps: []` |
+| `packages/spotify` | Live `Account` and `Catalog` layers (`spotify.Live`) over `Http`, `Secrets`, `Hashing` and `Desktop` | `music`, standard Net, Clock and Threads, `caps: [.Net, .Clock, .Scheduler]` |
+| `packages/soloist` | Live `Player` layer (`soloist.Player.Live`): Soloist download, install, key setup, process supervision, WebSocket and playback | `music`, standard Fs, Net, Clock, Env and Threads, `caps: [.Clock, .Env, .Fs, .Net, .Scheduler]` |
+| `packages/storage` | Live `Settings`, `LibraryCache` and `ArtworkStore` layers (`storage.Live`), account cleanup and bounded diagnostic log | `music`, the `image` package and standard Fs, Clock, Env and Threads, `caps: [.Fs, .Clock, .Env, .Scheduler]` |
+| `packages/windows_host` | Live layers for the six system services over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. The only package with C sources | `music`, the `zip` package, `NativeSys` and standard Fs and Threads, `caps: [.Fs, .Scheduler]`, `ffi` |
+| `apps/desktop` | Entry point, interface text, shell and one folder per feature | all of the above, `ui`, `ui.app`, `ui.tokens`, `caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]` |
 
-`spotify`, `soloist`, `storage` and `windows_host` hold no live code yet. `main` therefore refuses to start without `--demo` and prints what to do instead of pretending live services exist.
+The live layers exist in `spotify`, `soloist`, `storage` and `windows_host`. The desktop app still starts only with `--demo`: `main.blood` prints a message and exits non-zero without the flag because its shell is not wired to the live layers yet.
+
+### Live layers and capabilities
+
+The desktop root provides the live layers and the host services they need:
+
+```blood
+provide {
+    std.sys.Host,
+    std.sys.Threads.Live,
+    windows_host.NativeSys,
+    windows_host.Http.WinHttp,
+    windows_host.Secrets.CredMan,
+    windows_host.Hashing.Cng,
+    windows_host.Processes.Win32,
+    windows_host.Archives.Zip,
+    windows_host.Desktop.Windows,
+    spotify.Live,
+    soloist.Player.Live,
+    storage.Live,
+} {
+    // desktop.main
+}
+```
+
+`std.sys.Host` covers the standard filesystem, environment, stdio, network and clock services. `std.sys.SystemFs` can stand in for it when only the filesystem is needed, as the `windows_host` README shows.
+
+Each workspace manifest declares the smallest `caps` its code needs, and `apps/desktop/package.blood` holds the union in its own `caps` and passes each live package the same set in `Dep { caps: [...] }`. The live packages declare `.Net`, `.Clock` and `.Scheduler` for `spotify`; `.Clock`, `.Env`, `.Fs`, `.Net` and `.Scheduler` for `soloist`; `.Fs`, `.Clock`, `.Env` and `.Scheduler` for `storage`; and `.Fs` and `.Scheduler` for `windows_host`. `windows_host` keeps `test_caps: [.Env, .Net]` for its tests, which also use the environment and loopback HTTP. `apps/desktop` also grants `windows_host` `allow_ffi: true` so the compiler reaches its C sources. `music` and `design` keep `caps: []`.
 
 ## Contracts
 
@@ -77,6 +104,17 @@ Nothing in `on` or `draw` blocks. Service calls do work off the interface thread
 
 **The queues.** Each service has its own bounded queue. One pump call drains at most `PUMP_BATCH` (32) events per service. If a service fills its batch the pump sends itself another `.Pump` so a flood cannot starve input or block one turn.
 
+### Live pump
+
+In live mode the shell must keep calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. Several transitions advance only inside `poll`:
+
+- Ownerless Soloist snapshots (`Playback`, `Queue`, `Setup` and `Failed`) arrive without a request.
+- Soloist crash restarts and the 14-day update preparation continue in the background after setup has been answered.
+- Spotify sign-in completes after `SigningIn { url }` is delivered; the callback and code exchange still need `poll`.
+- A `429` gate and queued background work resume when `poll` advances them.
+
+The known limit is that the `music` system services `Http`, `Secrets`, `Hashing`, `Desktop`, `Processes` and `Archives` are not shareable. The `spotify` and `soloist` workers hand calls to them to the UI thread through bounded host queues that `poll` drains. Soloist install may block `poll` briefly while `Archives.extract` or `Desktop.verify_authenticode` runs.
+
 **Owners and lateness.** `Background` records six in-flight requests for the shell owner at startup, and each feature reports how many requests it submitted (`Outcome.requests`); the shell adds them to the in-flight table under the owner the feature was given. Only an answer that carries a `RequestId` removes one entry for its owner; ownerless snapshots are forwarded but not counted. Navigating cancels the old owner at every service, removes its entries (`Background.forget`) and allocates a fresh owner before telling the routed pages they were entered. `poll_services` routes each drained answer by owner without knowing which feature asked: shell-owner answers update shell state (sidebar playlists, session, preferences) and go to the chrome features, current page-owner answers and ownerless player snapshots go to the routed features, and retired or unknown owners are completed if tracked and dropped. That drop is what makes a late answer harmless.
 
 A feature never touches `Background` or the services' queues. It calls a service, returns `Outcome.requested(n)`, and the shell does the bookkeeping. Feature messages carry data or simple intents; service answers arrive as `PageMsg.Answer(ServiceAnswer)` on routed pages and `Msg.Service(ServiceAnswer)` on chrome features, and each feature decides which answers are its own. Adding a request and its answer needs no shell edit.
@@ -130,23 +168,22 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 - `Palette` has the fourteen colour roles from the design: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus`, `scrim`. `dark()` and `light()` hold the exact values. `resolve(ThemeMode, windows_is_dark)` picks one, and `is_dark` does the same for the window chrome. `scrim` is the black 55% overlay behind the command palette; no view writes a literal colour.
 - `on_accent()` is white for text on the accent red.
-- Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `numbers_font()` uses the toolkit's monospace face until the files behind the token are bundled.
+- Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `packages/design` bundles Inter Regular, Medium and Bold and OpenMono Regular in `assets/fonts`, and `install_fonts` registers the four face slots on the runner. The shell does not call it yet.
 - Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are 4, 6, 8 and 12. Layout sizes are sidebar 240, sidebar item 32, panel margin 8, page edge 20, page header 52, song row 48 with artwork and 36 without, player bar 72, smallest window 880 x 560 and the queue breakpoint 1040. `focus_ring(palette, radius)` is the 2 px keyboard focus ring in the palette's focus colour.
 - The shell waits for the dark/light switch to come from `Preferences.theme`. A `SettingsEvent` changes the theme on the next frame because `draw` resolves the palette each frame.
 - The overlay scrim token is `Palette.scrim`; the palette draws its backdrop from it instead of a literal colour.
+- Beside the tokens, `icons.blood` draws 32 outline icons with `ui.canvas`, `components.blood` holds the interface controls and `music.blood` the artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator. The shell does not draw these components yet.
 
 ## Tests
 
-`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The nine tests cover only failures that would hurt:
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 42 tests cover only failures that would hurt:
 
-| Test | Protects |
-|---|---|
-| URI parsing | A malformed URI must never reach a service or be built from bad parts |
-| Product identity and demo library | 40 playlists, 10,000 songs, empty and unavailable playlists, accents, missing artwork, unplayable songs, every reference valid |
-| Formatting, client ID, Problem mapping, page windows | Text and numbers the interface shows, status mapping and paging bounds |
-| Playback position | Extrapolation from the last sync, pause and unknown sync time |
-| Catalog paging, library check and closed pages | The last page of 10,000, saved/followed presence, dropped answers after `cancel(owner)`, answers for another owner |
-| Catalog edits and search | Owned playlists only, unavailable playlist contents, accent-folded search capped at 10 |
-| In-memory services round trip | Account states, one tagged `Command` per player query and command, sanitized preferences and window bounds, artwork cache info and clearing for a closed page, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
-| Demo playlist headless | Sidebar to playlist, wheel scrolling, pages ahead of the scroll, realized node count bounded |
-| Ownerless player snapshot | A snapshot while a request is pending is forwarded but does not complete it or stop the pump timer |
+| Group | Tests | Protects |
+|---|---|---|
+| music (7) | `uri_tests`, `demo_tests`, `format_tests`, `memory_tests` | URI parsing, product identity and demo library, formatting and Problem mapping, playback position, catalog paging and closed pages, catalog edits and search, in-memory services round trip |
+| design (5) | `design_tests` | Token contrast, labelled and decorative icons, keyboard button activation, switch state and role, seek bar preview and single commit |
+| spotify (7) | `spotify_tests` | PKCE and authorize URL, token rotation and damaged records, defensive catalog parsing, HTTP status mapping, duplicate joins, cancellation and the gate, live session restore and sign-out, proactive refresh with 401 retry and 403 mapping |
+| storage (7) | `storage_tests` | Settings round trip and damaged-file recovery, library cache versioning and staleness, artwork serving, deduplication and memory and disk caching, LRU eviction, cache clearing, info and cancellation, account cleanup, log limit and redaction |
+| soloist (5) | `soloist_tests` | WebSocket handshake and accept key, masked frames and fragmentation, decoder limits, protocol event folding and position extrapolation, build dates, expiry, backoff, key rules and download host |
+| windows_host (9) | `windows_host_tests` | SHA-256 and random bytes, Credential Manager round trip, archive extraction and refusals, process streams, exit codes, stop and kill, loopback HTTP, timeout and cancellation, redirects, desktop validation |
+| desktop demo (2) | `shell_demo_tests` | Sidebar to playlist, wheel scrolling, pages ahead and bounded realized nodes; an ownerless snapshot does not complete a pending request |

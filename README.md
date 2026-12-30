@@ -1,6 +1,6 @@
 # Bloodify
 
-Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It opens a window with a library sidebar, a content panel and a player bar. The live Spotify and Soloist layers are not connected yet, so the app currently runs on an in-memory demo library.
+Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It opens a window with a library sidebar, a content panel and a player bar. The live packages for Spotify, Soloist, storage and Windows services exist, but the app shell is not wired to them yet, so the app currently runs on an in-memory demo library.
 
 ## What it needs
 
@@ -40,20 +40,22 @@ CI runs `scripts\check.ps1` on `windows-latest` for every push and pull request.
 ```text
 apps/desktop/          the program: entry, text, shell and one folder per feature
 packages/music/        domain types, service contracts, in-memory layers and demo data
-packages/design/       colour, type, spacing and layout tokens
-packages/spotify/      sign-in and Web API layers (not implemented yet)
-packages/soloist/      playback through Soloist (not implemented yet)
-packages/storage/      preferences, library cache and artwork (not implemented yet)
-packages/windows_host/ Windows services, the only package allowed C sources (none yet)
+packages/design/       tokens, bundled fonts, icons and components
+packages/spotify/      live Account and Catalog layers over the Spotify Web API
+packages/soloist/      live Player layer for Soloist install, supervision and playback
+packages/storage/      live Settings, LibraryCache and ArtworkStore layers
+packages/windows_host/ live Windows system services, the only package with C sources
 scripts/               toolchain, check and build
-docs/architecture.md   packages, contracts, the background to messages path and tests
+docs/architecture.md   packages, contracts, the background path and tests
+THIRD-PARTY-NOTICES.md notices for Switchblade, fonts and bundled Blood packages
 ```
 
 ## Limits today
 
-- Only `--demo` runs. Sign-in, playback through Soloist, search and the library pages are not implemented yet.
-- Artwork is not decoded or drawn; song rows use the compact 36 px height without artwork.
-- Transport buttons show text labels until the icon set and the bundled fonts exist.
+- The app still runs only in demo mode (`--demo`). The live layers exist, but the shell is not connected to them yet, so without `--demo` the app prints a message and exits.
+- Sign-in, playback through Soloist, search and the library pages are not connected in the app yet.
+- Artwork and the bundled fonts are not drawn or loaded by the shell yet; song rows use the compact 36 px height without artwork.
+- Transport buttons show text labels until the shell uses the design kit and icon set.
 - The repository has no licence file yet.
 
 Bloodify is not made or endorsed by Spotify.

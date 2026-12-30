@@ -17,19 +17,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 - `.toolchain\` and `build\` are gitignored. `toolchain.ps1` never installs anything: if Clang 16 or newer or the Visual Studio C++ tools are missing, it names what is missing and exits non-zero.
 - Run `scripts\check.cmd` before every commit. It must pass without edits or skipped checks.
 - Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` and reviews it.
-- Without `--demo` the app prints a message and exits non-zero, because the live layers do not exist yet. Keep it that way until they do.
+- Without `--demo` the app prints a message and exits non-zero, because the shell is not wired to the live layers yet. Keep it that way until it is.
 
 ## Where things live
 
 | Path | Owner and rules |
 |---|---|
 | `packages/music` | Domain types, the twelve service contracts, `product.blood`, in-memory layers (`memory_*.blood`), demo data (`demo.blood`). No I/O, `caps: []`. Every public type and service has a `///` comment. |
-| `packages/design` | `tokens.blood` only. Colours, type sizes and weights, spacing, radii, layout sizes, the focus ring and the overlay scrim. Views use these tokens, never literal colours or sizes. |
-| `packages/spotify` | Future `Account` and `Catalog` live layers. Never imports `soloist`, `storage`, `design` or `windows_host`. |
-| `packages/soloist` | Future `Player` live layer. Same import rule. |
-| `packages/storage` | Future `Settings`, `LibraryCache` and `ArtworkStore` live layers. Same import rule. |
-| `packages/windows_host` | Future live layers for the system services over Win32, WinHTTP, CNG, Credential Manager and WinRT. It is the only package allowed `ffi` with C sources. |
-| `apps/desktop/shell` | Program entry, layout, sidebar, player bar host, navigation, background pump and the one `update` and `draw`. |
+| `packages/design` | Tokens (colours, type sizes and weights, spacing, radii, layout and control sizes, the focus ring and the overlay scrim), bundled Inter and OpenMono fonts and their registration, outline icons and interface and music components. `caps: []`. Views use these tokens, never literal colours or sizes. |
+| `packages/spotify` | Live `Account` and `Catalog` layers (`spotify.Live`) over `Http`, `Secrets`, `Hashing` and `Desktop`. `caps: [.Net, .Clock, .Scheduler]`. Never imports `soloist`, `storage`, `design` or `windows_host`. |
+| `packages/soloist` | Live `Player` layer (`soloist.Player.Live`) for Soloist download, install, key setup, process supervision, WebSocket and playback. `caps: [.Clock, .Env, .Fs, .Net, .Scheduler]`. Same import rule. |
+| `packages/storage` | Live `Settings`, `LibraryCache` and `ArtworkStore` layers (`storage.Live`), account cleanup and bounded diagnostic log. `caps: [.Fs, .Clock, .Env, .Scheduler]`. Same import rule. |
+| `packages/windows_host` | Live `Http`, `Secrets`, `Hashing`, `Processes`, `Archives` and `Desktop` layers over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. `caps: [.Fs, .Scheduler]`, `test_caps: [.Env, .Net]`. It is the only package allowed `ffi` with C sources. |
+| `apps/desktop/shell` | Program entry, layout, sidebar, player bar host, navigation, background pump and the one `update` and `draw`. The app root declares `caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]` and grants each live dependency its capabilities. |
 | `apps/desktop/text.blood` | Every user-facing sentence, in English. Views read strings from here. |
 | `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. |
 
@@ -54,9 +54,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 - Lists that can grow use `v.list` with a `ui.VList`, never a column of all rows. `collection/collection.blood` is the reference.
 - A feature reaches another feature only through `desktop.Msg`.
 
+## Live mode
+
+- The shell still launches only on the in-memory demo layers with `--demo`. Wiring live mode means providing `std.sys.Host`, `std.sys.Threads.Live`, `windows_host.NativeSys` and the six `windows_host` layers, `spotify.Live`, `soloist.Player.Live` and `storage.Live` in `main.blood`, registering the fonts with `design.install_fonts` before the first frame, and keeping `--demo` working.
+- In live mode the shell must keep calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. Ownerless Soloist snapshots, crash restarts, the 14-day update preparation, sign-in callback completion after `SigningIn`, and `429` gates advance only in `poll`.
+- The `music` system services `Http`, `Secrets`, `Hashing`, `Desktop`, `Processes` and `Archives` are not shareable. The `spotify` and `soloist` workers hand calls to them to the UI thread through bounded host queues that `poll` drains. Soloist install may block `poll` briefly while `Archives.extract` or `Desktop.verify_authenticode` runs.
+
 ## Contracts
 
-Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the future live layers, and demo mode and tests both use them.
+Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the live layers, and demo mode and tests both use them.
 
 - Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`.
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
@@ -73,7 +79,7 @@ Types and services in `packages/music` are shared by every package and the tests
 
 - Blood is pre-alpha and its syntax is not Rust. Read `blood guide language` or the examples before writing new forms. Run `blood pkg search` and `blood map --sig` before writing a reusable helper.
 - Write `pub` or `priv` on every top-level item. `let` is mutable, there is no `let mut`. Use `///` comments, never `/* */`.
-- Keep packages inside their capabilities. `music` has `caps: []`. Only `windows_host` declares `ffi`.
+- Keep packages inside their capabilities. `music` and `design` have `caps: []`; the live packages declare the smallest sets their code needs, and `apps/desktop/package.blood` holds the union and grants the same sets in each `Dep { caps: [...] }`. Only `windows_host` declares `ffi`.
 - Do not use Blood's TLS or cryptography for live code; HTTPS, SHA-256 and random bytes come from Windows through `windows_host`. The SHA-256 in `memory_hashing.blood` serves tests and demo mode only.
 - Tests follow `test-audit`: name a failure that would hurt before adding one, extend an existing test first, and keep the total small. No network, real clock or sleeps.
 - Commits use Conventional Commits (`type(scope): summary`), imperative and lowercase, about 70 characters or fewer. Never credit an AI tool in commits, comments or docs.
