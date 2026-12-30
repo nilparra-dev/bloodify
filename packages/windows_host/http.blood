@@ -146,6 +146,7 @@ priv fn http_rc_problem(rc: u32) -> music.Problem {
         8u32 => music.Problem.Unexpected { detail: "response headers are too large" }
         9u32 => music.Problem.Unexpected { detail: "internal HTTP error" }
         10u32 => music.Problem.Unexpected { detail: "too many requests in flight" }
+        11u32 => music.Problem.Unexpected { detail: "redirect changed origin for a request with a body" }
         _ => music.Problem.Unexpected { detail: "HTTP request failed ($rc)" }
     }
 }

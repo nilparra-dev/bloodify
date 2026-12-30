@@ -34,6 +34,7 @@ enum {
     WH_HTTP_HEADERS_TOO_LARGE = 8,
     WH_HTTP_INTERNAL = 9,
     WH_HTTP_BUSY = 10,
+    WH_HTTP_REDIRECT_BODY = 11,
 };
 
 typedef struct WhHttpSlot {
@@ -554,7 +555,18 @@ static uint32_t http_run(WhHttpRun *run) {
         if (have_prev) {
             bool same_origin = (prev_https == is_https) && (prev_port == port) &&
                                wh_ascii_ieq(prev_host, current_host);
-            if (!same_origin) run->drop_sensitive = true;
+            if (!same_origin) {
+                bool carries_body = run->body_len > 0u ||
+                    (strcmp(run->method, "GET") != 0 && strcmp(run->method, "HEAD") != 0);
+                if (carries_body) {
+                    free(wurl);
+                    free(wpath);
+                    free(wextra);
+                    outcome = WH_HTTP_REDIRECT_BODY;
+                    break;
+                }
+                run->drop_sensitive = true;
+            }
         }
         snprintf(prev_host, sizeof(prev_host), "%s", current_host);
         prev_port = port;
