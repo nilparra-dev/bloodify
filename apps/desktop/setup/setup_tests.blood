@@ -1,0 +1,317 @@
+namespace desktop.setup.tests
+
+priv fn test_ctx(owner: music.OwnerId) -> desktop.shell.Ctx {
+    desktop.shell.Ctx { owner, window_w: 1120.0, window_h: 720.0 }
+}
+
+priv fn deliver(mut state: desktop.setup.State, owner: music.OwnerId, move msg: desktop.setup.Msg, mut sent: Vec<desktop.Msg>) -> u64
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
+    let cmds = ui.Cmds.new<desktop.Msg>()
+    let out = desktop.setup.on(mut state, move msg, test_ctx(owner), mut cmds)
+    cmds.drain { move eff => match eff {
+        .Send { msg: next } => sent.push(next)
+        _ => ()
+    } }
+    out.requests
+}
+
+priv fn pump(mut state: desktop.setup.State, owner: music.OwnerId, mut sent: Vec<desktop.Msg>) -> u64
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
+    let total: u64 = 0u64
+    let rounds: u64 = 0u64
+    while rounds < 64u64 {
+        let got: u64 = 0u64
+        let account = music.Account.poll(32u64)
+        for ev in move account {
+            let answer = desktop.shell.ServiceAnswer.Account(move ev)
+            total += deliver(mut state, owner, desktop.setup.Msg.Page(desktop.shell.PageMsg.Answer(move answer)), mut sent)
+            got += 1u64
+        }
+        let player = music.Player.poll(32u64)
+        for ev in move player {
+            let answer = desktop.shell.ServiceAnswer.Player(move ev)
+            total += deliver(mut state, owner, desktop.setup.Msg.Page(desktop.shell.PageMsg.Answer(move answer)), mut sent)
+            got += 1u64
+        }
+        let settings = music.Settings.poll(32u64)
+        for ev in move settings {
+            let answer = desktop.shell.ServiceAnswer.Settings(move ev)
+            total += deliver(mut state, owner, desktop.setup.Msg.Page(desktop.shell.PageMsg.Answer(move answer)), mut sent)
+            got += 1u64
+        }
+        if got == 0u64 { break }
+        rounds += 1u64
+    }
+    total
+}
+
+/// Puts the memory layer on a fresh install: default preferences and a signed-out account.
+priv fn seed_fresh() needs { music.Settings, music.Account } {
+    let seed = music.new_owner()
+    let _ = music.Settings.save(seed, music.Preferences.defaults())
+    let _ = music.Account.sign_out(seed)
+    let _ = music.Settings.poll(32u64)
+    let _ = music.Account.poll(32u64)
+}
+
+priv fn enter(mut state: desktop.setup.State, owner: music.OwnerId, mut sent: Vec<desktop.Msg>) -> u64
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
+    let entered = desktop.shell.PageMsg.Entered { owner, route: desktop.shell.Route.Setup }
+    let requests = deliver(mut state, owner, desktop.setup.Msg.Page(move entered), mut sent)
+    requests + pump(mut state, owner, mut sent)
+}
+
+priv fn has_go(sent: Vec<desktop.Msg>, route: desktop.shell.Route) -> bool {
+    for m in sent {
+        if m is .Shell(desktop.ShellMsg.Go(r)) && r == route { return true }
+    }
+    false
+}
+
+priv fn player_answer(move ev: music.PlayerEvent) -> desktop.setup.Msg {
+    desktop.setup.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Player(move ev)))
+}
+
+priv fn scripted(owner: music.OwnerId, step: desktop.setup.Step, player: music.PlayerSetup) -> desktop.setup.State {
+    desktop.setup.State {
+        owner
+        active: true
+        phase: .Ready
+        step
+        player: player.clone()
+        prefs: music.Preferences { setup_done: true, setup_step: .Player, client_id: "0123456789abcdefABCDEF0123456789" }
+        session: music.Session.Active { account_id: "listener", display_name: "Listener" }
+        loaded_prefs: true
+        loaded_session: true
+        loaded_player: true
+        ..desktop.setup.State.new()
+    }
+}
+
+test "client id format is checked and a wrong id stays on the account step" {
+    provide { music.memory.Demo } {
+        seed_fresh()
+        let owner = music.new_owner()
+        let state = desktop.setup.State.new()
+        let sent: Vec<desktop.Msg> = []
+        let _ = enter(mut state, owner, mut sent)
+        assert state.phase is .Ready
+        assert state.step is .Intro
+
+        let requests = deliver(mut state, owner, desktop.setup.Msg.ContinueIntro, mut sent)
+        assert requests == 1u64
+        let _ = pump(mut state, owner, mut sent)
+        assert state.step is .Account
+        assert state.prefs.setup_step is .Account
+        assert sent.len() == 0u64
+
+        // A pasted value with characters outside 0-9a-f fails at once inline.
+        let requests = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged("not a client id"), mut sent)
+        assert requests == 0u64
+        assert state.account_notice is .Some(.Format)
+        assert state.step is .Account
+
+        // A short hexadecimal value only fails when the user submits it.
+        let _ = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged("0123456789abcdef"), mut sent)
+        assert state.account_notice is .None
+        let requests = deliver(mut state, owner, desktop.setup.Msg.SubmitClientId, mut sent)
+        assert requests == 0u64
+        assert state.account_notice is .Some(.Format)
+        assert state.step is .Account
+
+        // An empty field asks for the client ID instead of starting sign-in.
+        let _ = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged("   "), mut sent)
+        let requests = deliver(mut state, owner, desktop.setup.Msg.SubmitClientId, mut sent)
+        assert requests == 0u64
+        assert state.account_notice is .Some(.Missing)
+        assert state.step is .Account
+
+        // The shared-client path skips the registration form and starts clean.
+        let _ = deliver(mut state, owner, desktop.setup.Msg.UseSharedClientId, mut sent)
+        assert state.path is .SharedClientId
+        assert state.client_input == ""
+        assert state.account_notice is .None
+        assert state.step is .Account
+
+        // A late answer from another owner is ignored.
+        let foreign = music.new_owner()
+        let answer = music.AccountEvent {
+            request: .Some(music.RequestId { raw: 1u64, owner: foreign })
+            outcome: .Ok(music.Session.Active { account_id: "other", display_name: "Other" })
+        }
+        let msg = desktop.setup.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Account(answer)))
+        let _ = deliver(mut state, owner, msg, mut sent)
+        assert state.session is .NeedsClientId
+        assert state.step is .Account
+        assert sent.len() == 0u64
+    }
+}
+
+test "progress is saved at each step and finishing opens the library after the save" {
+    provide { music.memory.Demo } {
+        seed_fresh()
+        let owner = music.new_owner()
+        let state = desktop.setup.State.new()
+        let sent: Vec<desktop.Msg> = []
+        let _ = enter(mut state, owner, mut sent)
+        let _ = deliver(mut state, owner, desktop.setup.Msg.ContinueIntro, mut sent)
+        let _ = pump(mut state, owner, mut sent)
+        assert state.step is .Account
+
+        // Surrounding spaces are trimmed before validation and saving; a valid paste starts
+        // sign-in at once: one Settings.save and one Account.sign_in.
+        let typed = "  0123456789abcdefABCDEF0123456789  "
+        let requests = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged(typed), mut sent)
+        assert requests == 2u64
+        assert state.signing_pending
+        assert state.prefs.client_id == "0123456789abcdefABCDEF0123456789"
+        assert sent.len() == 0u64
+
+        let _ = pump(mut state, owner, mut sent)
+        assert state.phase is .Ready
+        assert state.step is .Done
+        assert state.prefs.setup_done
+        assert state.prefs.setup_step is .Done
+        assert !state.navigating
+        assert has_go(sent, desktop.shell.Route.Library)
+        assert sent.len() == 1u64
+
+        // The stored preferences carry the finished guide.
+        let check = music.new_owner()
+        let _ = music.Settings.load(check)
+        let events = music.Settings.poll(32u64)
+        let ok = match events[0] {
+            .Loaded { outcome: .Ok(prefs), .. } => prefs.setup_done && prefs.setup_step is .Done && prefs.client_id == "0123456789abcdefABCDEF0123456789"
+            _ => false
+        }
+        assert ok
+    }
+}
+
+test "needs pairing shows the device and moves on by itself when pairing succeeds" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let state = scripted(owner, .Player, music.PlayerSetup.NeedsPairing { device_name: "Kitchen" })
+        state.prefs.setup_done = false
+        state.prefs.setup_step = .Player
+        let sent: Vec<desktop.Msg> = []
+
+        let requests = deliver(mut state, owner, player_answer(music.PlayerEvent.Setup { setup: music.PlayerSetup.NeedsPairing { device_name: "Kitchen" } }), mut sent)
+        assert requests == 2u64
+        assert state.step is .Pairing
+        assert state.prefs.setup_step is .Pairing
+        assert state.player is .NeedsPairing { device_name } && device_name == "Kitchen"
+        assert sent.len() == 0u64
+
+        // The Ready snapshot arrives on its own; the page saves Done and waits for Saved before
+        // sending the user to the library.
+        let requests = deliver(mut state, owner, player_answer(music.PlayerEvent.Setup { setup: music.PlayerSetup.Ready }), mut sent)
+        assert requests == 1u64
+        assert state.step is .Done
+        assert state.prefs.setup_done
+        assert state.navigating
+        assert sent.len() == 0u64
+
+        let _ = pump(mut state, owner, mut sent)
+        assert !state.navigating
+        assert has_go(sent, desktop.shell.Route.Library)
+        assert sent.len() == 1u64
+    }
+}
+
+test "player failures and expired builds retry and lead back to the library" {
+    provide { music.memory.Demo } {
+        assert desktop.text.setup_player_failed_body(.Offline { detail: "" }).contains("network")
+        assert desktop.text.setup_player_failed_body(.Unexpected { detail: "" }).contains("key")
+
+        let owner = music.new_owner()
+        let failed = scripted(owner, .Player, music.PlayerSetup.Failed { problem: .Offline { detail: "no route" } })
+        let sent: Vec<desktop.Msg> = []
+        let requests = deliver(mut failed, owner, desktop.setup.Msg.RetryPlayer, mut sent)
+        assert requests == 1u64
+        assert failed.player is .Starting
+        let _ = pump(mut failed, owner, mut sent)
+        assert failed.step is .Done
+        assert has_go(sent, desktop.shell.Route.Library)
+
+        let owner2 = music.new_owner()
+        let expired = scripted(owner2, .Player, music.PlayerSetup.BuildExpired)
+        let sent2: Vec<desktop.Msg> = []
+        let requests = deliver(mut expired, owner2, desktop.setup.Msg.InstallPlayer, mut sent2)
+        assert requests == 1u64
+        assert expired.player is .Downloading { received_bytes: 0u64, total_bytes: 0u64 }
+        let _ = pump(mut expired, owner2, mut sent2)
+        assert expired.step is .Done
+        assert has_go(sent2, desktop.shell.Route.Library)
+    }
+}
+
+priv fn draws(state: desktop.setup.State) {
+    let pal = design.dark()
+    let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+    let scene = ui.Scene.open<desktop.Msg>(8u64, 1120.0, 720.0)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, { s, mut v => desktop.setup.draw(s, pal, screen, mut v) })
+    assert scene.node_count() > 0u64
+}
+
+test "ready demo setup stays on the done view and every step draws" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let state = desktop.setup.State.new()
+        let sent: Vec<desktop.Msg> = []
+        let _ = enter(mut state, owner, mut sent)
+        assert state.phase is .Ready
+        assert state.step is .Done
+        assert state.prefs.setup_done
+        assert sent.len() == 0u64
+        draws(state)
+
+        let _ = deliver(mut state, owner, desktop.setup.Msg.OpenLibrary, mut sent)
+        assert has_go(sent, desktop.shell.Route.Library)
+
+        let _ = deliver(mut state, owner, desktop.setup.Msg.SetUpAgain, mut sent)
+        assert state.step is .Account
+        draws(state)
+        let _ = deliver(mut state, owner, desktop.setup.Msg.UseSharedClientId, mut sent)
+        draws(state)
+        let _ = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged("bad!"), mut sent)
+        draws(state)
+
+        // The loading, failed and repair states all draw without starting work.
+        draws(desktop.setup.State.new())
+        let load_failed = desktop.setup.State.new()
+        load_failed.phase = .Failed { problem: .Offline { detail: "" } }
+        draws(load_failed)
+
+        let d1 = music.new_owner()
+        let waiting = scripted(d1, .Account, music.PlayerSetup.NeedsKey)
+        waiting.session = music.Session.SigningIn { url: "https://accounts.spotify.com/authorize" }
+        draws(waiting)
+
+        let not_allowed = scripted(d1, .Account, music.PlayerSetup.NeedsKey)
+        not_allowed.account_notice = .Some(.Problem { problem: .NotAllowed { detail: "" } })
+        draws(not_allowed)
+
+        let downloading = scripted(d1, .Player, music.PlayerSetup.Downloading { received_bytes: 512u64, total_bytes: 2048u64 })
+        draws(downloading)
+        let key_missing = scripted(d1, .Player, music.PlayerSetup.NeedsKey)
+        key_missing.key_missing = true
+        draws(key_missing)
+        draws(scripted(d1, .Player, music.PlayerSetup.Failed { problem: .Offline { detail: "" } }))
+        draws(scripted(d1, .Player, music.PlayerSetup.BuildExpired))
+
+        let pairing = scripted(d1, .Pairing, music.PlayerSetup.NeedsPairing { device_name: "Kitchen" })
+        pairing.pairing_help = true
+        draws(pairing)
+
+        let done = scripted(d1, .Done, music.PlayerSetup.Ready)
+        done.navigating = false
+        draws(done)
+        done.navigating = true
+        draws(done)
+        done.navigating = false
+        done.save_error = .Some(.Offline { detail: "" })
+        draws(done)
+    }
+}
