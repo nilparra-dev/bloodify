@@ -110,7 +110,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - The toolkit sends no click from a control with `on_drag`. `player.drag_msg` turns a press that stays put into one.
 - `v.is_hovered` is true only for the exact control under the pointer, so a card with a button on it asks for both ids.
 - Page headers are the first row of their list and scroll with it. Collection rows are counted with `shown_rows`, never with `list.shown()` directly.
-- Song covers whose address contains `/image/ab6742d3` are stills of music videos, not covers. `spotify` replaces them.
+- Song covers whose address contains `/image/ab6742d3` are stills of music videos, not covers. `spotify` replaces them with a slow search, whose results the shell keeps in `CachedLibrary.song_releases`.
 - Every page fills the window. Check a page at 880 and at 1920 points wide.
 - `design.TEXT_SCALE` multiplies type sizes and the fixed heights that hold text through `font`, `font_aligned`, `numbers_font` and `text_scaled`; light `text_faint` is `#6e6e6e` for placeholders and disabled text.
 - To play a song inside a list, send `Player.Msg.PlayFrom { start, track }`. Soloist's `play` takes one address, so a song's own address plays that song alone. `Catalog.start_playback` starts the list through the Web API on the device named `product.NAME`, and the player bar falls back to `Player.play` when that fails.

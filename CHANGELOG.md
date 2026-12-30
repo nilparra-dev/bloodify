@@ -9,7 +9,8 @@
 - Covers are decoded for the screen that shows them, up to 192 px in rows, 512 px in cards and headers and 1024 px for the large cover. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 8 MiB.
 - Bloodify rests when nothing happens. Open without music it uses close to no processor time, down from about 2% of one core, and wakes about 90 times a second instead of 370, most of them from Soloist.
 - Lists of thousands of songs no longer hitch as more songs arrive.
-- Pages load sooner: Home is usually complete in just over half a second instead of nearly a full one, because requests to Spotify keep their connection and run at the same time.
+- Songs that Spotify sends as their music video no longer delay Home on every start, because the cover found for them is remembered.
+- Pages load sooner: Home is usually complete in about a third of a second instead of nearly a full one, because requests to Spotify keep their connection and run at the same time.
 - Bloodify uses less memory: text no longer goes through ClearType, covers are kept at the size they are drawn, and what only the start needed goes back to Windows after ten seconds.
 
 ### Fixed

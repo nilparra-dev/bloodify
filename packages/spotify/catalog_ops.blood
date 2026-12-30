@@ -371,7 +371,7 @@ priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageC
 const VIDEO_LOOKUPS_MAX: u64 = 8u64
 
 /// Releases remembered for songs that came as music videos.
-const SONG_RELEASES_MAX: u64 = 128u64
+pub const SONG_RELEASES_MAX: u64 = 128u64
 
 /// True for the still of a music video, which Spotify sends in place of the cover when a song was
 /// played as its video. Its image ids start differently from those of covers.
@@ -399,7 +399,7 @@ priv fn use_release_covers(mut ctx: WorkerCtx, ticket: u64, mut songs: Vec<music
     for i in 0..songs.len() {
         if !is_video_still(songs[i].artwork) { continue }
         let video = songs[i].clone()
-        let known = std.sync.Shared.with_mutex<CoreState, Option<SongRelease>>(ctx.state, |mut st: CoreState| -> Option<SongRelease> {
+        let known = std.sync.Shared.with_mutex<CoreState, Option<music.SongRelease>>(ctx.state, |mut st: CoreState| -> Option<music.SongRelease> {
             for each in st.song_releases { if each.video == video.uri { return .Some(each.clone()) } }
             .None
         })
@@ -425,8 +425,8 @@ priv fn use_release_covers(mut ctx: WorkerCtx, ticket: u64, mut songs: Vec<music
                     .Err(_) => continue
                 }
                 let found = match release_of(video, results.tracks.items) {
-                    .Some(track) => SongRelease { video: video.uri.clone(), album_name: track.album_name, album_uri: track.album_uri, artwork: track.artwork }
-                    .None => SongRelease { video: video.uri.clone() }
+                    .Some(track) => music.SongRelease { video: video.uri.clone(), album_name: track.album_name, album_uri: track.album_uri, artwork: track.artwork }
+                    .None => music.SongRelease { video: video.uri.clone() }
                 }
                 std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {
                     if st.song_releases.len() >= SONG_RELEASES_MAX { let _ = st.song_releases.try_remove(0u64) }

@@ -80,6 +80,17 @@ pub fn note_position(mut app: App) -> bool {
     true
 }
 
+/// Keeps the releases found for songs that came as music videos, so the next run does not wait for
+/// the same search.
+pub fn note_releases(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog } {
+    if !app.session.is_active() { return }
+    let known = music.Catalog.known_releases()
+    if known == app.cached_base.song_releases { return }
+    app.cached_base.song_releases = known
+    app.memory.cache_dirty = true
+    schedule_memory(mut app, mut cmds)
+}
+
 /// Writes everything on the way out, with the exact position.
 pub fn save_memory_on_exit(mut app: App) needs { music.Settings, music.LibraryCache } {
     let _ = note_position(mut app)

@@ -231,6 +231,7 @@ priv fn route_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds
     let page_owner = app.nav.owner
     let me = app.background.shell_owner
     let media_request = app.media.artwork_request
+    if answer is .Catalog(.RecentlyPlayed { .. }) || answer is .Catalog(.TopTracks { .. }) { note_releases(mut app, mut cmds) }
     match ServiceAnswer.request(answer) {
         .Some(request) => {
             app.background.complete(request)
@@ -331,6 +332,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                         followed_artists: app.cached_base.followed_artists.clone()
                         recent_lists: app.cached_base.recent_lists.clone()
                         last_played: app.cached_base.last_played.clone()
+                        song_releases: app.cached_base.song_releases.clone()
                         saved_at_ms: 0u64
                         version: music.CACHE_VERSION
                     }
@@ -374,6 +376,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                         if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
                         request_sidebar_covers(mut app, mut cmds)
                         app.cached_base = cache.clone()
+                        music.Catalog.remember_releases(cache.song_releases.clone())
                         app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
                         cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
                         cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))

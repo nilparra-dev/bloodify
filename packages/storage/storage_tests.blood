@@ -207,6 +207,7 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
         let source = music.CachedLibrary {
             recent_lists: [music.RecentList { name: "Liked Songs" }, music.RecentList { uri: .Some(music.Uri.trusted(.Playlist, "friends")), name: "A friend's mix" }]
             last_played: .Some(music.LastPlayed { track: track.clone(), context: .Some(music.Uri.trusted(.Album, "al1")), position_ms: 42_000u64 })
+            song_releases: [music.SongRelease { video: music.Uri.trusted(.Track, "video1"), album_name: "Record", album_uri: .Some(music.Uri.trusted(.Album, "al1")), artwork: track.artwork.clone() }]
             ..music.demo.cached_library(music.demo.build_library())
         }
         let _ = music.LibraryCache.store(owner, source)
@@ -257,6 +258,7 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
             let .Some(old) = kept else { assert false; return }
             assert old.playlists.is_empty()
             assert old.recent_lists == source.recent_lists
+            assert old.song_releases == source.song_releases
             let .Some(last) = old.last_played else { assert false; return }
             assert last.track.uri == track.uri && last.track.name == track.name && last.position_ms == 42_000u64
             assert last.context == .Some(music.Uri.trusted(.Album, "al1"))

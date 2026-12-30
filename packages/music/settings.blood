@@ -82,6 +82,16 @@ pub struct LastPlayed {
     pub position_ms: u64 = 0
 }
 
+/// The release behind a song that Spotify answered as its music video. `artwork` is empty when a
+/// search found none, so that it is not searched again.
+@derive(Eq, Show)
+pub struct SongRelease {
+    pub video: Uri
+    pub album_name: str = ""
+    pub album_uri: Option<Uri> = .None
+    pub artwork: Artwork = Artwork {}
+}
+
 /// The last known library, kept on disk so the window can show something at once. Liked
 /// content stays in memory only, so it is not part of this snapshot.
 @derive(Eq, Show)
@@ -89,9 +99,12 @@ pub struct CachedLibrary {
     pub playlists: Vec<Playlist> = []
     pub saved_albums: Vec<Album> = []
     pub followed_artists: Vec<Artist> = []
-    /// Most recent first. These two outlive the rest: a snapshot too old to show keeps them.
+    /// Most recent first. The lists, the last song and the releases outlive the rest: a snapshot too old
+    /// to show keeps them.
     pub recent_lists: Vec<RecentList> = []
     pub last_played: Option<LastPlayed> = .None
+    /// What `Catalog.known_releases` answered, because finding one takes a slow search.
+    pub song_releases: Vec<SongRelease> = []
     /// Unix milliseconds when the snapshot was written; 0 when never written.
     pub saved_at_ms: u64 = 0
     /// Cache format version. 0 means "no snapshot".
