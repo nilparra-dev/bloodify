@@ -1,0 +1,58 @@
+/// Headless tests for the queue panel: open it, skip a song so previous is populated, and
+/// verify the current, previous and upcoming rows and the shared-limit note.
+namespace desktop.queue.tests
+
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+priv fn spoken_title(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 128u8 { out.push_scalar(b.to_u32()) } else { out.push_scalar('?') }
+    }
+    out
+}
+
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    desktop.shell.draw(ui.app.MAIN, s, mut v)
+}
+
+test "queue panel renders current, previous and upcoming rows with the shared-limit note" {
+    provide { music.memory.Demo } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.Next))
+        deliver(mut app, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+        assert app.queue.open
+        let current_name = match app.queue.queue.current {
+            .Some(track) => track.name.clone()
+            .None => { assert false; "" }
+        }
+        assert app.queue.queue.previous.len() >= 1u64
+        let previous_name = app.queue.queue.previous[0].name.clone()
+        assert app.queue.queue.upcoming.len() >= 1u64
+        let upcoming_name = app.queue.queue.upcoming[0].name.clone()
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let panel = ui.key("root").child("window").child("stage").child("main").child("queue_margin").child("queue_panel")
+        let list = panel.child("queue_list")
+        assert scene.a11y.speak(list.child("row_current").child("meta").child("title")).contains(current_name)
+        assert scene.a11y.speak(list.child("row_prev_0").child("meta").child("title")).contains(previous_name)
+        assert scene.a11y.speak(list.child("row_next_0").child("meta").child("title")).contains(spoken_title(upcoming_name))
+        let note = panel.child("queue_note").child("note")
+        assert scene.a11y.speak(note).contains(desktop.text.queue_shared_note())
+    }
+}

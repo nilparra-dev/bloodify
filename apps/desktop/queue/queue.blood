@@ -1,12 +1,31 @@
-/// Queue panel: the current song, previous and upcoming. An empty state until the three lists
-/// are drawn here; Spotify shares only the next 10 songs.
+/// Queue panel: the current song, previous and upcoming. Spotify shares only the next 10 songs
+/// and has no reorder or remove command, so the panel lists what the player reports.
 namespace desktop.queue
 
-/// Queue's state: whether the panel is open and the latest queue snapshot from the player.
+/// Width the queue artwork is decoded at.
+const ART_PX: u64 = 64u64
+
+/// Most artwork cache slots kept for queue rows.
+const MAX_ART_ENTRIES: u64 = 32u64
+
+/// One artwork URL requested for a queue row.
+@derive(Eq, Show)
+priv struct ArtSlot {
+    url: str
+    request: Option<music.RequestId>
+    image: Option<ui.ImageId>
+}
+
+/// Queue's state: whether the panel is open, the latest queue snapshot and row artwork.
 @derive(Eq, Show)
 pub struct State {
     pub open: bool
     pub queue: music.Queue
+    /// Whether playback is running, so the current row shows the playing indicator only then.
+    pub playing: bool
+    pub notice: Option<music.Problem>
+    queue_pending: Option<music.RequestId>
+    art: Vec<ArtSlot>
 }
 
 /// Queue's messages.
@@ -18,7 +37,14 @@ pub enum Msg {
 }
 
 pub fn State.new() -> State {
-    State { open: false, queue: music.Queue {} }
+    State {
+        open: false
+        queue: music.Queue {}
+        playing: false
+        notice: .None
+        queue_pending: .None
+        art: []
+    }
 }
 
 /// Draws the queue panel inside its column.
@@ -30,17 +56,60 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
         clip_children: true
         pad: ui.Insets.all(design.SPACE_5)
     })
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
-    let heading_style = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
-    let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let section_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     let note_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_faint) })
+    let notice_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    let inner_w = desktop.shell.QUEUE_PANEL_W - design.SPACE_5 * 2.0
+    let row_text_w = inner_w - design.SONG_ROW_PAD_X * 2.0 - design.ARTWORK_ROW_SIZE - design.SONG_ROW_GAP
+    let empty = state.queue.current is .None && state.queue.previous.is_empty() && state.queue.upcoming.is_empty()
+
     v.col("queue_panel", ui.Box { w: .Fixed { pt: desktop.shell.QUEUE_PANEL_W }, h: .Fill, style: panel_style, gap: design.SPACE_3 }) { mut v =>
-        v.row("queue_header", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+        v.row("queue_header", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center }) { mut v =>
             v.text("title", desktop.text.queue_title(), title_style)
+            v.space()
+            design.icon_button(mut v, "close", desktop.text.close(), .Close, design.IconButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Queue(Msg.Toggle))
         }
-        v.col("queue_empty", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2, align: .Center, justify: .Center }) { mut v =>
-            v.text("heading", desktop.text.queue_empty_title(), heading_style)
-            v.text("body", desktop.text.queue_empty_body(), body_style)
+        if empty {
+            let spec = design.EmptyState {
+                icon: .Some(.Queue)
+                title: desktop.text.queue_empty_title()
+                body: desktop.text.queue_empty_body()
+            }
+            design.empty_state(mut v, "queue_empty", spec, pal, .None)
+        } else {
+            design.scroll_area(mut v, "queue_list", design.SPACE_1, |mut v| {
+                match state.queue.current {
+                    .Some(track) => {
+                        v.text("heading_current", desktop.text.queue_now_playing(), section_style)
+                        draw_row(state, pal, "row_current", track, state.playing, row_text_w, mut v)
+                    }
+                    .None => {}
+                }
+                let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
+                if prev_count > 0u64 {
+                    v.text("heading_previous", desktop.text.queue_previous(), section_style)
+                    for i in 0..prev_count {
+                        draw_row(state, pal, "row_prev_${i}", state.queue.previous[i], false, row_text_w, mut v)
+                    }
+                }
+                let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
+                if next_count > 0u64 {
+                    v.text("heading_upcoming", desktop.text.queue_up_next(), section_style)
+                    for i in 0..next_count {
+                        draw_row(state, pal, "row_next_${i}", state.queue.upcoming[i], false, row_text_w, mut v)
+                    }
+                }
+            })
+        }
+        if state.notice is .Some(problem) {
+            let line = desktop.text.problem_line(problem.clone())
+            let shown = desktop.shell.fit_text(mut v, line, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), inner_w)
+            v.text_box("queue_notice", shown, .Fill, .Hug, notice_style)
+            v.describe_label(line)
+        }
+        if !empty {
+            design.divider(mut v, "queue_divider", pal)
         }
         v.row("queue_note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             v.text("note", desktop.text.queue_shared_note(), note_style)
@@ -48,17 +117,152 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
     }
 }
 
+priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
+    let artist = if track.artist_names.len() > 0u64 { track.artist_names.clone() } else { desktop.text.player_unknown_artist() }
+    let spec = design.SongRowSpec {
+        title: track.name.clone()
+        artist
+        show_artwork: true
+        playing
+        artwork_image: art_for(state, track)
+        title_w: if text_w > 0.0 { text_w } else { 0.0 }
+        artist_w: if text_w > 0.0 { text_w } else { 0.0 }
+    }
+    design.song_row(mut v, key, spec, pal, .None)
+}
+
+priv fn art_for(state: State, track: music.Track) -> Option<ui.ImageId> {
+    let url = match track.artwork.image_for(ART_PX) {
+        .Some(image) => image.url
+        .None => return .None
+    }
+    for entry in state.art {
+        if entry.url == url { return entry.image }
+    }
+    .None
+}
+
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
-    let _ = ctx
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.ArtworkStore } {
     let _ = cmds
     match msg {
-        .Toggle => state.open = !state.open
-        .Service(answer) => match answer {
-            .Player(.Queue { queue }) => state.queue = queue
-            _ => {}
+        .Toggle => {
+            state.open = !state.open
+            if state.open {
+                state.notice = .None
+                let req = music.Player.queue(ctx.owner)
+                state.queue_pending = .Some(req)
+                let count = sync_art(mut state, ctx)
+                desktop.shell.Outcome.requested(1u64 + count)
+            } else {
+                desktop.shell.Outcome.none()
+            }
         }
-        .Image(_ready) => {}
+        .Service(answer) => match answer {
+            .Player(ev) => match ev {
+                .Queue { queue } => {
+                    state.queue = queue
+                    state.notice = .None
+                    let count = if state.open { sync_art(mut state, ctx) } else { 0u64 }
+                    desktop.shell.Outcome.requested(count)
+                }
+                .Playback { playback } => {
+                    state.playing = playback.status == .Playing
+                    desktop.shell.Outcome.none()
+                }
+                .Command { request, command, outcome } => {
+                    if command is .QueueQuery && state.queue_pending == .Some(request) {
+                        state.queue_pending = .None
+                        match outcome {
+                            .Err(problem) => state.notice = .Some(problem)
+                            .Ok(()) => {}
+                        }
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                _ => desktop.shell.Outcome.none()
+            }
+            .ArtworkStore(ev) => {
+                handle_artwork(mut state, move ev)
+                desktop.shell.Outcome.none()
+            }
+            _ => desktop.shell.Outcome.none()
+        }
+        .Image(ready) => {
+            let found = find_art_request(state, ready.request)
+            if found is .Some(index) {
+                state.art[index].request = .None
+                state.art[index].image = .Some(ready.image)
+            }
+            desktop.shell.Outcome.none()
+        }
     }
-    desktop.shell.Outcome.none()
+}
+
+priv fn handle_artwork(mut state: State, move ev: music.ArtworkStoreEvent) {
+    match ev {
+        .Ready { request, outcome, .. } => {
+            let found = find_art_request(state, request)
+            if found is .Some(index) {
+                match outcome {
+                    .Ok(_) => {}
+                    .Err(_) => {
+                        state.art[index].request = .None
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn find_art_request(state: State, request: music.RequestId) -> Option<u64> {
+    for i in 0..state.art.len() {
+        if state.art[i].request == .Some(request) { return .Some(i) }
+    }
+    .None
+}
+
+/// Requests artwork for every track shown in the queue that has no slot yet, returning how
+/// many requests were started.
+priv fn sync_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
+    let urls: Vec<str> = []
+    match state.queue.current {
+        .Some(track) => push_art_url(track, mut urls)
+        .None => {}
+    }
+    let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
+    for i in 0..prev_count {
+        push_art_url(state.queue.previous[i], mut urls)
+    }
+    let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
+    for i in 0..next_count {
+        push_art_url(state.queue.upcoming[i], mut urls)
+    }
+    let count = 0u64
+    for url in urls {
+        if ensure_art(mut state, url, ctx.owner) {
+            count += 1u64
+        }
+    }
+    count
+}
+
+priv fn push_art_url(track: music.Track, mut urls: Vec<str>) {
+    match track.artwork.image_for(ART_PX) {
+        .Some(image) => urls.push(image.url)
+        .None => {}
+    }
+}
+
+priv fn ensure_art(mut state: State, url: str, owner: music.OwnerId) -> bool needs { music.ArtworkStore } {
+    for entry in state.art {
+        if entry.url == url { return false }
+    }
+    if state.art.len() >= MAX_ART_ENTRIES {
+        let _ = state.art.try_remove(0u64)
+    }
+    let req = music.ArtworkStore.get(owner, url, ART_PX)
+    state.art.push(ArtSlot { url: url.clone(), request: .Some(req), image: .None })
+    true
 }
