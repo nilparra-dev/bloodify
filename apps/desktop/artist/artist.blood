@@ -16,7 +16,8 @@ priv fn header_h(window_h: f32) -> f32 { design.SPACE_6 + design.header_artwork(
 const HEADING_ROW_H: f32 = 48.0 * design.TEXT_SCALE
 const CARD_MIN_W: f32 = 190.0
 const MIN_COLUMNS: u64 = 3u64
-const COVER_PX: u64 = 320u64
+const COVER_PX: u64 = music.ARTWORK_CARD_PX
+const ROW_ART_PX: u64 = music.ARTWORK_ROW_PX
 const MAX_ART: u64 = 128
 
 /// Which releases the page shows.
@@ -231,7 +232,7 @@ priv fn draw_header(state: State, pal: design.Palette, screen: desktop.shell.Scr
     }
     let title_style = v.style(ui.Style { font: design.font(design.TYPE_HERO, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let meta_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let art_url = artwork_url(artist.artwork, 320u64)
+    let art_url = artwork_url(artist.artwork, COVER_PX)
     let image = state.art.image_for_url(art_url)
     v.col("header", ui.Box { w: .Fill, h: .Fixed { pt: header_h(screen.win_h) }, style, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: design.SPACE_4 } }, |mut v| {
         v.row("header_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP }, |mut v| {
@@ -300,7 +301,7 @@ priv fn draw_song(state: State, row: u64, n: u64, pal: design.Palette, inner_w: 
         disabled: !track.is_playable()
         current
         playing: current && now.playing
-        artwork_image: state.art.image_for_url(artwork_url(track.artwork, 64u64))
+        artwork_image: state.art.image_for_url(artwork_url(track.artwork, ROW_ART_PX))
         title_w: text_w
         artist_w: text_w
     }
@@ -457,7 +458,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
             state.meta_req = .None
             match outcome {
                 .Ok(info) => {
-                    let url = artwork_url(info.artwork, 320u64)
+                    let url = artwork_url(info.artwork, COVER_PX)
                     let owner = state.owner
                     state.followed = info.followed
                     let name = info.name.clone()
@@ -468,7 +469,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     let quoted = std.text.replace(name, "\"", "")
                     let songs = music.Catalog.search(owner, "artist:\"${quoted}\"", music.PageCursor { offset: 0u64, limit: music.SEARCH_PAGE_SIZE })
                     state.songs_req = .Some(songs)
-                    if state.art.request(owner, url, 320u64) { 2u64 } else { 1u64 }
+                    if state.art.request(owner, url, COVER_PX) { 2u64 } else { 1u64 }
                 }
                 .Err(problem) => {
                     state.status = .Failed { problem }
@@ -672,7 +673,7 @@ priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 need
     for i in at.first..at.end {
         if i >= state.rows.len() { break }
         match state.rows[i] {
-            .Song(ix) => if state.art.request(owner, artwork_url(state.songs[ix].artwork, 64u64), 64u64) { n += 1u64 }
+            .Song(ix) => if state.art.request(owner, artwork_url(state.songs[ix].artwork, ROW_ART_PX), ROW_ART_PX) { n += 1u64 }
             .Covers(start) => for k in start..std.num.min<u64>(start + state.columns, state.shown.len()) {
                 if state.art.request(owner, artwork_url(state.albums[state.shown[k]].artwork, COVER_PX), COVER_PX) { n += 1u64 }
             }

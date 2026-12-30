@@ -381,7 +381,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
         TAB_PLAYLISTS => {
             if raw >= state.playlists.len() { return }
             let item = state.playlists[raw]
-            let url = artwork_url(item.artwork, 64u64)
+            let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_owner(item.owner_name)
             let label = "${item.name}, ${sub_text}"
@@ -398,7 +398,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
         TAB_ALBUMS => {
             if raw >= state.albums.len() { return }
             let item = state.albums[raw]
-            let url = artwork_url(item.artwork, 64u64)
+            let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_album(item.artist_names, item.release_year)
             let label = if sub_text.len() > 0u64 { "${item.name}, ${sub_text}" } else { item.name.clone() }
@@ -415,7 +415,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
         TAB_ARTISTS => {
             if raw >= state.artists.len() { return }
             let item = state.artists[raw]
-            let url = artwork_url(item.artwork, 64u64)
+            let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_followers(item.followers)
             let label = "${item.name}, ${sub_text}"
@@ -432,7 +432,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
         _ => {
             if raw >= state.liked.len() { return }
             let item = state.liked[raw]
-            let url = artwork_url(item.artwork, 64u64)
+            let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
             let label = if item.artist_names.len() > 0u64 { "${item.name}, ${item.artist_names}" } else { item.name.clone() }
             let title_style = if item.is_playable() { styles.title } else { styles.title_dim }
@@ -969,7 +969,7 @@ priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 need
         let raw = state.view[i]
         let url = item_art_url(state, raw)
         if url.len() > 0u64 {
-            if state.art.request(owner, url, 96u64) { n += 1u64 }
+            if state.art.request(owner, url, music.ARTWORK_ROW_PX) { n += 1u64 }
         }
         i += 1u64
     }
@@ -978,10 +978,10 @@ priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 need
 
 priv fn item_art_url(state: State, raw: u64) -> str {
     match state.tab {
-        TAB_PLAYLISTS => if raw < state.playlists.len() { artwork_url(state.playlists[raw].artwork, 64u64) } else { "" },
-        TAB_ALBUMS => if raw < state.albums.len() { artwork_url(state.albums[raw].artwork, 64u64) } else { "" },
-        TAB_ARTISTS => if raw < state.artists.len() { artwork_url(state.artists[raw].artwork, 64u64) } else { "" },
-        _ => if raw < state.liked.len() { artwork_url(state.liked[raw].artwork, 64u64) } else { "" }
+        TAB_PLAYLISTS => if raw < state.playlists.len() { artwork_url(state.playlists[raw].artwork, music.ARTWORK_ROW_PX) } else { "" },
+        TAB_ALBUMS => if raw < state.albums.len() { artwork_url(state.albums[raw].artwork, music.ARTWORK_ROW_PX) } else { "" },
+        TAB_ARTISTS => if raw < state.artists.len() { artwork_url(state.artists[raw].artwork, music.ARTWORK_ROW_PX) } else { "" },
+        _ => if raw < state.liked.len() { artwork_url(state.liked[raw].artwork, music.ARTWORK_ROW_PX) } else { "" }
     }
 }
 

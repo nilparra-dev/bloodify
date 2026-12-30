@@ -98,7 +98,6 @@ pub fn player_unknown_artist() -> str { "Unknown artist" }
 
 pub fn player_mute() -> str { "Mute" }
 pub fn player_unmute() -> str { "Turn sound back on" }
-pub fn player_expand() -> str { "Open the now playing screen" }
 pub fn player_collapse() -> str { "Close the now playing screen" }
 pub fn player_go_album() -> str { "Open the album" }
 pub fn player_go_artist() -> str { "Open the artist" }
@@ -164,6 +163,33 @@ pub fn settings_playback() -> str { "Playback" }
 pub fn settings_account() -> str { "Account" }
 pub fn settings_theme() -> str { "Theme" }
 pub fn settings_player() -> str { "Soloist" }
+pub fn settings_quality() -> str { "Streaming quality" }
+pub fn quality_line(q: music.AudioQuality) -> str {
+    match q.tier {
+        .Low => "Low"
+        .Normal => "Normal"
+        .High => "High"
+        .VeryHigh => "Very high"
+        .Lossless => if q.source_bit_depth > 0u8 { "Lossless · ${q.source_bit_depth}-bit" } else { "Lossless" }
+        .Unknown => "Not reported yet"
+    }
+}
+/// Detail for the Streaming quality row: the tier Soloist reports and, when it is not lossless,
+/// where the device's quality is chosen.
+pub fn settings_quality_detail(setup: music.PlayerSetup, q: music.AudioQuality) -> str {
+    if !setup.is_ready() {
+        return "Shown while Soloist is ready."
+    }
+    match q.tier {
+        .Unknown => "Soloist has not reported the stream quality yet."
+        .Lossless => if q.source_bit_depth > 0u8 {
+            "Lossless · ${q.source_bit_depth}-bit. The best Spotify offers."
+        } else {
+            "Lossless. The best Spotify offers."
+        }
+        _ => "Spotify picked ${quality_line(q)} for this device. Open this device in the Spotify app and choose Lossless or Very high for the best quality."
+    }
+}
 pub fn settings_client_id() -> str { "Client ID" }
 pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
 pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID. Check the value and try again." }
@@ -426,7 +452,7 @@ pub fn setup_pairing_open_spotify() -> str { "Open Spotify" }
 pub fn setup_pairing_pc_devices() -> str { "2. Click this icon, at the bottom right next to the volume." }
 pub fn setup_pairing_phone_open() -> str { "1. Open Spotify on your phone, on this PC's Wi-Fi, and play any song." }
 pub fn setup_pairing_phone_devices() -> str { "2. Tap this icon, at the bottom of the song." }
-pub fn setup_pairing_step_pick(name: str) -> str { "3. Choose ${name} in the list." }
+pub fn setup_pairing_step_pick(name: str) -> str { "3. Choose ${name}; pick Lossless or Very high." }
 pub fn setup_pairing_waiting() -> str { "Waiting for you to choose it. This screen moves on by itself." }
 pub fn setup_pairing_phone_note() -> str { "This screen moves on by itself. If Bloodify is not listed, check that the phone uses this PC's network and close and reopen Spotify." }
 pub fn setup_pairing_use_phone() -> str { "Use my phone instead" }

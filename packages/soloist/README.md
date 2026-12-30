@@ -64,6 +64,7 @@ Everything lives under `%LOCALAPPDATA%\Bloodify` (`music.product.DATA_DIR_NAME`)
 - `Playback` is folded from `playback_state`, `track_changed`, `playback_changed`, `volume_changed`, `context_changed`, `options_changed`, `position_sync` and `device_changed`. `synced_at_ms` is the worker's monotonic clock at receipt; `Playback.position_at` extrapolates. Unknown events, unknown fields and missing fields are ignored; invalid JSON changes nothing. `buffering` maps to `Idle`.
 - Soloist announces a queue change with 10 songs in each direction, in the same `queue_changed` event that answers `get_queue`. The worker answers an announcement with a `get_queue` without a limit and publishes only the full reply.
 - Track entities map to `music.Track`: name, creators joined as `artist_names`, artist URIs, parent album name and URI, cover images (`small` 64, `default` 300, `large` 640, `xlarge` 1280), duration, `explicit` from content ratings. Non-track entities are skipped. `queue_changed` keeps at most 10 previous and 80 upcoming tracks, skips non-track items, and carries the current item and context from the last playback snapshot.
+- `audio_quality` in `playback_state` maps to `music.AudioQuality`: `tier` is `low`, `normal`, `high`, `very_high`, `lossless` or `unknown`, and `source_bit_depth` is a whole number from 1 to 32 or 0 when missing or null. Missing fields leave the previous quality alone. Soloist reports the delivered quality but has no local command to change it: the user picks Lossless or Very high for the device in the Spotify app.
 - Available actions come from `available_actions` (`play`, `pause`, `seek`/`seek_forward`/`seek_backward`, `skip_next`, `skip_prev`, `add_to_queue`, `shuffle`, `set_repeat`). `set_volume` is enabled and `activate`/`deactivate` follow `is_active` only while `auth_state.logged_in` is true; signed out, every action is disabled.
 - `auth_state` decides `Ready` (signed in) or `NeedsPairing { device_name }` (signed out). An `auth_state` answers a waiting `start` request in both cases.
 
@@ -86,5 +87,5 @@ Everything lives under `%LOCALAPPDATA%\Bloodify` (`music.product.DATA_DIR_NAME`)
 `blood test` runs five tests with no network, no real process and no clock or sleeps:
 
 - Websocket accept key and SHA-1 vector, Upgrade validation, masked client frames, split and coalesced frames, fragmentation with interleaved ping, close and decoder limits.
-- Event folding: auth, playback snapshot, position extrapolation on pause, position sync, volume, options, device, queue cap and non-track skipping, unknown and malformed input, command builders.
+- Event folding: auth, playback snapshot with audio quality, position extrapolation on pause, position sync, volume, options, device, queue cap and non-track skipping, unknown and malformed input, command builders.
 - Rules: build date parsing, expiry boundaries, exit classification, restart delays and give-up, URL allowlist, key validation, setup after auth.

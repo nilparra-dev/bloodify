@@ -95,4 +95,46 @@ test "product identity and the demo library hold together" {
     assert last == lib.tracks[music.demo.TRACK_COUNT - 1u64]
     assert music.demo.track_by_uri(first.uri.clone()) is .Some(t) && t.name == first.name
     assert music.demo.track_by_uri(music.Uri.trusted(.Track, "tr999999")) is .None
+
+    // Covers take the option at least as wide as asked and lift large requests to the larger
+    // Spotify CDN copy. Unknown widths and missing copies fall back safely.
+    let album_art = music.Artwork { images: [
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67616d00004851aaaaaaaaaaaaaaaaaaaaaaaa", width: 64u64, height: 64u64 },
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa", width: 300u64, height: 300u64 },
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67616d0000b273aaaaaaaaaaaaaaaaaaaaaaaa", width: 640u64, height: 640u64 },
+    ] }
+    match album_art.image_for(music.ARTWORK_ROW_PX) {
+        .Some(img) => assert img.url.ends_with("ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa"),
+        .None => assert false
+    }
+    match album_art.image_for(music.ARTWORK_LARGE_PX) {
+        .Some(img) => assert img.url.ends_with("ab67616d000082c1aaaaaaaaaaaaaaaaaaaaaaaa"),
+        .None => assert false
+    }
+    let playlist_art = music.Artwork { images: [
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67706f00000003bbbbbbbbbbbbbbbbbbbbbbbb", width: 0u64, height: 0u64 },
+    ] }
+    match playlist_art.image_for(music.ARTWORK_LARGE_PX) {
+        .Some(img) => assert img.url.ends_with("ab67706f00000004bbbbbbbbbbbbbbbbbbbbbbbb"),
+        .None => assert false
+    }
+    let unknown_art = music.Artwork { images: [
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67616d0000b273cccccccccccccccccccccccc", width: 0u64, height: 0u64 },
+        music.ArtworkImage { url: "https://i.scdn.co/image/ab67616d00004851cccccccccccccccccccccccc", width: 0u64, height: 0u64 },
+    ] }
+    match unknown_art.image_for(music.ARTWORK_ROW_PX) {
+        .Some(img) => assert img.url.ends_with("ab67616d0000b273cccccccccccccccccccccccc"),
+        .None => assert false
+    }
+    match music.artwork_fallback_url("https://i.scdn.co/image/ab67616d000082c1aaaaaaaaaaaaaaaaaaaaaaaa") {
+        .Some(fb) => assert fb.ends_with("ab67616d0000b273aaaaaaaaaaaaaaaaaaaaaaaa"),
+        .None => assert false
+    }
+    match music.artwork_fallback_url("https://i.scdn.co/image/ab67706f00000004bbbbbbbbbbbbbbbbbbbbbbbb") {
+        .Some(pfb) => assert pfb.ends_with("ab67706f00000003bbbbbbbbbbbbbbbbbbbbbbbb"),
+        .None => assert false
+    }
+    assert music.artwork_fallback_url("https://i.scdn.co/image/ab67616d00004851aaaaaaaaaaaaaaaaaaaaaaaa") is .None
+    // Artists top out at 640 pixels, so a larger request keeps the 640 copy.
+    assert music.artwork_larger_url("https://i.scdn.co/image/ab6761610000e5ebdddddddddddddddddddddddd", music.ARTWORK_LARGE_PX) == "https://i.scdn.co/image/ab6761610000e5ebdddddddddddddddddddddddd"
 }

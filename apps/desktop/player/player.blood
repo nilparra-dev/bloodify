@@ -11,7 +11,7 @@ pub const MAX_PENDING_COMMANDS: u64 = 16
 pub const MAX_PENDING_SAVES: u64 = 8
 
 /// Width the artwork is decoded at for the bar.
-const ART_PX: u64 = 96u64
+const ART_PX: u64 = music.ARTWORK_ROW_PX
 
 /// Left and right sections of the bar; the transport takes the rest of the width.
 const NOW_W: f32 = 296.0
@@ -152,6 +152,8 @@ pub struct State {
     tick_armed: bool
     /// The now playing screen is open.
     pub expanded: bool
+    /// The small cover preview above the bottom-left cover is open.
+    pub preview_open: bool
     /// How far the cover has been dragged up, from 0 to 1, while it is held.
     pub lift: Option<f32>
     /// Main colour of the cover, packed by `design.cover_tone`.
@@ -179,6 +181,8 @@ pub enum Msg {
     ToggleMute
     /// Open or close the now playing screen.
     Expand(bool)
+    /// Open or close the small cover preview above the player bar.
+    Preview(bool)
     /// The cover is being dragged; the screen follows it, from 0 to 1.
     Lift(f32)
     /// The cover was let go at this height.
@@ -237,6 +241,7 @@ pub fn State.new() -> State {
         modal_open: false
         tick_armed: false
         expanded: false
+        preview_open: false
         lift: .None
         art_tone: 0u32
         big_url: ""
@@ -251,7 +256,7 @@ pub fn State.new() -> State {
 /// Draws the player bar across the bottom of the window. Its shortcuts are registered here
 /// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    if !state.modal_open && !state.devices_open {
+    if !state.modal_open && !state.devices_open && !state.preview_open {
         v.key(ui.KeyIn.Space, ui.Mods {}, desktop.Msg.Player(Msg.PlayPause))
         v.key(ui.KeyIn.Left, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Prev))
         v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
@@ -492,15 +497,26 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .Expand(open) => {
             state.lift = .None
             state.expanded = open && state.playback.item is .Some(_)
+            if state.expanded { state.preview_open = false }
+            desktop.shell.Outcome.requested(sync_big_art(mut state, ctx))
+        }
+        .Preview(open) => {
+            state.preview_open = open && state.playback.item is .Some(_)
+            if state.preview_open {
+                state.expanded = false
+                state.lift = .None
+            }
             desktop.shell.Outcome.requested(sync_big_art(mut state, ctx))
         }
         .Lift(amount) => {
             state.lift = .Some(amount)
+            state.preview_open = false
             desktop.shell.Outcome.requested(sync_big_art(mut state, ctx))
         }
         .Drop(amount) => {
             // A short pull is enough in either direction.
             state.expanded = if state.expanded { amount > 1.0 - DROP_SHARE } else { amount > DROP_SHARE }
+            if state.expanded { state.preview_open = false }
             state.lift = .None
             desktop.shell.Outcome.none()
         }
@@ -1128,7 +1144,7 @@ priv fn handle_artwork_event(mut state: State, move ev: music.ArtworkStoreEvent)
 
 /// Requests the large cover when the now playing screen needs one it does not have.
 priv fn sync_big_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
-    if !state.expanded && state.lift is .None { return 0u64 }
+    if !state.expanded && state.lift is .None && !state.preview_open { return 0u64 }
     let .Some(track) = state.playback.item else { return 0u64 }
     let url = match track.artwork.image_for(BIG_ART_PX) { .Some(image) => image.url, .None => "" }
     if url == state.big_url { return 0u64 }
@@ -1188,6 +1204,7 @@ priv fn sync_track(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
         }
         .None => {
             state.expanded = false
+            state.preview_open = false
             state.lift = .None
             if state.saved_track is .Some(_) || state.saved || state.save_request is .Some(_) {
                 state.saved_track = .None

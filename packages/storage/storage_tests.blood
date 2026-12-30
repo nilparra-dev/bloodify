@@ -8,18 +8,21 @@ priv struct FakeHttpState {
     requests: u64
     cancels: u64
     offline: bool
+    fail_contains: str
 }
 
 priv layer FakeHttp(state: std.sync.Shared<std.sync.Mutex<FakeHttpState>>): music.Http {
     fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
-        let _ = request
         let req = music.new_request(owner)
-        let (status, offline, body) = std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| -> (u16, bool, Vec<u8>) {
+        let (status, offline, body, fail_contains) = std.sync.Shared.with_mutex(state, |mut st: FakeHttpState| -> (u16, bool, Vec<u8>, str) {
             st.requests += 1u64
-            (st.status, st.offline, st.body.clone())
+            (st.status, st.offline, st.body.clone(), st.fail_contains.clone())
         })
+        let fails = fail_contains.len() > 0u64 && request.url.contains(fail_contains)
         let outcome: Result<music.HttpResponse, music.Problem> = if offline {
             .Err(music.Problem.Offline { detail: "fake offline" })
+        } else if fails {
+            .Ok(music.HttpResponse { status: 404u16, body: [] })
         } else {
             .Ok(music.HttpResponse { status, body })
         }
@@ -35,12 +38,17 @@ priv layer FakeHttp(state: std.sync.Shared<std.sync.Mutex<FakeHttpState>>): musi
 }
 
 priv fn fake_http_state(body: Vec<u8>) -> std.sync.Shared<std.sync.Mutex<FakeHttpState>> {
+    fake_http_state_failing(body, "")
+}
+
+priv fn fake_http_state_failing(body: Vec<u8>, fail_contains: str) -> std.sync.Shared<std.sync.Mutex<FakeHttpState>> {
     std.sync.Shared.new_mutex<FakeHttpState>(FakeHttpState {
         body: body.clone()
         status: 200u16
         requests: 0u64
         cancels: 0u64
         offline: false
+        fail_contains: fail_contains.clone()
     })
 }
 
@@ -384,6 +392,30 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
                 }
                 assert fake_requests(http3) == 1u64
                 assert std.sys.Fs.stat(art_path)?.len > 256u64
+            }
+        }
+
+        // A larger Spotify CDN copy that the server does not have falls back to the 640 copy.
+        let master = "https://i.scdn.co/image/ab67616d000082c1aaaaaaaaaaaaaaaaaaaaaaaa"
+        let http4 = fake_http_state_failing(png.clone(), "82c1")
+        defer std.sync.Shared.release_mutex(move http4)
+        {
+            provide { std.sys.Threads.Live, FakeHttp(http4), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+                let owner = music.new_owner()
+                let r = music.ArtworkStore.get(owner, master, 16u64)
+                for ev in wait_artwork(1u64) {
+                    match ev {
+                        .Ready { request, url, outcome } => {
+                            assert request == r && url == master
+                            match outcome {
+                                .Ok(bitmap) => assert bitmap.url == master && bitmap.width == 16u32 && bitmap.height == 16u32,
+                                .Err(_) => assert false
+                            }
+                        }
+                        _ => assert false
+                    }
+                }
+                assert fake_requests(http4) == 2u64
             }
         }
     }

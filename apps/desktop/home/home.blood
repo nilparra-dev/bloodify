@@ -25,7 +25,7 @@ const REMEMBERED_MAX: u64 = 16u64
 const KNOWN_LISTS_MAX: u64 = 32u64
 
 const TILE_H: f32 = design.CARD_ROW_H
-const TILE_ART_PX: u64 = 96u64
+const TILE_ART_PX: u64 = music.ARTWORK_ROW_PX
 
 /// Narrowest page that shows the two song columns side by side.
 const SPLIT_MIN_W: f32 = 720.0
@@ -34,8 +34,8 @@ const SPLIT_MIN_W: f32 = 720.0
 pub const PLAYLISTS_LIMIT: u64 = 50u64
 
 /// Pixel size asked from the artwork store for recent song rows and playlist cards.
-const RECENT_ART_PX: u64 = 64u64
-const PLAYLIST_ART_PX: u64 = 320u64
+const RECENT_ART_PX: u64 = music.ARTWORK_ROW_PX
+const PLAYLIST_ART_PX: u64 = music.ARTWORK_CARD_PX
 
 /// Cards per row on the playlist grid.
 const GRID_COLUMNS: u64 = 4u64

@@ -52,6 +52,25 @@ pub struct PlaybackContext {
     pub name: str = ""
 }
 
+/// The stream quality tier Soloist reports for the current playback.
+@derive(Copy, Eq, Show)
+pub enum AudioQualityTier {
+    Low
+    Normal
+    High
+    VeryHigh
+    Lossless
+    Unknown
+}
+
+/// Stream quality reported by Soloist: its tier and, for lossless, the source bit depth when
+/// known (0 when it is not).
+@derive(Copy, Eq, Show)
+pub struct AudioQuality {
+    pub tier: AudioQualityTier = .Unknown
+    pub source_bit_depth: u8 = 0
+}
+
 /// Soloist is the truth for playback. `position_ms` is the position at `synced_at_ms`, a
 /// monotonic timestamp in milliseconds; while playing, the current position at `now_ms` is
 /// [[Playback.position_at]].
@@ -73,6 +92,8 @@ pub struct Playback {
     pub actions: AvailableActions = AvailableActions {}
     /// Name of the Soloist device, as shown in the Spotify app.
     pub device_name: str = ""
+    /// Stream quality Soloist last reported for this playback.
+    pub audio_quality: AudioQuality = AudioQuality {}
 }
 
 /// Position in milliseconds at `now_ms`, extrapolated from the last sync and its speed. Never
