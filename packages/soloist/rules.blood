@@ -166,7 +166,9 @@ pub fn restart_delay_ms(attempt: u32) -> Option<u64> {
 /// Parses a `Retry-After` delay-seconds value into milliseconds, saturating at `u64.MAX` so a
 /// huge header cannot overflow the multiply. Unreadable values wait nothing.
 pub fn retry_after_ms_from_seconds(text: str) -> u64 {
-    let secs: u64 = std.num.parse_u64(text.trim()) ?? 0u64
+    let trimmed = text.trim()
+    if !is_digits(trimmed) { return 0u64 }
+    let secs: u64 = std.num.parse_u64(trimmed) ?? std.u64.MAX
     if secs > std.u64.MAX / 1000u64 { return std.u64.MAX }
     secs * 1000u64
 }
