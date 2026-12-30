@@ -198,3 +198,29 @@ pub fn home_playlists_empty_title() -> str { "No playlists yet" }
 pub fn home_playlists_empty_body() -> str { "Playlists you create or follow show up here." }
 pub fn offline_title() -> str { "You're offline" }
 pub fn spotify_wordmark() -> str { "Spotify" }
+
+// --- player text ---
+
+pub fn player_artwork() -> str { "Album artwork" }
+pub fn player_save() -> str { "Save to liked songs" }
+pub fn player_saved() -> str { "Remove from liked songs" }
+pub fn player_shuffle_on() -> str { "Shuffle on" }
+pub fn player_shuffle_off() -> str { "Shuffle off" }
+pub fn player_repeat_off() -> str { "Repeat off" }
+pub fn player_repeat_context() -> str { "Repeat context" }
+pub fn player_repeat_track() -> str { "Repeat track" }
+pub fn player_seek() -> str { "Seek" }
+pub fn player_volume() -> str { "Volume" }
+pub fn player_setup_not_installed() -> str { "Playback is not set up yet." }
+pub fn player_setup_downloading() -> str { "Downloading playback…" }
+pub fn player_setup_needs_key() -> str { "Add your Soloist API key to turn on playback." }
+pub fn player_setup_needs_pairing() -> str { "Choose this device in the Spotify app to finish pairing." }
+pub fn player_setup_starting() -> str { "Starting playback…" }
+pub fn player_setup_build_expired() -> str { "The playback build expired. Download a new one in Set Up Playback." }
+pub fn player_device_named(device: str) -> str { "Playing on ${device}" }
+
+// --- queue text ---
+
+pub fn queue_now_playing() -> str { "Now playing" }
+pub fn queue_previous() -> str { "Previous" }
+pub fn queue_up_next() -> str { "Next up" }
