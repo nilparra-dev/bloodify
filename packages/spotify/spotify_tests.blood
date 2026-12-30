@@ -724,3 +724,79 @@ test "playback starts inside a list on this app's device, and an older sign-in i
         std.sync.Shared.release_mutex(move state)
     }
 }
+
+/// What Spotify accepts right now, and how often a refresh token was exchanged.
+priv struct StrictServer {
+    access: str = "access-2"
+    refresh: str = "refresh-1"
+    exchanges: u64 = 0u64
+}
+
+/// Answers like Spotify when it rotates tokens: an access token that is not the current one gets a
+/// 401, and a refresh token works once.
+priv layer StrictHttp(server: std.sync.Shared<std.sync.Mutex<StrictServer>>): music.Http {
+    fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
+        let req = music.new_request(owner)
+        let (status, body) = std.sync.Shared.with_mutex<StrictServer, (u16, str)>(server, |mut st: StrictServer| -> (u16, str) {
+            if request.url == music.product.SPOTIFY_TOKEN_URL {
+                st.exchanges += 1u64
+                let form = std.bytes.to_str(request.body.view_of()) ?? ""
+                if !form.contains("refresh_token=${st.refresh}") { return (400u16, "{\"error\":\"invalid_grant\"}") }
+                st.refresh = "refresh-2"
+                return (200u16, "{\"access_token\":\"access-2\",\"refresh_token\":\"refresh-2\",\"expires_in\":3600}")
+            }
+            if header_value(request.headers, "Authorization") != "Bearer ${st.access}" { return (401u16, "{}") }
+            (200u16, "{\"id\":\"album1\",\"name\":\"Record\",\"album_type\":\"album\",\"release_date\":\"2001\",\"artists\":[]}")
+        })
+        let _ = sink.try_send(music.HttpEvent { request: req, outcome: .Ok(music.HttpResponse { status, headers: [], body: std.bytes.of_str(body) }) })
+        std.sync.Sink.release(move sink)
+        req
+    }
+
+    fn cancel(id: music.RequestId) {
+        let _ = id
+    }
+}
+
+test "reads that meet an old token at the same time refresh it once and all succeed" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<StrictServer>(StrictServer {})
+        let handle = state.share()
+        provide { spotify.Live, music.Wake.None, StrictHttp(handle) } {
+            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
+            assert music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(saved)) is .Ok(())
+            let owner = music.new_owner()
+            let _ = music.Account.session(owner, "client")
+            assert test_spin_account(1u64).len() == 1u64
+            for id in ["a", "b", "c"] { let _ = music.Catalog.album(owner, music.Uri.trusted(.Album, id)) }
+            let events = test_spin_catalog(3u64)
+            assert events.len() == 3u64
+            for ev in events { assert ev is .Album { outcome, .. } && outcome is .Ok(_) }
+            assert std.sync.Shared.with_mutex<StrictServer, u64>(state, |mut st: StrictServer| -> u64 { st.exchanges }) == 1u64
+            assert test_stored_secret() is .Some(stored) && stored.refresh_token == "refresh-2"
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "a read goes beside other work only with a valid token and no change waiting before it" {
+    let st = new_core_state()
+    let read = CatalogJob.Album { uri: music.Uri.trusted(.Album, "a") }
+    let change = CatalogJob.SetTrackSaved { uri: music.Uri.trusted(.Track, "t"), saved: true }
+    let play = CatalogJob.MovePlayback { device: "d" }
+    assert !can_read_aside(st, read, 0u64)
+    st.tokens_loaded = true
+    st.tokens.access_token = "access"
+    st.tokens.expires_at_ms = 900_000u64
+    assert can_read_aside(st, read, 0u64)
+    assert !can_read_aside(st, read, 900_000u64)
+    assert !can_read_aside(st, change, 0u64)
+    st.pending.push(Pending { ticket: 5u64, key: "read", waiters: [], kind: .Catalog(read.clone()), http: .None })
+    st.pending.push(Pending { ticket: 6u64, key: "play", waiters: [], kind: .Catalog(play), http: .None })
+    assert can_read_aside(st, read, 0u64)
+    // A change waits for the reads sent before it, never for later ones.
+    assert has_earlier_read(st, 7u64) && !has_earlier_read(st, 5u64)
+    st.pending.push(Pending { ticket: 7u64, key: "change", waiters: [], kind: .Catalog(change), http: .None })
+    assert !can_read_aside(st, read, 0u64)
+}

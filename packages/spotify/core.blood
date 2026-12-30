@@ -27,10 +27,13 @@ pub const REFRESH_SKEW_MS: u64 = 60_000
 pub const WORKER_POLL_NS: u64 = 25_000_000
 pub const REPLY_WAIT_NS: u64 = 50_000_000
 
+/// Threads that read from Spotify beside the worker that keeps the order of everything else.
+pub const READERS: u64 = 3
+
 /// Default access-token lifetime when a token response omits `expires_in`.
 pub const DEFAULT_EXPIRES_IN_S: u64 = 3600
 
-/// A job handed to the single API worker.
+/// A job handed to an API worker.
 pub enum Job {
     Catalog { ticket: u64, job: CatalogJob }
     Session { ticket: u64, client_id: str }
@@ -66,6 +69,46 @@ pub enum CatalogJob {
     StartPlayback { start: music.PlayStart }
     Devices
     MovePlayback { device: str }
+}
+
+/// True for jobs that only ask Spotify for data, so several can run at once.
+pub fn CatalogJob.is_read(job: CatalogJob) -> bool {
+    match job {
+        .Playlists { .. } | .LikedSongs { .. } | .SavedAlbums { .. } | .FollowedArtists { .. } | .RecentlyPlayed { .. } => true
+        .TopTracks { .. } | .TopArtists { .. } | .Playlist { .. } | .PlaylistTracks { .. } | .Album { .. } => true
+        .AlbumTracks { .. } | .Artist { .. } | .ArtistAlbums { .. } | .Search { .. } | .LibraryContains { .. } | .Devices => true
+        _ => false
+    }
+}
+
+/// True for jobs that act on the player. They change nothing a read answers, so neither waits for
+/// the other.
+pub fn CatalogJob.is_playback(job: CatalogJob) -> bool {
+    match job {
+        .StartPlayback { .. } | .MovePlayback { .. } => true
+        _ => false
+    }
+}
+
+/// True when a read may run beside other work: the tokens are loaded and valid, and no change or
+/// account request that it should see is still waiting.
+pub fn can_read_aside(st: CoreState, job: CatalogJob, now_ms: u64) -> bool {
+    if !job.is_read() || !st.tokens_loaded || !token_fresh(st.tokens, now_ms) { return false }
+    for p in st.pending {
+        match p.kind {
+            .Account => return false
+            .Catalog(other) => if !other.is_read() && !other.is_playback() { return false }
+        }
+    }
+    true
+}
+
+/// True while a read submitted before `ticket` has not answered.
+pub fn has_earlier_read(st: CoreState, ticket: u64) -> bool {
+    for p in st.pending {
+        if p.ticket < ticket && p.kind is .Catalog(job) && job.is_read() { return true }
+    }
+    false
 }
 
 /// Typed result of a catalog job, mapped back to its `CatalogEvent` variant on delivery.
@@ -135,6 +178,8 @@ pub struct CoreState {
     pub active_sign_in: Option<u64>
     pub gate_until_ms: u64
     pub shutdown: bool
+    /// A worker is refreshing the tokens; the others wait for its result.
+    pub refreshing: bool
     pub following_cache: Vec<CursorCache>
     pub recent_cache: Vec<CursorCache>
     /// Releases found for songs that Spotify answered as music videos.
@@ -166,6 +211,7 @@ pub fn new_core_state() -> CoreState {
         active_sign_in: .None
         gate_until_ms: 0u64
         shutdown: false
+        refreshing: false
         following_cache: []
         recent_cache: []
         song_releases: []

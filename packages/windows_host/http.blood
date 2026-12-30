@@ -3,7 +3,7 @@
 /// WinHTTP handle from any thread. Each request is answered by one event on the caller's sink.
 namespace windows_host
 
-const HTTP_WORKERS: u64 = 4u64
+const HTTP_WORKERS: u64 = 8u64
 const HTTP_QUEUE_CAP: u64 = 32u64
 const HTTP_WORKER_STACK: u64 = 524_288u64
 pub const HTTP_MAX_URL_BYTES: u64 = 8192u64
