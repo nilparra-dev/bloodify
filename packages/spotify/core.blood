@@ -336,6 +336,7 @@ pub fn catalog_key(job: CatalogJob) -> str {
             .Context { context, track } => "start:${context.text()}:${track.text()}"
             .LikedSongs { offset } => "start_liked:${offset}"
             .Artist { artist } => "start:${artist.text()}"
+            .Resume { last } => "resume:${last.track.uri.text()}"
             .Songs { uris } => {
                 let key = "start_songs"
                 for u in uris {

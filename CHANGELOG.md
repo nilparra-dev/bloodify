@@ -6,6 +6,8 @@
 
 - Home opens with shortcuts to the lists you played last, including playlists you have not saved. Recent songs sit beside the ones on repeat this month, followed by your top artists and your playlists.
 - Playlists, albums and Liked Songs have column titles that sort the list, a filter, a shuffle button and the total length. Wide windows add the album and the day each song was added. Albums can be saved with a heart.
+- The app opens where you left it: volume, shuffle, repeat and the last song at the same second. Before, the volume went back to the player's default every time.
+- Home keeps its content on screen while it refreshes, and remembers the lists you played before Spotify's 50-song history.
 - Artist pages have a play button, some of the artist's songs and their releases as covers with a filter for albums and singles.
 - A devices button in the player bar moves the music to another of your Spotify devices and back.
 - Names of playlists, albums and artists are larger on their pages.

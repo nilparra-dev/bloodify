@@ -84,6 +84,23 @@ priv struct PendingSave {
     previous: bool
 }
 
+/// Volume, shuffle and repeat as the user left them.
+@derive(Copy, Eq, Show)
+pub struct Remembered {
+    pub volume: u8
+    pub shuffle: bool
+    pub repeat: music.RepeatMode
+}
+
+/// Which of the [[Remembered]] settings the player still has to be given. It starts with its own
+/// defaults and takes each one only when its action becomes available.
+@derive(Copy, Eq, Show)
+priv struct ToRestore {
+    volume: bool = false
+    shuffle: bool = false
+    repeat: bool = false
+}
+
 /// Playback being started inside a list, with the song to play alone if Spotify refuses.
 @derive(Eq, Show)
 priv struct PendingStart {
@@ -113,6 +130,12 @@ pub struct State {
     pub devices_open: bool
     /// Devices from the last answer; empty while the first one is on its way.
     pub devices: Vec<music.Device>
+    pub remembered: Option<Remembered>
+    to_restore: ToRestore
+    /// The song the app closed with, shown until the player has one of its own.
+    pub last: Option<music.LastPlayed>
+    /// True while the bar shows `last`.
+    pub resting: bool
     devices_request: Option<music.RequestId>
     move_request: Option<music.RequestId>
     volume_pending: Option<PendingVolume>
@@ -142,6 +165,12 @@ pub enum Msg {
     VolumeDown
     ToggleDevices
     PickDevice(u64)
+    /// The saved settings arrived.
+    Remember(Remembered)
+    /// The song the app closed with, or `.None` to forget it.
+    RestoreSong(Option<music.LastPlayed>)
+    /// A page turned shuffle on together with a list.
+    ShuffleStarted
     ModalChanged(bool)
     Tick
     Service(desktop.shell.ServiceAnswer)
@@ -163,6 +192,10 @@ pub fn State.new() -> State {
         starting: .None
         devices_open: false
         devices: []
+        remembered: .None
+        to_restore: ToRestore {}
+        last: .None
+        resting: false
         devices_request: .None
         move_request: .None
         volume_pending: .None
@@ -429,6 +462,26 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let down = if state.playback.volume > VOLUME_KEY_STEP { state.playback.volume - VOLUME_KEY_STEP } else { 0u8 }
             handle_volume(mut state, down, ctx)
         }
+        .Remember(saved) => {
+            state.remembered = .Some(saved)
+            state.to_restore = ToRestore { volume: true, shuffle: true, repeat: true }
+            desktop.shell.Outcome.requested(restore_settings(mut state, ctx))
+        }
+        .RestoreSong(last) => {
+            state.last = last.clone()
+            if last is .None && state.resting {
+                state.resting = false
+                state.playback.item = .None
+                state.playback.actions.play = false
+            }
+            rest_on_last(mut state)
+            desktop.shell.Outcome.requested(sync_track(mut state, ctx))
+        }
+        .ShuffleStarted => {
+            if state.remembered is .Some(saved) { state.remembered = .Some(Remembered { shuffle: true, ..saved }) }
+            state.to_restore.shuffle = false
+            desktop.shell.Outcome.none()
+        }
         .ToggleDevices => {
             state.devices_open = !state.devices_open
             if state.devices_open && state.devices_request is .None {
@@ -473,6 +526,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             desktop.shell.Outcome.none()
         }
     }
+    note_volume(mut state)
     arm_tick(mut state, mut cmds)
     outcome
 }
@@ -485,8 +539,56 @@ priv fn arm_tick(mut state: State, mut cmds: ui.Cmds<desktop.Msg>) {
     }
 }
 
-priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+/// Shows the song the app closed with while the player has none, ready to go on.
+priv fn rest_on_last(mut state: State) {
+    if state.playback.item is .Some(_) && !state.resting { return }
+    if state.last is .Some(last) {
+        state.resting = true
+        state.playback.item = .Some(last.track.clone())
+        state.playback.position_ms = last.position_ms
+        state.playback.synced_at_ms = 0u64
+        state.playback.speed = 0.0
+        state.playback.status = .Paused
+        state.playback.actions.play = true
+    }
+}
+
+/// Gives the player the settings it has not taken yet. Returns the requests submitted.
+priv fn restore_settings(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Player } {
+    if !state.setup.is_ready() { return 0u64 }
+    let saved = match state.remembered { .Some(s) => s, .None => return 0u64 }
+    let requests = 0u64
+    if state.to_restore.volume && state.playback.actions.set_volume {
+        state.to_restore.volume = false
+        requests += handle_volume(mut state, saved.volume, ctx).requests
+    }
+    if state.to_restore.shuffle && state.playback.actions.set_shuffle {
+        state.to_restore.shuffle = false
+        if state.playback.shuffle != saved.shuffle { requests += handle_shuffle(mut state, ctx).requests }
+    }
+    if state.to_restore.repeat && state.playback.actions.set_repeat {
+        state.to_restore.repeat = false
+        if state.playback.repeat != saved.repeat { requests += set_repeat(mut state, saved.repeat, ctx).requests }
+    }
+    requests
+}
+
+/// Follows the volume, which a phone can change too. The player's own starting volume does not
+/// count until the saved one has been given to it.
+priv fn note_volume(mut state: State) {
+    if state.to_restore.volume || !state.setup.is_ready() || !state.playback.actions.set_volume { return }
+    if state.remembered is .Some(saved) && saved.volume != state.playback.volume {
+        state.remembered = .Some(Remembered { volume: state.playback.volume, ..saved })
+    }
+}
+
+priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player, music.Catalog } {
     if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
+    if state.resting && state.last is .Some(last) {
+        if state.starting is .Some(_) { return desktop.shell.Outcome.none() }
+        state.playback.status = .Playing
+        return handle_play_from(mut state, .Resume { last: last.clone() }, last.track.uri, ctx)
+    }
     let playing = state.playback.status == .Playing
     let allowed = if playing { state.playback.actions.pause } else { state.playback.actions.play }
     if !allowed { return desktop.shell.Outcome.none() }
@@ -594,6 +696,7 @@ priv fn handle_shuffle(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shel
     let after = !before
     state.notice = .None
     state.playback.shuffle = after
+    if state.remembered is .Some(saved) { state.remembered = .Some(Remembered { shuffle: after, ..saved }) }
     let req = music.Player.set_shuffle(ctx.owner, after)
     state.pending.push(PendingCommand { request: req, kind: .Shuffle { before, after } })
     desktop.shell.Outcome.requested(1u64)
@@ -603,12 +706,16 @@ priv fn handle_repeat(mut state: State, ctx: desktop.shell.Ctx) -> desktop.shell
     if !state.setup.is_ready() { return desktop.shell.Outcome.none() }
     if !state.playback.actions.set_repeat { return desktop.shell.Outcome.none() }
     if state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
-    let before = state.playback.repeat
-    let after: music.RepeatMode = match before {
+    set_repeat(mut state, match state.playback.repeat {
         .Off => .Context
         .Context => .Track
         .Track => .Off
-    }
+    }, ctx)
+}
+
+priv fn set_repeat(mut state: State, after: music.RepeatMode, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player } {
+    let before = state.playback.repeat
+    if state.remembered is .Some(saved) { state.remembered = .Some(Remembered { repeat: after, ..saved }) }
     state.notice = .None
     state.playback.repeat = after
     let req = music.Player.set_repeat(ctx.owner, after)
@@ -648,13 +755,21 @@ priv fn handle_player_event(mut state: State, move ev: music.PlayerEvent, ctx: d
             if state.playback.synced_at_ms > state.now_ms {
                 state.now_ms = state.playback.synced_at_ms
             }
-            let count = sync_track(mut state, ctx)
+            state.resting = false
+            // Once the player has had a song, the one from the last run is history.
+            if state.playback.item is .Some(_) { state.last = .None }
+            rest_on_last(mut state)
+            let count = restore_settings(mut state, ctx) + sync_track(mut state, ctx)
             desktop.shell.Outcome.requested(count)
         }
         .Queue { .. } => desktop.shell.Outcome.none()
         .Setup { setup } => {
             state.setup = setup
-            desktop.shell.Outcome.none()
+            // A player that starts again starts with its own settings.
+            if !state.setup.is_ready() && state.remembered is .Some(_) {
+                state.to_restore = ToRestore { volume: true, shuffle: true, repeat: true }
+            }
+            desktop.shell.Outcome.requested(restore_settings(mut state, ctx))
         }
         .Failed { problem } => {
             state.notice = .Some(problem)

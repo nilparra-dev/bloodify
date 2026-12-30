@@ -1781,6 +1781,7 @@ priv fn shuffle(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desk
         return 0u64
     }
     let _ = music.Player.set_shuffle(ctx.owner, true)
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.ShuffleStarted))
     let pick = std.perf.now_ns() / 1000u64 % playable.len()
     play_track(mut state, playable[pick], mut cmds)
     1u64

@@ -26,8 +26,10 @@ pub struct Preferences {
     pub theme: ThemeMode = .FollowWindows
     pub start_with_windows: bool = false
     pub close_to_tray: bool = true
-    /// Preferred output volume, 0..=100.
+    /// Output volume, shuffle and repeat as the user left them, given back to the player on start.
     pub volume: u8 = 70
+    pub shuffle: bool = false
+    pub repeat: RepeatMode = .Off
     /// Artwork disk cache limit in megabytes.
     pub cache_limit_mb: u64 = 512
     /// False until the first-run guide reaches the library.
@@ -63,6 +65,23 @@ pub fn Preferences.sanitized(s: Preferences) -> Preferences {
     Preferences { volume, cache_limit_mb: cache, window_w: width, window_h: height, window_placed: placed, ..s.clone() }
 }
 
+/// A list the user played from. `uri` is `.None` for Liked Songs, which have no address.
+@derive(Eq, Show)
+pub struct RecentList {
+    pub uri: Option<Uri> = .None
+    pub name: str = ""
+    pub artwork: Artwork = Artwork {}
+}
+
+/// The song playing when the app closed and where it was.
+@derive(Eq, Show)
+pub struct LastPlayed {
+    pub track: Track
+    /// The playlist or album it was playing in.
+    pub context: Option<Uri> = .None
+    pub position_ms: u64 = 0
+}
+
 /// The last known library, kept on disk so the window can show something at once. Liked
 /// content stays in memory only, so it is not part of this snapshot.
 @derive(Eq, Show)
@@ -70,6 +89,9 @@ pub struct CachedLibrary {
     pub playlists: Vec<Playlist> = []
     pub saved_albums: Vec<Album> = []
     pub followed_artists: Vec<Artist> = []
+    /// Most recent first. These two outlive the rest: a snapshot too old to show keeps them.
+    pub recent_lists: Vec<RecentList> = []
+    pub last_played: Option<LastPlayed> = .None
     /// Unix milliseconds when the snapshot was written; 0 when never written.
     pub saved_at_ms: u64 = 0
     /// Cache format version. 0 means "no snapshot".

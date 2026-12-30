@@ -43,6 +43,10 @@ pub enum ShellMsg {
     Retry
     /// The Settings page saved new preferences; the shell applies them at once.
     PreferencesChanged(music.Preferences)
+    /// The lists the user played, most recent first, as Home learned them.
+    ListsPlayed(Vec<music.RecentList>)
+    /// Debounced write of what the app remembers about playback.
+    SaveMemory
     /// The Settings page changed the account session; the shell follows the new state.
     SessionChanged(music.Session)
     /// The window's close button was pressed.

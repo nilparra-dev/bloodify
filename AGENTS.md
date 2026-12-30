@@ -105,6 +105,8 @@ Types and services in `packages/music` are shared by every package and the tests
 - To play a song inside a list, send `Player.Msg.PlayFrom { start, track }`. Soloist's `play` takes one address, so a song's own address plays that song alone. `Catalog.start_playback` starts the list through the Web API on the device named `product.NAME`, and the player bar falls back to `Player.play` when that fails.
 - Personal apps get no follower counts, top tracks, related artists or recommendations. The artist page finds songs with a search for `artist:"name"` and keeps the ones by that artist.
 - `Player.ToggleDevices` draws its menu from the shell's root through `player.draw_devices`, because an overlay only covers the box it is drawn in.
+- Pages save their own copy of `Preferences`, so the shell owns volume, shuffle, repeat and the window: `adopt_preferences` puts its values back after a page saves. A new setting that the shell changes belongs there too.
+- While `player.State.resting` is true the bar shows the song from the last run, not one Soloist has. Play goes through `PlayStart.Resume`.
 - `OAUTH_SCOPES` is kept with the stored tokens. Changing it makes every saved sign-in answer `Session.Expired`, because a refresh never adds a permission.
 - A feature that keeps a `ui.ImageId` lists it in its `images_in_use`, and `shell.images_in_use` collects them. The window reuses released ids, so an id released while a screen still holds it draws another cover.
 - Soloist announces queue changes with 10 songs in the same event that answers `get_queue`. The worker asks for the full queue after each announcement and publishes only that answer.

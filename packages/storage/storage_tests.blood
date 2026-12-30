@@ -195,7 +195,12 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
             assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
         }
 
-        let source = music.demo.cached_library(music.demo.build_library())
+        let track = music.demo.track(3u64)
+        let source = music.CachedLibrary {
+            recent_lists: [music.RecentList { name: "Liked Songs" }, music.RecentList { uri: .Some(music.Uri.trusted(.Playlist, "friends")), name: "A friend's mix" }]
+            last_played: .Some(music.LastPlayed { track: track.clone(), context: .Some(music.Uri.trusted(.Album, "al1")), position_ms: 42_000u64 })
+            ..music.demo.cached_library(music.demo.build_library())
+        }
         let _ = music.LibraryCache.store(owner, source)
         let stored = wait_library(1u64)
         assert stored.len() == 1u64
@@ -234,15 +239,20 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
         }
         assert !std.sys.Fs.exists(path)?
 
-        // Older than 24 hours is stale and answers None.
+        // Older than 24 hours the library is stale, but what the user was listening to is not.
         let _ = music.LibraryCache.store(owner, source)
         let _ = wait_library(1u64)
         std.sys.Clock.Test.advance(std.time.millis(storage.LIBRARY_CACHE_MAX_AGE_MS.to_i64() + 1i64))
         let _ = music.LibraryCache.load(owner)
         for ev in wait_library(1u64) {
-            assert ev is .Loaded { outcome: .Ok(slot), .. } && slot is .None
+            let kept: Option<music.CachedLibrary> = match ev { .Loaded { outcome: .Ok(slot), .. } => slot, _ => .None }
+            let .Some(old) = kept else { assert false; return }
+            assert old.playlists.is_empty()
+            assert old.recent_lists == source.recent_lists
+            let .Some(last) = old.last_played else { assert false; return }
+            assert last.track.uri == track.uri && last.track.name == track.name && last.position_ms == 42_000u64
+            assert last.context == .Some(music.Uri.trusted(.Album, "al1"))
         }
-        assert !std.sys.Fs.exists(path)?
 
         let _ = music.LibraryCache.clear(owner)
         for ev in wait_library(1u64) {

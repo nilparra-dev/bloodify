@@ -26,6 +26,13 @@ priv enum StoredStep {
     Done
 }
 
+@derive(std.Json, Copy, Eq, Show)
+priv enum StoredRepeat {
+    Off
+    Context
+    Track
+}
+
 /// JSON shape of `settings.json`. Numeric fields are wider than the domain types so a hand-edited
 /// out-of-range value is sanitized instead of failing the whole file.
 @derive(std.Json)
@@ -35,6 +42,8 @@ priv struct StoredPreferences {
     start_with_windows: bool = false
     close_to_tray: bool = true
     volume: i64 = 70i64
+    shuffle: bool = false
+    repeat: StoredRepeat = .Off
     cache_limit_mb: i64 = 512i64
     setup_done: bool = false
     setup_step: StoredStep = .Account
@@ -109,6 +118,8 @@ priv fn stored_to_preferences(s: StoredPreferences) -> music.Preferences {
         start_with_windows: s.start_with_windows
         close_to_tray: s.close_to_tray
         volume
+        shuffle: s.shuffle
+        repeat: match s.repeat { .Off => music.RepeatMode.Off, .Context => music.RepeatMode.Context, .Track => music.RepeatMode.Track }
         cache_limit_mb: cache
         setup_done: s.setup_done
         setup_step: step
@@ -139,6 +150,8 @@ priv fn preferences_to_stored(p: music.Preferences) -> StoredPreferences {
         start_with_windows: p.start_with_windows
         close_to_tray: p.close_to_tray
         volume: p.volume.to_i64()
+        shuffle: p.shuffle
+        repeat: match p.repeat { .Off => StoredRepeat.Off, .Context => StoredRepeat.Context, .Track => StoredRepeat.Track }
         cache_limit_mb: p.cache_limit_mb.to_i64()
         setup_done: p.setup_done
         setup_step: step

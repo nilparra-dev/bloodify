@@ -29,6 +29,7 @@ pub struct App {
     pub session_requested: bool
     pub refreshed_account: str
     pub cached_base: music.CachedLibrary
+    pub memory: MemorySync
     pub player_setup: music.PlayerSetup
     pub notices: Notices
     pub live: bool
@@ -96,6 +97,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         session_requested: false
         refreshed_account: ""
         cached_base: music.CachedLibrary {}
+        memory: MemorySync {}
         player_setup: .NotInstalled
         notices: Notices.new()
         live
@@ -264,7 +266,11 @@ priv fn update_impl(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop
         .Collection(m) => { let o = desktop.collection.on(mut s.collection, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
         .Artist(m) => { let o = desktop.artist.on(mut s.artist, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
         .Search(m) => { let o = desktop.search.on(mut s.search, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
-        .Player(m) => { let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
+        .Player(m) => {
+            let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds)
+            finish(mut s, shell_ctx.owner, o, mut cmds)
+            remember_playback(mut s, mut cmds)
+        }
         .Queue(m) => { let o = desktop.queue.on(mut s.queue, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Palette(m) => { let o = desktop.palette.on(mut s.palette, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Setup(m) => { let o = desktop.setup.on(mut s.setup, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
@@ -440,8 +446,20 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             retry_notice(mut s, mut cmds)
         }
         .PreferencesChanged(prefs) => {
-            s.preferences = prefs
+            adopt_preferences(mut s, prefs, mut cmds)
             s.windows_dark = music.Desktop.system_prefers_dark()
+        }
+        .ListsPlayed(lists) => {
+            if s.cached_base.recent_lists != lists {
+                s.cached_base.recent_lists = lists
+                s.memory.cache_dirty = true
+                schedule_memory(mut s, mut cmds)
+            }
+        }
+        .SaveMemory => {
+            s.memory.scheduled = false
+            let count = save_memory(mut s)
+            shell_started(mut s, count, mut cmds)
         }
         .SessionChanged(session) => {
             apply_session(mut s, session, mut cmds)
@@ -508,6 +526,11 @@ pub fn apply_desktop_event(mut app: App, move event: music.DesktopEvent, mut cmd
 /// Sends the player command for one intent and tracks its answer.
 pub fn send_player_intent(mut app: App, intent: PlayerIntent, mut cmds: ui.Cmds<desktop.Msg>)
     needs { music.Player } {
+    if intent is .Play && app.player.resting {
+        // The player has nothing to resume yet; the bar knows the last song.
+        cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayPause))
+        return
+    }
     let me = app.background.shell_owner
     match intent {
         .Play => { let _ = music.Player.play(me, .None) }
@@ -653,6 +676,9 @@ pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<des
             if previous.is_active() {
                 app.sidebar.clear()
                 app.cached_base = music.CachedLibrary {}
+                // Nothing of this account stays for the next one.
+                app.home = desktop.home.State.new()
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(.None)))
             }
         }
         .SigningIn { .. } => {}
@@ -1336,6 +1362,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             let _ = music.Settings.save(me, state.preferences)
         }
     }
+    save_memory_on_exit(mut state)
     if live {
         music.Desktop.hide_tray()
         music.Desktop.clear_media()

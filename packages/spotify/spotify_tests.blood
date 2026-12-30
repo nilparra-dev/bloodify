@@ -622,7 +622,7 @@ test "playback starts inside a list on this app's device, and an older sign-in i
             let play = test_request_at(state, 1u64)
             assert play.method == "PUT"
             assert play.url == "${music.product.SPOTIFY_API_BASE}/me/player/play?device_id=this-pc"
-            assert (std.bytes.to_str(play.body.view_of()) ?? "") == "{\"context_uri\":\"spotify:playlist:pl1\",\"offset\":{\"uri\":\"spotify:track:t9\"}}"
+            assert (std.bytes.to_str(play.body.view_of()) ?? "") == "{\"context_uri\":\"spotify:playlist:pl1\",\"offset\":{\"uri\":\"spotify:track:t9\"},\"position_ms\":0}"
 
             // Liked songs go as a run of songs from the chosen one, without local files.
             script(state, test_reply(200u16, "{\"items\":[{\"track\":{\"id\":\"a1\",\"uri\":\"spotify:track:a1\",\"name\":\"A\"}},{\"track\":{\"uri\":\"spotify:local:x\",\"is_local\":true,\"name\":\"L\"}},{\"track\":{\"id\":\"b2\",\"uri\":\"spotify:track:b2\",\"name\":\"B\"}}],\"total\":10,\"limit\":50,\"offset\":7}"))
@@ -633,7 +633,7 @@ test "playback starts inside a list on this app's device, and an older sign-in i
             assert liked.len() == 1u64 && liked[0] is .PlaybackStarted { outcome: .Ok(()), .. }
             assert test_request_at(state, 2u64).url.contains("offset=7")
             let songs = test_request_at(state, 4u64)
-            assert (std.bytes.to_str(songs.body.view_of()) ?? "") == "{\"uris\":[\"spotify:track:a1\",\"spotify:track:b2\"]}"
+            assert (std.bytes.to_str(songs.body.view_of()) ?? "") == "{\"uris\":[\"spotify:track:a1\",\"spotify:track:b2\"],\"position_ms\":0}"
 
             // Without a listed device nothing is played on someone's phone.
             script(state, test_reply(200u16, "{\"devices\":[{\"id\":\"phone\",\"is_active\":true,\"name\":\"Phone\"}]}"))
@@ -667,6 +667,16 @@ test "playback starts inside a list on this app's device, and an older sign-in i
                 }
                 _ => assert false
             }
+
+            // The last song goes on where it was, inside its playlist.
+            script(state, test_reply(200u16, "{\"devices\":[{\"id\":\"this-pc\",\"is_active\":false,\"name\":\"Bloodify\"}]}"))
+            script(state, test_reply(204u16, ""))
+            let song = music.Track { uri: music.Uri.trusted(.Track, "t5"), name: "Song", artist_names: "" }
+            let _ = music.Catalog.start_playback(owner, .Resume { last: music.LastPlayed { track: song, context: .Some(music.Uri.trusted(.Playlist, "pl1")), position_ms: 61_000u64 } })
+            let resumed = test_spin_catalog(1u64)
+            assert resumed.len() == 1u64 && resumed[0] is .PlaybackStarted { outcome: .Ok(()), .. }
+            let resume = test_request_at(state, request_count(state) - 1u64)
+            assert (std.bytes.to_str(resume.body.view_of()) ?? "") == "{\"context_uri\":\"spotify:playlist:pl1\",\"offset\":{\"uri\":\"spotify:track:t5\"},\"position_ms\":61000}"
 
             // A record from before the scopes were kept cannot start playback, so it has expired.
             let older = "{\"access_token\":\"access-1\",\"refresh_token\":\"refresh-1\",\"expires_at_ms\":900000,\"account_id\":\"acct\",\"display_name\":\"Listener\"}"

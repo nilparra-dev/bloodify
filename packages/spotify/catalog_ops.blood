@@ -122,9 +122,9 @@ priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) 
 /// Pages of liked songs sent when playback starts from one of them.
 const LIKED_START_PAGES: u64 = 2u64
 
-/// Body of `PUT /me/player/play` for a playlist or album, starting at `track`.
-pub fn context_play_body(context: music.Uri, track: music.Uri) -> str {
-    std.json.encode(PlayContextBody { context_uri: context.text(), offset: PlayOffset { uri: track.text() } })
+/// Body of `PUT /me/player/play` for a playlist or album, starting at `position_ms` of `track`.
+pub fn context_play_body(context: music.Uri, track: music.Uri, position_ms: u64) -> str {
+    std.json.encode(PlayContextBody { context_uri: context.text(), offset: PlayOffset { uri: track.text() }, position_ms })
 }
 
 priv fn fetch_devices(mut ctx: WorkerCtx, ticket: u64) -> Vec<music.Device> needs { std.sys.Clock } fails { CallErr } {
@@ -154,14 +154,27 @@ priv fn own_device(devices: Vec<music.Device>) -> Option<str> {
 /// because its id changes when the player is set up again.
 priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlayStart) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
     let body = match start {
-        .Context { context, track } => context_play_body(context, track)
+        .Context { context, track } => context_play_body(context, track, 0u64)
+        .Resume { last } => {
+            // Spotify starts only playlists and albums at a given song.
+            let inside = match last.context {
+                .Some(context) => context.kind() == .Playlist || context.kind() == .Album
+                .None => false
+            }
+            if inside && last.context is .Some(context) {
+                context_play_body(context, last.track.uri, last.position_ms)
+            } else {
+                let only: Vec<str> = [last.track.uri.text()]
+                std.json.encode(PlayTracksBody { uris: only, position_ms: last.position_ms })
+            }
+        }
         .Artist { artist } => std.json.encode(PlayArtistBody { context_uri: artist.text() })
         .Songs { uris } => {
             let texts: Vec<str> = []
             for uri in uris {
                 if texts.len() < music.START_SONGS_MAX { texts.push(uri.text()) }
             }
-            std.json.encode(PlayTracksBody { uris: texts })
+            std.json.encode(PlayTracksBody { uris: texts, position_ms: 0u64 })
         }
         .LikedSongs { offset } => {
             let uris: Vec<str> = []
@@ -179,7 +192,7 @@ priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlaySta
                 if songs.next is .None { break }
             }
             if uris.is_empty() { fail CallErr.Problem(music.Problem.NotFound { detail: "no liked songs to play" }) }
-            std.json.encode(PlayTracksBody { uris })
+            std.json.encode(PlayTracksBody { uris, position_ms: 0u64 })
         }
     }
     let device = match own_device(fetch_devices(mut ctx, ticket)?) {

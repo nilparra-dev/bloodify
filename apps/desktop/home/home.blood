@@ -15,6 +15,12 @@ pub const TILES_SHOWN: u64 = 8u64
 /// Top artists requested per load: one row in the widest window.
 pub const ARTISTS_LIMIT: u64 = 10u64
 
+/// Covers kept between visits.
+const COVERS_KEPT: u64 = 96u64
+
+/// Lists remembered between runs.
+const REMEMBERED_MAX: u64 = 16u64
+
 /// Looked-up playlists remembered between visits.
 const KNOWN_LISTS_MAX: u64 = 32u64
 
@@ -70,6 +76,7 @@ pub struct PlaylistItem {
 pub struct Tile {
     pub uri: Option<music.Uri>
     pub title: str
+    artwork: music.Artwork
     pub request: Option<music.RequestId> = .None
     pub image: Option<ui.ImageId> = .None
 }
@@ -79,6 +86,38 @@ pub struct ArtistItem {
     pub artist: music.Artist
     pub request: Option<music.RequestId> = .None
     pub image: Option<ui.ImageId> = .None
+}
+
+/// Uploaded covers by size and URL, so a refresh shows the ones it already has at once.
+priv struct CoverMemory {
+    keys: Vec<str> = []
+    images: Vec<ui.ImageId> = []
+}
+
+/// The size is part of the key: a playlist can have one URL for its card and its smaller shortcut.
+priv fn cover_key(url: str, want_px: u64) -> str { "${want_px} ${url}" }
+
+priv fn CoverMemory.find(c: CoverMemory, key: str) -> Option<ui.ImageId> {
+    for i in 0..c.keys.len() { if c.keys[i] == key { return .Some(c.images[i]) } }
+    .None
+}
+
+priv fn CoverMemory.keep(mut c: CoverMemory, artwork: music.Artwork, want_px: u64, image: ui.ImageId) {
+    let key = match artwork.image_for(want_px) { .Some(img) => cover_key(img.url, want_px), .None => return }
+    if c.find(key) is .Some(_) { return }
+    if c.keys.len() >= COVERS_KEPT {
+        let _ = c.keys.try_remove(0u64)
+        let _ = c.images.try_remove(0u64)
+    }
+    c.keys.push(key)
+    c.images.push(image)
+}
+
+/// What an item shows for its cover: an image it already has, or the request it waits on.
+@derive(Copy)
+priv struct Cover {
+    request: Option<music.RequestId> = .None
+    image: Option<ui.ImageId> = .None
 }
 
 /// One request for a playlist the user played but does not have in the library.
@@ -109,6 +148,13 @@ pub struct State {
     lookups: Vec<Lookup>
     /// Those playlists, kept between visits so that each one is asked for once.
     known: Vec<music.Playlist>
+    /// Lists played before, from this session and earlier ones, most recent first.
+    remembered: Vec<music.RecentList>
+    /// `remembered` changed and the shell has not been told yet.
+    remembered_changed: bool
+    /// Every section has settled once, so later visits keep it on screen while it refreshes.
+    settled: bool
+    covers: CoverMemory
     /// Playlists Spotify refuses to name, such as the ones it makes itself.
     unnamed: Vec<music.Uri>
 }
@@ -118,6 +164,8 @@ pub struct State {
 pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
+    /// The lists remembered from earlier runs.
+    Remembered(Vec<music.RecentList>)
     PlayRecent(u64)
     PlayTop(u64)
     OpenTile(u64)
@@ -144,6 +192,10 @@ pub fn State.new() -> State {
         lookups: []
         known: []
         unnamed: []
+        remembered: []
+        remembered_changed: false
+        settled: false
+        covers: CoverMemory {}
     }
 }
 
@@ -157,7 +209,8 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             v.describe_heading()
         }
         design.divider(mut v, "header_line", pal)
-        if is_loading(state) {
+        let loading = is_loading(state)
+        if loading && state.tiles.is_empty() {
             draw_skeleton(mut v, pal, inner_w)
         } else {
             design.scroll_area(mut v, "home_scroll", design.SPACE_6, |mut v| {
@@ -170,6 +223,10 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     pad: ui.Insets { left: design.PANEL_MARGIN, top: design.PAGE_TOP, right: design.PANEL_MARGIN, bottom: design.PAGE_EDGE }
                 }) { mut v =>
                     draw_tiles(state, pal, inner_w, mut v)
+                    if loading {
+                        draw_songs_skeleton(mut v, pal, inner_w)
+                        return
+                    }
                     let split = inner_w >= SPLIT_MIN_W && !state.top.is_empty()
                     if split {
                         // The rows' own side padding makes the gap between the columns.
@@ -190,8 +247,13 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     }
 }
 
+/// True until every section has settled for the first time.
 priv fn is_loading(state: State) -> bool {
-    state.recent_status is .Loading || state.playlists_status is .Loading || state.top_pending || state.artists_pending || !state.lookups.is_empty()
+    !state.settled && !is_settled(state)
+}
+
+priv fn is_settled(state: State) -> bool {
+    !(state.recent_status is .Loading || state.playlists_status is .Loading || state.top_pending || state.artists_pending || !state.lookups.is_empty())
 }
 
 /// Shortcut columns: four in a wide page, fewer when the names would be cut.
@@ -339,16 +401,21 @@ priv fn draw_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w:
             }
         }
         v.spacer("gap", .Fill, .Fixed { pt: design.SPACE_6 })
-        v.row("songs", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_6 }) { mut v =>
-            v.decorative()
-            for j in 0..(if inner_w >= SPLIT_MIN_W { 2u64 } else { 1u64 }) {
-                v.col_ix(j, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-                    v.decorative()
-                    for i in 0..SONGS_SHOWN {
-                        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H - design.SPACE_2 } }) { mut v =>
-                            v.decorative()
-                            design.skeleton(mut v, "row", .Fill, .Fill, design.RADIUS_SM, pal)
-                        }
+        draw_songs_skeleton(mut v, pal, inner_w)
+    }
+}
+
+/// Two columns of song bars, or one in a narrow page.
+priv fn draw_songs_skeleton(mut v: ui.View<desktop.Msg>, pal: design.Palette, inner_w: f32) {
+    v.row("songs_skeleton", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_6 }) { mut v =>
+        v.decorative()
+        for j in 0..(if inner_w >= SPLIT_MIN_W { 2u64 } else { 1u64 }) {
+            v.col_ix(j, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+                v.decorative()
+                for i in 0..SONGS_SHOWN {
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H - design.SPACE_2 } }) { mut v =>
+                        v.decorative()
+                        design.skeleton(mut v, "row", .Fill, .Fill, design.RADIUS_SM, pal)
                     }
                 }
             }
@@ -467,6 +534,17 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { music.Catalog, music.ArtworkStore } {
+    let outcome = on_impl(mut state, move msg, ctx, mut cmds)
+    if is_settled(state) { state.settled = true }
+    if state.remembered_changed {
+        state.remembered_changed = false
+        cmds.send(desktop.Msg.Shell(desktop.ShellMsg.ListsPlayed(state.remembered.clone())))
+    }
+    outcome
+}
+
+priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Catalog, music.ArtworkStore } {
     match msg {
         .Page(page) => match page {
             .Entered { owner, route } => match route {
@@ -510,6 +588,12 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             if !state.active { return desktop.shell.Outcome.none() }
             state.owner = ctx.owner
             start_load(mut state, ctx.owner)
+        }
+        .Remembered(lists) => {
+            state.remembered = lists
+            // Something to click right away, until the listening history arrives.
+            let early = !state.settled && state.tiles.is_empty()
+            desktop.shell.Outcome.requested(if early { show_remembered(mut state) } else { 0u64 })
         }
         .PlayRecent(index) => {
             play_songs(state.recent, index, mut cmds)
@@ -558,18 +642,13 @@ priv fn play_songs(items: Vec<RecentItem>, index: u64, mut cmds: ui.Cmds<desktop
 
 priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Catalog } {
     state.owner = owner
-    state.recent_status = .Loading
-    state.recent.clear()
-    state.playlists_status = .Loading
-    state.playlists.clear()
+    // What an earlier visit loaded stays on screen until its replacement arrives.
+    if !(state.recent_status is .Ready) { state.recent_status = .Loading }
+    if !(state.playlists_status is .Ready) { state.playlists_status = .Loading }
     state.recent_pending = true
     state.playlists_pending = true
-    state.top.clear()
     state.top_pending = true
-    state.artists.clear()
     state.artists_pending = true
-    state.tiles.clear()
-    state.plays.clear()
     state.lookups.clear()
     let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: RECENT_LIMIT })
     let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: PLAYLISTS_LIMIT })
@@ -590,7 +669,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                     for play in page.items {
                         if items.len() >= SONGS_SHOWN { break }
                         if is_listed(items.view_of(), play.track) { continue }
-                        push_song(mut items, state.owner, play.track, mut requests)
+                        push_song(mut items, state.covers, state.owner, play.track, mut requests)
                     }
                     state.plays = page.items
                     state.recent = items
@@ -598,7 +677,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                     desktop.shell.Outcome.requested(requests + settle_lists(mut state))
                 }
                 .Err(problem) => {
-                    state.recent_status = .Failed { problem }
+                    if state.recent.is_empty() { state.recent_status = .Failed { problem } }
                     desktop.shell.Outcome.requested(settle_lists(mut state))
                 }
             }
@@ -611,23 +690,16 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                     let items: Vec<PlaylistItem> = []
                     let requests: u64 = 0u64
                     for playlist in move page.items {
-                        let request: Option<music.RequestId> = .None
-                        match playlist.artwork.image_for(PLAYLIST_ART_PX) {
-                            .Some(img) => {
-                                request = .Some(music.ArtworkStore.get(state.owner, img.url, PLAYLIST_ART_PX))
-                                requests += 1u64
-                            }
-                            .None => {}
-                        }
+                        let cover = request_cover(state.covers, state.owner, playlist.artwork, PLAYLIST_ART_PX, mut requests)
                         let label = if playlist.owner_name.len() > 0u64 { "${playlist.name}, ${playlist.owner_name}" } else { playlist.name.clone() }
-                        items.push(PlaylistItem { playlist, request, image: .None, label })
+                        items.push(PlaylistItem { playlist, request: cover.request, image: cover.image, label })
                     }
                     state.playlists = items
                     state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
                     desktop.shell.Outcome.requested(requests + settle_lists(mut state))
                 }
                 .Err(problem) => {
-                    state.playlists_status = .Failed { problem }
+                    if state.playlists.is_empty() { state.playlists_status = .Failed { problem } }
                     desktop.shell.Outcome.requested(settle_lists(mut state))
                 }
             }
@@ -655,7 +727,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
             if outcome is .Ok(page) {
                 let items: Vec<RecentItem> = []
                 for track in page.items {
-                    if items.len() < SONGS_SHOWN { push_song(mut items, state.owner, track, mut requests) }
+                    if items.len() < SONGS_SHOWN { push_song(mut items, state.covers, state.owner, track, mut requests) }
                 }
                 state.top = items
             }
@@ -668,8 +740,8 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
             if outcome is .Ok(page) {
                 let items: Vec<ArtistItem> = []
                 for artist in page.items {
-                    let request = request_cover(state.owner, artist.artwork, PLAYLIST_ART_PX, mut requests)
-                    items.push(ArtistItem { artist: artist.clone(), request })
+                    let cover = request_cover(state.covers, state.owner, artist.artwork, PLAYLIST_ART_PX, mut requests)
+                    items.push(ArtistItem { artist: artist.clone(), request: cover.request, image: cover.image })
                 }
                 state.artists = items
             }
@@ -679,20 +751,17 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
     }
 }
 
-priv fn request_cover(owner: music.OwnerId, artwork: music.Artwork, want_px: u64, mut requests: u64) -> Option<music.RequestId> needs { music.ArtworkStore } {
-    match artwork.image_for(want_px) {
-        .Some(img) => {
-            requests += 1u64
-            .Some(music.ArtworkStore.get(owner, img.url, want_px))
-        }
-        .None => .None
-    }
+priv fn request_cover(covers: CoverMemory, owner: music.OwnerId, artwork: music.Artwork, want_px: u64, mut requests: u64) -> Cover needs { music.ArtworkStore } {
+    let img = match artwork.image_for(want_px) { .Some(found) => found, .None => return Cover {} }
+    if covers.find(cover_key(img.url, want_px)) is .Some(image) { return Cover { image: .Some(image) } }
+    requests += 1u64
+    Cover { request: .Some(music.ArtworkStore.get(owner, img.url, want_px)) }
 }
 
-priv fn push_song(mut items: Vec<RecentItem>, owner: music.OwnerId, track: music.Track, mut requests: u64) needs { music.ArtworkStore } {
-    let request = request_cover(owner, track.artwork, RECENT_ART_PX, mut requests)
+priv fn push_song(mut items: Vec<RecentItem>, covers: CoverMemory, owner: music.OwnerId, track: music.Track, mut requests: u64) needs { music.ArtworkStore } {
+    let cover = request_cover(covers, owner, track.artwork, RECENT_ART_PX, mut requests)
     let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-    items.push(RecentItem { track: track.clone(), request, image: .None, label, duration: music.format_duration(track.duration_ms) })
+    items.push(RecentItem { track: track.clone(), request: cover.request, image: cover.image, label, duration: music.format_duration(track.duration_ms) })
 }
 
 priv fn in_uris(uris: [music.Uri], uri: music.Uri) -> bool {
@@ -725,40 +794,65 @@ priv fn settle_lists(mut state: State) -> u64 needs { music.Catalog, music.Artwo
     if state.lookups.is_empty() { build_tiles(mut state) } else { state.lookups.len() }
 }
 
-/// Builds the shortcuts: the lists behind the recent plays, newest first, then Liked Songs and
-/// the user's playlists until the rows are full. Returns the covers requested.
+/// Builds the shortcuts: the lists behind the recent plays, newest first, then the ones
+/// remembered from before, Liked Songs and the user's playlists until the rows are full. Returns
+/// the covers requested.
 priv fn build_tiles(mut state: State) -> u64 needs { music.ArtworkStore } {
-    let requests = 0u64
-    let tiles: Vec<Tile> = []
+    let lists: Vec<music.RecentList> = []
     for play in state.plays {
-        if tiles.len() >= TILES_SHOWN { break }
         match play.from {
-            .LikedSongs => add_tile(mut tiles, .None, desktop.text.library_liked_title(), music.Artwork {}, state.owner, mut requests)
+            .LikedSongs => add_list(mut lists, liked_list())
             .Context(uri) => match uri.kind() {
                 .Album => if play.track.album_name.len() > 0u64 {
-                    add_tile(mut tiles, .Some(uri.clone()), play.track.album_name, play.track.artwork, state.owner, mut requests)
+                    add_list(mut lists, music.RecentList { uri: .Some(uri.clone()), name: play.track.album_name.clone(), artwork: play.track.artwork.clone() })
                 }
-                .Playlist => if find_playlist(state, uri) is .Some(playlist) {
-                    add_tile(mut tiles, .Some(uri.clone()), playlist.name, playlist.artwork, state.owner, mut requests)
-                }
+                .Playlist => if find_playlist(state, uri) is .Some(playlist) { add_list(mut lists, playlist_list(playlist)) }
                 _ => {}
             }
             .Unknown => {}
         }
     }
-    if tiles.len() < TILES_SHOWN { add_tile(mut tiles, .None, desktop.text.library_liked_title(), music.Artwork {}, state.owner, mut requests) }
-    for item in state.playlists {
+    // Spotify's history only goes back 50 songs, so older lists come from memory.
+    for list in state.remembered { add_list(mut lists, list.clone()) }
+    if state.remembered != lists {
+        state.remembered = lists.clone()
+        state.remembered_changed = true
+    }
+    add_list(mut lists, liked_list())
+    for item in state.playlists { add_list(mut lists, playlist_list(item.playlist)) }
+    show_tiles(mut state, lists)
+}
+
+priv fn show_remembered(mut state: State) -> u64 needs { music.ArtworkStore } {
+    let lists = state.remembered.clone()
+    show_tiles(mut state, lists)
+}
+
+priv fn show_tiles(mut state: State, lists: Vec<music.RecentList>) -> u64 needs { music.ArtworkStore } {
+    let requests = 0u64
+    let tiles: Vec<Tile> = []
+    for list in lists {
         if tiles.len() >= TILES_SHOWN { break }
-        add_tile(mut tiles, .Some(item.playlist.uri.clone()), item.playlist.name, item.playlist.artwork, state.owner, mut requests)
+        let cover = request_cover(state.covers, state.owner, list.artwork, TILE_ART_PX, mut requests)
+        tiles.push(Tile { uri: list.uri.clone(), title: list.name.clone(), artwork: list.artwork.clone(), request: cover.request, image: cover.image })
     }
     state.tiles = tiles
     requests
 }
 
-priv fn add_tile(mut tiles: Vec<Tile>, uri: Option<music.Uri>, title: str, artwork: music.Artwork, owner: music.OwnerId, mut requests: u64) needs { music.ArtworkStore } {
-    for tile in tiles { if tile.uri == uri { return } }
-    let request = request_cover(owner, artwork, TILE_ART_PX, mut requests)
-    tiles.push(Tile { uri: uri.clone(), title: title.clone(), request })
+priv fn liked_list() -> music.RecentList {
+    music.RecentList { name: desktop.text.library_liked_title() }
+}
+
+priv fn playlist_list(playlist: music.Playlist) -> music.RecentList {
+    music.RecentList { uri: .Some(playlist.uri.clone()), name: playlist.name.clone(), artwork: playlist.artwork.clone() }
+}
+
+/// Appends a list that is not there yet, up to [[REMEMBERED_MAX]].
+priv fn add_list(mut lists: Vec<music.RecentList>, list: music.RecentList) {
+    if lists.len() >= REMEMBERED_MAX { return }
+    for each in lists { if each.uri == list.uri { return } }
+    lists.push(list.clone())
 }
 
 /// True when `items` already has this song. A single and its album version have different URIs and
@@ -773,6 +867,7 @@ priv fn is_listed(items: [RecentItem], track: music.Track) -> bool {
 
 /// Adds every image this page can still draw to `out`.
 pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
+    for image in state.covers.images { out.push(image) }
     for item in state.recent {
         if item.image is .Some(image) { out.push(image) }
     }
@@ -793,9 +888,9 @@ pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
 priv fn on_image(mut state: State, ready: desktop.shell.ImageReady) {
     let hit = Option.Some(ready.request)
     let image = Option.Some(ready.image)
-    for item in mut state.recent { if item.request == hit { item.image = image } }
-    for item in mut state.playlists { if item.request == hit { item.image = image } }
-    for item in mut state.top { if item.request == hit { item.image = image } }
-    for item in mut state.artists { if item.request == hit { item.image = image } }
-    for tile in mut state.tiles { if tile.request == hit { tile.image = image } }
+    for item in mut state.recent { if item.request == hit { item.image = image; state.covers.keep(item.track.artwork, RECENT_ART_PX, ready.image) } }
+    for item in mut state.playlists { if item.request == hit { item.image = image; state.covers.keep(item.playlist.artwork, PLAYLIST_ART_PX, ready.image) } }
+    for item in mut state.top { if item.request == hit { item.image = image; state.covers.keep(item.track.artwork, RECENT_ART_PX, ready.image) } }
+    for item in mut state.artists { if item.request == hit { item.image = image; state.covers.keep(item.artist.artwork, PLAYLIST_ART_PX, ready.image) } }
+    for tile in mut state.tiles { if tile.request == hit { tile.image = image; state.covers.keep(tile.artwork, TILE_ART_PX, ready.image) } }
 }

@@ -64,6 +64,7 @@ priv struct PlayOffset {
 priv struct PlayContextBody {
     context_uri: str
     offset: PlayOffset
+    position_ms: u64
 }
 
 @derive(std.Json)
@@ -79,6 +80,7 @@ priv struct MovePlaybackBody {
 @derive(std.Json)
 priv struct PlayTracksBody {
     uris: Vec<str>
+    position_ms: u64
 }
 
 priv fn bytes_of_str(s: str) -> Vec<u8> {

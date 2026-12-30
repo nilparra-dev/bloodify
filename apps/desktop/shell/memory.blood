@@ -1,0 +1,113 @@
+/// What the app remembers between runs besides the window: volume, shuffle and repeat in the
+/// preferences, and the last song and the lists played in the library snapshot, which signing out
+/// deletes.
+namespace desktop.shell
+
+/// Quiet period before a change is written, so dragging the volume writes once.
+const MEMORY_SAVE_DELAY_MS: i64 = 1_500i64
+
+/// A song is saved again after moving this far, so a crash loses little.
+const POSITION_SAVE_STEP_MS: u64 = 30_000u64
+
+/// What still has to be written.
+@derive(Copy)
+pub struct MemorySync {
+    pub prefs_dirty: bool = false
+    pub cache_dirty: bool = false
+    pub scheduled: bool = false
+    /// Position of the last song when it was last written.
+    pub saved_position_ms: u64 = 0u64
+}
+
+/// Hands the saved settings to the player bar once the preferences arrive.
+pub fn restore_playback(app: App, mut cmds: ui.Cmds<desktop.Msg>) {
+    let p = app.preferences
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.Remember(desktop.player.Remembered { volume: p.volume, shuffle: p.shuffle, repeat: p.repeat })))
+}
+
+/// Notes what the player bar changed and schedules a write when something did.
+pub fn remember_playback(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) {
+    if copy_settings(mut app) { app.memory.prefs_dirty = true }
+    if note_position(mut app) { app.memory.cache_dirty = true }
+    schedule_memory(mut app, mut cmds)
+}
+
+/// Takes preferences saved by a page. Pages keep their own copy, whose playback settings and
+/// window may be older than the shell's, so those stay as they are here.
+pub fn adopt_preferences(mut app: App, prefs: music.Preferences, mut cmds: ui.Cmds<desktop.Msg>) {
+    let mine = app.preferences.clone()
+    app.preferences = prefs.clone()
+    if copy_settings(mut app) { app.memory.prefs_dirty = true }
+    if mine.window_placed {
+        app.preferences.window_x = mine.window_x
+        app.preferences.window_y = mine.window_y
+        app.preferences.window_w = mine.window_w
+        app.preferences.window_h = mine.window_h
+        app.preferences.window_placed = true
+        if app.preferences != prefs { app.memory.prefs_dirty = true }
+    }
+    schedule_memory(mut app, mut cmds)
+}
+
+/// Copies the playback settings into the preferences. True when one was different.
+priv fn copy_settings(mut app: App) -> bool {
+    let now = match app.player.remembered { .Some(r) => r, .None => return false }
+    if app.preferences.volume == now.volume && app.preferences.shuffle == now.shuffle && app.preferences.repeat == now.repeat { return false }
+    app.preferences.volume = now.volume
+    app.preferences.shuffle = now.shuffle
+    app.preferences.repeat = now.repeat
+    true
+}
+
+/// Records the current song and position. True when it is worth writing before the app closes.
+pub fn note_position(mut app: App) -> bool {
+    // After signing out, the player can still hold the old account's song.
+    if app.player.resting || !app.session.is_active() { return false }
+    let playback = app.player.playback
+    let .Some(track) = playback.item else { return false }
+    let position = playback.position_at(app.player.now_ms)
+    let context: Option<music.Uri> = match playback.context { .Some(c) => c.uri.clone(), .None => .None }
+    let known = app.cached_base.last_played is .Some(last) && last.track.uri == track.uri && last.context == context
+    if known {
+        if app.cached_base.last_played is .Some(last) {
+            app.cached_base.last_played = .Some(music.LastPlayed { track: last.track.clone(), context, position_ms: position })
+        }
+        let saved = app.memory.saved_position_ms
+        let moved = if position > saved { position - saved } else { saved - position }
+        return moved >= POSITION_SAVE_STEP_MS
+    }
+    app.cached_base.last_played = .Some(music.LastPlayed { track: track.clone(), context, position_ms: position })
+    true
+}
+
+/// Writes everything on the way out, with the exact position.
+pub fn save_memory_on_exit(mut app: App) needs { music.Settings, music.LibraryCache } {
+    let _ = note_position(mut app)
+    if app.session.is_active() && app.cached_base.last_played is .Some(_) { app.memory.cache_dirty = true }
+    let _ = save_memory(mut app)
+}
+
+/// Starts the write timer unless it is already running.
+pub fn schedule_memory(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) {
+    if app.memory.scheduled || !(app.memory.prefs_dirty || app.memory.cache_dirty) { return }
+    app.memory.scheduled = true
+    cmds.after(std.time.millis(MEMORY_SAVE_DELAY_MS), desktop.Msg.Shell(desktop.ShellMsg.SaveMemory))
+}
+
+/// Writes what changed and returns the requests submitted.
+pub fn save_memory(mut app: App) -> u64 needs { music.Settings, music.LibraryCache } {
+    let me = app.background.shell_owner
+    let count = 0u64
+    if app.memory.prefs_dirty {
+        app.memory.prefs_dirty = false
+        let _ = music.Settings.save(me, app.preferences.clone())
+        count += 1u64
+    }
+    if app.memory.cache_dirty {
+        app.memory.cache_dirty = false
+        app.memory.saved_position_ms = match app.cached_base.last_played { .Some(last) => last.position_ms, .None => 0u64 }
+        let _ = music.LibraryCache.store(me, app.cached_base.clone())
+        count += 1u64
+    }
+    count
+}

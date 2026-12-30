@@ -1,13 +1,13 @@
 /// Live `music.LibraryCache`: the last known library snapshot, versioned, stamped and bounded.
 /// Liked songs are not part of `CachedLibrary` and never written. A snapshot older than
-/// `LIBRARY_CACHE_MAX_AGE_MS`, of an unknown version, or damaged is discarded and reads back as
-/// `.None`.
+/// `LIBRARY_CACHE_MAX_AGE_MS` keeps only the recent lists and the last song. One of an unknown
+/// version, or damaged, is discarded and reads back as `.None`.
 namespace storage
 
 /// Largest library snapshot accepted or written, 8 MiB.
 pub const LIBRARY_CACHE_MAX_BYTES: u64 = 8u64 * 1024u64 * 1024u64
 
-/// A snapshot older than 24 hours is treated as stale and discarded on load.
+/// The library in a snapshot older than 24 hours is stale and left out on load.
 pub const LIBRARY_CACHE_MAX_AGE_MS: u64 = 24u64 * 60u64 * 60u64 * 1000u64
 
 priv const LIBRARY_QUEUE_LIMIT: u64 = 256u64
@@ -85,12 +85,36 @@ priv struct StoredArtist {
 }
 
 @derive(std.Json)
+priv struct StoredRecentList {
+    uri: str
+    name: str
+    artwork: StoredArtwork
+}
+
+/// Addresses are kept as text; one that no longer parses drops its entry.
+@derive(std.Json)
+priv struct StoredLastPlayed {
+    uri: str
+    name: str
+    artist_names: str
+    artist_uris: Vec<str>
+    album_name: str
+    album_uri: str
+    artwork: StoredArtwork
+    duration_ms: u64
+    context: str
+    position_ms: u64
+}
+
+@derive(std.Json)
 priv struct StoredLibrary {
     version: u32
     saved_at_ms: u64
     playlists: Vec<StoredPlaylist>
     saved_albums: Vec<StoredAlbum>
     followed_artists: Vec<StoredArtist>
+    recent_lists: Vec<StoredRecentList> = []
+    last_played: Option<StoredLastPlayed> = .None
 }
 
 priv fn uri_kind_to_stored(k: music.UriKind) -> StoredUriKind {
@@ -244,6 +268,49 @@ priv fn stored_to_artist(a: StoredArtist) -> Option<music.Artist> {
     })
 }
 
+priv fn uri_text(uri: Option<music.Uri>) -> str {
+    match uri { .Some(u) => u.text(), .None => "" }
+}
+
+priv fn last_to_stored(last: music.LastPlayed) -> StoredLastPlayed {
+    let track = last.track
+    let artist_uris: Vec<str> = []
+    for uri in track.artist_uris { artist_uris.push(uri.text()) }
+    StoredLastPlayed {
+        uri: track.uri.text()
+        name: track.name.clone()
+        artist_names: track.artist_names.clone()
+        artist_uris
+        album_name: track.album_name.clone()
+        album_uri: uri_text(track.album_uri)
+        artwork: artwork_to_stored(track.artwork)
+        duration_ms: track.duration_ms
+        context: uri_text(last.context)
+        position_ms: last.position_ms
+    }
+}
+
+priv fn stored_to_last(s: StoredLastPlayed) -> Option<music.LastPlayed> {
+    let .Some(uri) = music.Uri.parse(s.uri) else { return .None }
+    if uri.kind() != .Track { return .None }
+    let artist_uris: Vec<music.Uri> = []
+    for text in s.artist_uris { if music.Uri.parse(text) is .Some(u) { artist_uris.push(u) } }
+    .Some(music.LastPlayed {
+        track: music.Track {
+            uri
+            name: s.name.clone()
+            artist_names: s.artist_names.clone()
+            artist_uris
+            album_name: s.album_name.clone()
+            album_uri: music.Uri.parse(s.album_uri)
+            artwork: stored_to_artwork(s.artwork)
+            duration_ms: s.duration_ms
+        }
+        context: music.Uri.parse(s.context)
+        position_ms: s.position_ms
+    })
+}
+
 /// Builds the on-disk snapshot from a library, stamping the format version and save time.
 priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> StoredLibrary {
     let playlists: Vec<StoredPlaylist> = Vec.new<StoredPlaylist>()
@@ -258,12 +325,18 @@ priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> Store
     for a in library.followed_artists {
         followed_artists.push(artist_to_stored(a))
     }
+    let recent_lists: Vec<StoredRecentList> = []
+    for list in library.recent_lists {
+        recent_lists.push(StoredRecentList { uri: uri_text(list.uri), name: list.name.clone(), artwork: artwork_to_stored(list.artwork) })
+    }
     StoredLibrary {
         version: music.CACHE_VERSION
         saved_at_ms
         playlists
         saved_albums
         followed_artists
+        recent_lists
+        last_played: match library.last_played { .Some(last) => .Some(last_to_stored(last)), .None => .None }
     }
 }
 
@@ -283,18 +356,27 @@ priv fn file_to_library(file: StoredLibrary) -> Option<music.CachedLibrary> {
         let .Some(item) = stored_to_artist(a) else { return .None }
         followed_artists.push(item)
     }
+    let recent_lists: Vec<music.RecentList> = []
+    for list in file.recent_lists {
+        let uri = music.Uri.parse(list.uri)
+        // Only Liked Songs are stored without an address.
+        if uri is .None && list.uri.len() > 0u64 { continue }
+        recent_lists.push(music.RecentList { uri, name: list.name.clone(), artwork: stored_to_artwork(list.artwork) })
+    }
     .Some(music.CachedLibrary {
         playlists
         saved_albums
         followed_artists
+        recent_lists
+        last_played: match file.last_played { .Some(last) => stored_to_last(last), .None => .None }
         saved_at_ms: file.saved_at_ms
         version: file.version
     })
 }
 
-/// Reads the snapshot in one bounded read. Anything missing, oversized, damaged, of an unknown
-/// version or older than `LIBRARY_CACHE_MAX_AGE_MS` is discarded (its file removed) and `.None`
-/// is returned.
+/// Reads the snapshot in one bounded read. Anything missing, oversized, damaged or of an unknown
+/// version is discarded (its file removed) and `.None` is returned. One older than
+/// `LIBRARY_CACHE_MAX_AGE_MS` answers without its library.
 priv fn library_load_at(path: str, now: u64) -> Result<Option<music.CachedLibrary>, music.Problem>
     needs { std.sys.Fs } {
     match read_bounded(path, LIBRARY_CACHE_MAX_BYTES) {
@@ -324,14 +406,13 @@ priv fn library_load_at(path: str, now: u64) -> Result<Option<music.CachedLibrar
                 return .Ok(.None)
             }
             let age = if now > file.saved_at_ms { now - file.saved_at_ms } else { 0u64 }
-            if age > LIBRARY_CACHE_MAX_AGE_MS {
-                let _ = remove_if_present(path)
-                return .Ok(.None)
-            }
             let saved_at = file.saved_at_ms
             let version = file.version
             match file_to_library(file) {
                 .Some(lib) => {
+                    if age > LIBRARY_CACHE_MAX_AGE_MS {
+                        return .Ok(.Some(music.CachedLibrary { recent_lists: lib.recent_lists, last_played: lib.last_played, saved_at_ms: saved_at, version }))
+                    }
                     let stamped = music.CachedLibrary { saved_at_ms: saved_at, version, ..lib }
                     .Ok(.Some(stamped))
                 }
