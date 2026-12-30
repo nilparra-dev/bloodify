@@ -592,7 +592,7 @@ test "http follows redirects and stops redirect loops" {
         let port: u16 = std.sys.Net.local_port(listener) ?? 0u16
         let accepted_ch = std.sync.Channel.new<u32>(16u64)
         defer std.sync.Channel.release(move accepted_ch)
-        let .Some(server) = spawn_http_server(move listener, 9u32, accepted_ch.sink()) else { assert false; return }
+        let .Some(server) = spawn_http_server(move listener, 10u32, accepted_ch.sink()) else { assert false; return }
         defer std.sys.Thread.join(move server)
         let ch = std.sync.Channel.new<music.HttpEvent>(4u64)
         defer std.sync.Channel.release(move ch)
@@ -600,7 +600,7 @@ test "http follows redirects and stops redirect loops" {
         defer std.sync.Sink.release(move keeper)
 
         let redirect_url = "http://127.0.0.1:${port.to_u64()}/redirect"
-        let req = music.Http.send(music.new_owner(), music.HttpRequest { url: redirect_url, timeout_ms: 5000u64, max_bytes: 1024u64 }, ch.sink())
+        let req = music.Http.send(music.new_owner(), music.HttpRequest { url: redirect_url.clone(), timeout_ms: 5000u64, max_bytes: 1024u64 }, ch.sink())
         let ev = std.sync.Channel.recv(ch)?
         assert ev.request == req
         match ev.outcome {
@@ -631,5 +631,19 @@ test "http follows redirects and stops redirect loops" {
         let ev3 = std.sync.Channel.recv(ch)?
         assert ev3.request == req3
         assert ev3.outcome is .Err(p) && (p is .Unexpected { detail } && detail.contains("redirect"))
+
+        // A caller that disallows redirects gets the 3xx response itself.
+        let no_redirect = music.Http.send(music.new_owner(), music.HttpRequest {
+            url: redirect_url
+            allow_redirects: false
+            timeout_ms: 5000u64
+            max_bytes: 1024u64
+        }, ch.sink())
+        let ev4 = std.sync.Channel.recv(ch)?
+        assert ev4.request == no_redirect
+        match ev4.outcome {
+            .Ok(resp) => assert resp.status == 302u16
+            .Err(_) => assert false
+        }
     }
 }

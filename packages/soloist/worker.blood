@@ -505,6 +505,7 @@ priv fn run_install(
         url
         timeout_ms: DOWNLOAD_TIMEOUT_MS
         max_bytes: MAX_SOLOIST_BYTES
+        allow_redirects: false
     }
     let started = host_rpc(runtime, host, .HttpSend { request: http_request, sink: http_ch.sink() })
     let http_req: music.RequestId = match started {

@@ -23,6 +23,7 @@ priv struct HttpPayload {
     body: Vec<u8> = []
     timeout_ms: u64 = 0u64
     max_bytes: u64 = 0u64
+    allow_redirects: bool = true
 }
 
 priv struct HttpJob {
@@ -132,6 +133,7 @@ priv fn validate_http(request: music.HttpRequest) -> Result<HttpPayload, music.P
         body: request.body.clone()
         timeout_ms: timeout
         max_bytes
+        allow_redirects: request.allow_redirects
     })
 }
 
@@ -209,7 +211,8 @@ priv fn execute_http(request: music.RequestId, payload: HttpPayload) -> Option<R
     let method_bytes = std.bytes.of_str(payload.method)
     let url_bytes = std.bytes.of_str(payload.url)
     let header_bytes = std.bytes.of_str(payload.headers)
-    let rc = NativeSys.wh_http_execute(request.raw, method_bytes, url_bytes, header_bytes, payload.body, payload.timeout_ms, payload.max_bytes)
+    let redirects: u32 = if payload.allow_redirects { 1u32 } else { 0u32 }
+    let rc = NativeSys.wh_http_execute(request.raw, method_bytes, url_bytes, header_bytes, payload.body, payload.timeout_ms, payload.max_bytes, redirects)
     if NativeSys.wh_http_is_cancelled(request.raw) != 0u32 {
         NativeSys.wh_http_done(request.raw)
         return .None

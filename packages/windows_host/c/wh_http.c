@@ -450,6 +450,7 @@ typedef struct WhHttpRun {
     size_t header_count;
     bool drop_sensitive;
     bool drop_body_headers;
+    bool allow_redirects;
     uint32_t timeout_ms;
     size_t max_bytes;
 } WhHttpRun;
@@ -731,7 +732,7 @@ static uint32_t http_run(WhHttpRun *run) {
         }
 
         bool is_redirect = (status == 301u || status == 302u || status == 303u || status == 307u || status == 308u);
-        if (is_redirect && location_len > 0u) {
+        if (is_redirect && location_len > 0u && run->allow_redirects) {
             http_slot_close_req(run->slot, hreq);
             if (hconn != NULL) (void)WinHttpCloseHandle(hconn);
             if (hop == WH_HTTP_MAX_REDIRECTS) {
@@ -946,7 +947,7 @@ static uint32_t http_run(WhHttpRun *run) {
 uint32_t wh_http_execute(uint64_t req_id, const uint8_t *method, uint64_t method_len,
                          const uint8_t *url, uint64_t url_len, const uint8_t *headers_blob,
                          uint64_t headers_len, const uint8_t *body, uint64_t body_len,
-                         uint64_t timeout_ms, uint64_t max_bytes) {
+                         uint64_t timeout_ms, uint64_t max_bytes, uint32_t allow_redirects) {
     WhHttpSlot *slot = NULL;
     AcquireSRWLockExclusive(&g_http_lock);
     slot = http_find_locked(req_id);
@@ -989,6 +990,7 @@ uint32_t wh_http_execute(uint64_t req_id, const uint8_t *method, uint64_t method
     run.body_len = (size_t)body_len;
     run.headers = headers;
     run.header_count = header_count;
+    run.allow_redirects = allow_redirects != 0u;
     run.timeout_ms = (uint32_t)tmo;
     run.max_bytes = (size_t)cap;
 

@@ -148,6 +148,9 @@ pub struct HttpRequest {
     pub body: Vec<u8> = []
     pub timeout_ms: u64 = HTTP_DEFAULT_TIMEOUT_MS
     pub max_bytes: u64 = HTTP_DEFAULT_MAX_BYTES
+    /// True to follow redirects, still refusing downgrades and cross-origin bodies. False returns
+    /// the 3xx response unchanged so a caller can keep a request on one allowlisted host.
+    pub allow_redirects: bool = true
 }
 
 /// One HTTP response. `truncated` is true when the body stopped at `max_bytes`.
