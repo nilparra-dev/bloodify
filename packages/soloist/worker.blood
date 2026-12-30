@@ -88,8 +88,10 @@ priv fn key_marker_exists(paths: Paths) -> bool needs { std.sys.Fs } {
 
 priv fn read_port(paths: Paths) -> Option<u16> needs { std.sys.Fs } {
     if !fs_exists(paths.port_file) { return .None }
-    let text = std.sys.Fs.read_text(paths.port_file) catch {
-        std.sys.IoError { .. } => return .None,
+    let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(paths.port_file, 64u64) catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let text = std.bytes.Bytes.to_str(raw) catch {
         std.Malformed { .. } => return .None
     }
     let trimmed = text.trim()
