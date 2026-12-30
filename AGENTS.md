@@ -73,7 +73,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the live layers, and demo mode and tests both use them.
 
-- Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`.
+- Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`. The first release will be 0.1.0, not the 1.0.0 in the files: read "Version numbers" in `docs/releasing.md` before touching a version.
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
 - All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
 - `Catalog.library_contains` checks a batch of track, album and artist URIs against liked songs, saved albums and followed artists. `GET /me/library/contains`.
@@ -96,11 +96,20 @@ Types and services in `packages/music` are shared by every package and the tests
 - Controls that sink when pressed read `design.press_amount`. The launcher fills `Palette.pointer_down` and `Palette.keyboard` from `windows_host.input_state()`. Durations, springs and sink sizes are tokens in `design.tokens`.
 - Do not fade in a panel that takes focus as it opens: `ui` refuses focus to invisible nodes. Fade the backdrop and let the panel rise.
 - `ui.app.Runner.window_handle` is the toolkit's own handle. Native calls need `windows_host.app_window()`.
+- Resize the open window with `windows_host.place_window`, never with `ui.Window.set_logical_size`: the toolkit stretches the native window without telling the interface, which keeps drawing at the old size.
 - Draw edges `pal.hair` wide, one physical pixel at any scale. `BORDER_W` only reserves room in layouts.
 - The logo comes from `assets/logo/master.png`; `assets/make-icon.py` makes the icon and `logo.png` from it. The shell uploads it at the window's scale and pages read it from `Screen.logo`, drawing it with `design.logo`.
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
 - Every page fills the window. Check a page at 880 and at 1920 points wide.
 - `design.TEXT_SCALE` multiplies type sizes and the fixed heights that hold text through `font`, `font_aligned`, `numbers_font` and `text_scaled`; light `text_faint` is `#6e6e6e` for placeholders and disabled text.
+- To play a song inside a list, send `Player.Msg.PlayFrom { start, track }`. Soloist's `play` takes one address, so a song's own address plays that song alone. `Catalog.start_playback` starts the list through the Web API on the device named `product.NAME`, and the player bar falls back to `Player.play` when that fails.
+- Personal apps get no follower counts, top tracks, related artists or recommendations. The artist page finds songs with a search for `artist:"name"` and keeps the ones by that artist.
+- `Player.ToggleDevices` draws its menu from the shell's root through `player.draw_devices`, because an overlay only covers the box it is drawn in.
+- Pages save their own copy of `Preferences`, so the shell owns volume, shuffle, repeat and the window: `adopt_preferences` puts its values back after a page saves. A new setting that the shell changes belongs there too.
+- While `player.State.resting` is true the bar shows the song from the last run, not one Soloist has. Play goes through `PlayStart.Resume`.
+- `OAUTH_SCOPES` is kept with the stored tokens. Changing it makes every saved sign-in answer `Session.Expired`, because a refresh never adds a permission.
+- A feature that keeps a `ui.ImageId` lists it in its `images_in_use`, and `shell.images_in_use` collects them. The window reuses released ids, so an id released while a screen still holds it draws another cover.
+- Soloist announces queue changes with 10 songs in the same event that answers `get_queue`. The worker asks for the full queue after each announcement and publishes only that answer.
 - Every `Player` request is answered by exactly one `PlayerEvent.Command` tagged with its request id; snapshots are unsolicited, ownerless and never complete a request.
 
 ## Code and commits

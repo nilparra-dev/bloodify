@@ -82,6 +82,11 @@ priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> Job
 }
 
 priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+    if job is .StartPlayback { .. } {
+        // A rate limit can last hours. The caller has another way to play the song, so tell it now.
+        let wait_ms = gate_wait_ms(ctx.state)
+        if wait_ms > 0u64 { fail CallErr.Problem(music.Problem.RateLimited { retry_after_ms: wait_ms }) }
+    }
     if !wait_for_gate(mut ctx, ticket) { fail CallErr.Cancelled }
     ensure_tokens(mut ctx, ticket)?
     match job {
@@ -90,6 +95,8 @@ priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) 
         .SavedAlbums { cursor } => job_saved_albums(mut ctx, ticket, cursor)?
         .FollowedArtists { cursor } => job_followed_artists(mut ctx, ticket, cursor)?
         .RecentlyPlayed { cursor } => job_recently_played(mut ctx, ticket, cursor)?
+        .TopTracks { cursor } => job_top_tracks(mut ctx, ticket, cursor)?
+        .TopArtists { cursor } => job_top_artists(mut ctx, ticket, cursor)?
         .Playlist { uri } => job_playlist(mut ctx, ticket, uri)?
         .PlaylistTracks { uri, cursor } => job_playlist_tracks(mut ctx, ticket, uri, cursor)?
         .Album { uri } => job_album(mut ctx, ticket, uri)?
@@ -106,7 +113,95 @@ priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) 
         .AddToPlaylist { uri, track, position } => job_add_to_playlist(mut ctx, ticket, uri, track, position)?
         .RemoveFromPlaylist { uri, track } => job_remove_from_playlist(mut ctx, ticket, uri, track)?
         .MovePlaylistItem { uri, from, to } => job_move_playlist_item(mut ctx, ticket, uri, from, to)?
+        .StartPlayback { start } => job_start_playback(mut ctx, ticket, start)?
+        .Devices => .Devices(fetch_devices(mut ctx, ticket)?)
+        .MovePlayback { device } => job_move_playback(mut ctx, ticket, device)?
     }
+}
+
+/// Pages of liked songs sent when playback starts from one of them.
+const LIKED_START_PAGES: u64 = 2u64
+
+/// Body of `PUT /me/player/play` for a playlist or album, starting at `position_ms` of `track`.
+pub fn context_play_body(context: music.Uri, track: music.Uri, position_ms: u64) -> str {
+    std.json.encode(PlayContextBody { context_uri: context.text(), offset: PlayOffset { uri: track.text() }, position_ms })
+}
+
+priv fn fetch_devices(mut ctx: WorkerCtx, ticket: u64) -> Vec<music.Device> needs { std.sys.Clock } fails { CallErr } {
+    let resp = api_get_or(mut ctx, ticket, api_base("/me/player/devices"))?
+    parse_devices(resp.body.view_of())
+}
+
+priv fn job_move_playback(mut ctx: WorkerCtx, ticket: u64, device: str) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+    let ids: Vec<str> = [device.clone()]
+    let _ = api_json_or(mut ctx, ticket, "PUT", api_base("/me/player"), std.json.encode(MovePlaybackBody { device_ids: ids }))?
+    .Unit
+}
+
+/// The id of this app's player, preferring the active one: another PC can run a player with the
+/// same name.
+priv fn own_device(devices: Vec<music.Device>) -> Option<str> {
+    let found: Option<str> = .None
+    for device in devices {
+        if device.name != music.product.NAME { continue }
+        if device.active { return .Some(device.id.clone()) }
+        if found is .None { found = .Some(device.id.clone()) }
+    }
+    found
+}
+
+/// Starts playback on this app's own Spotify Connect device. The device is looked up every time
+/// because its id changes when the player is set up again.
+priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlayStart) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+    let body = match start {
+        .Context { context, track } => context_play_body(context, track, 0u64)
+        .Resume { last } => {
+            // Spotify starts only playlists and albums at a given song.
+            let inside = match last.context {
+                .Some(context) => context.kind() == .Playlist || context.kind() == .Album
+                .None => false
+            }
+            if inside && last.context is .Some(context) {
+                context_play_body(context, last.track.uri, last.position_ms)
+            } else {
+                let only: Vec<str> = [last.track.uri.text()]
+                std.json.encode(PlayTracksBody { uris: only, position_ms: last.position_ms })
+            }
+        }
+        .Artist { artist } => std.json.encode(PlayArtistBody { context_uri: artist.text() })
+        .Songs { uris } => {
+            let texts: Vec<str> = []
+            for uri in uris {
+                if texts.len() < music.START_SONGS_MAX { texts.push(uri.text()) }
+            }
+            std.json.encode(PlayTracksBody { uris: texts, position_ms: 0u64 })
+        }
+        .LikedSongs { offset } => {
+            let uris: Vec<str> = []
+            for page in 0..LIKED_START_PAGES {
+                let url = paged_url("/me/tracks", offset + page * PAGE_MAX_SAVED, PAGE_MAX_SAVED)
+                let resp = api_get_or(mut ctx, ticket, url)?
+                let cursor = music.PageCursor { offset: offset + page * PAGE_MAX_SAVED, limit: PAGE_MAX_SAVED }
+                let songs = match parse_saved_tracks_page(resp.body.view_of(), cursor) {
+                    .Ok(found) => found
+                    .Err(p) => fail CallErr.Problem(p)
+                }
+                for song in songs.items {
+                    if song.is_playable() { uris.push(song.uri.text()) }
+                }
+                if songs.next is .None { break }
+            }
+            if uris.is_empty() { fail CallErr.Problem(music.Problem.NotFound { detail: "no liked songs to play" }) }
+            std.json.encode(PlayTracksBody { uris, position_ms: 0u64 })
+        }
+    }
+    let device = match own_device(fetch_devices(mut ctx, ticket)?) {
+        .Some(id) => id
+        .None => fail CallErr.Problem(music.Problem.NotFound { detail: "Spotify does not list this player" })
+    }
+    let url = add_query(api_base("/me/player/play"), "device_id", device)
+    let _ = api_json_or(mut ctx, ticket, "PUT", url, body)?
+    .Unit
 }
 
 priv fn job_playlists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
@@ -261,6 +356,28 @@ priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageC
         .None => ()
     }
     .RecentlyPlayed(rp.page)
+}
+
+priv fn top_url(kind: str, cursor: music.PageCursor) -> str {
+    add_query(paged_url("/me/top/${kind}", cursor.offset, cursor.limit), "time_range", "short_term")
+}
+
+priv fn job_top_tracks(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+    let norm = clamp_cursor(cursor, PAGE_MAX_TOP, PAGE_MAX_TOP)
+    let resp = api_get_or(mut ctx, ticket, top_url("tracks", norm))?
+    match parse_album_tracks_page(resp.body.view_of(), norm) {
+        .Ok(page) => .TopTracks(page)
+        .Err(p) => fail CallErr.Problem(p)
+    }
+}
+
+priv fn job_top_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+    let norm = clamp_cursor(cursor, PAGE_MAX_TOP, PAGE_MAX_TOP)
+    let resp = api_get_or(mut ctx, ticket, top_url("artists", norm))?
+    match parse_top_artists_page(resp.body.view_of(), norm) {
+        .Ok(page) => .TopArtists(page)
+        .Err(p) => fail CallErr.Problem(p)
+    }
 }
 
 priv fn job_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {

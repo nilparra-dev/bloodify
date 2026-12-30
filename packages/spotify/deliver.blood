@@ -8,6 +8,8 @@ pub fn catalog_failure(job: CatalogJob, request: music.RequestId, problem: music
         .SavedAlbums { .. } => music.CatalogEvent.SavedAlbums { request, outcome: .Err(problem.clone()) }
         .FollowedArtists { .. } => music.CatalogEvent.FollowedArtists { request, outcome: .Err(problem.clone()) }
         .RecentlyPlayed { .. } => music.CatalogEvent.RecentlyPlayed { request, outcome: .Err(problem.clone()) }
+        .TopTracks { .. } => music.CatalogEvent.TopTracks { request, outcome: .Err(problem.clone()) }
+        .TopArtists { .. } => music.CatalogEvent.TopArtists { request, outcome: .Err(problem.clone()) }
         .Playlist { .. } => music.CatalogEvent.Playlist { request, outcome: .Err(problem.clone()) }
         .PlaylistTracks { .. } => music.CatalogEvent.PlaylistTracks { request, outcome: .Err(problem.clone()) }
         .Album { .. } => music.CatalogEvent.Album { request, outcome: .Err(problem.clone()) }
@@ -24,6 +26,9 @@ pub fn catalog_failure(job: CatalogJob, request: music.RequestId, problem: music
         .AddToPlaylist { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
         .RemoveFromPlaylist { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
         .MovePlaylistItem { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
+        .StartPlayback { .. } => music.CatalogEvent.PlaybackStarted { request, outcome: .Err(problem.clone()) }
+        .Devices => music.CatalogEvent.Devices { request, outcome: .Err(problem.clone()) }
+        .MovePlayback { .. } => music.CatalogEvent.PlaybackMoved { request, outcome: .Err(problem.clone()) }
     }
 }
 
@@ -34,6 +39,8 @@ pub fn catalog_success(job: CatalogJob, request: music.RequestId, value: Catalog
         (.SavedAlbums { .. }, .SavedAlbums(page)) => music.CatalogEvent.SavedAlbums { request, outcome: .Ok(page.clone()) }
         (.FollowedArtists { .. }, .FollowedArtists(page)) => music.CatalogEvent.FollowedArtists { request, outcome: .Ok(page.clone()) }
         (.RecentlyPlayed { .. }, .RecentlyPlayed(page)) => music.CatalogEvent.RecentlyPlayed { request, outcome: .Ok(page.clone()) }
+        (.TopTracks { .. }, .TopTracks(page)) => music.CatalogEvent.TopTracks { request, outcome: .Ok(page.clone()) }
+        (.TopArtists { .. }, .TopArtists(page)) => music.CatalogEvent.TopArtists { request, outcome: .Ok(page.clone()) }
         (.Playlist { .. }, .Playlist(playlist)) => music.CatalogEvent.Playlist { request, outcome: .Ok(playlist.clone()) }
         (.PlaylistTracks { .. }, .PlaylistTracks(page)) => music.CatalogEvent.PlaylistTracks { request, outcome: .Ok(page.clone()) }
         (.Album { .. }, .Album(album)) => music.CatalogEvent.Album { request, outcome: .Ok(album.clone()) }
@@ -50,6 +57,9 @@ pub fn catalog_success(job: CatalogJob, request: music.RequestId, value: Catalog
         (.AddToPlaylist { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
         (.RemoveFromPlaylist { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
         (.MovePlaylistItem { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
+        (.Devices, .Devices(found)) => music.CatalogEvent.Devices { request, outcome: .Ok(found.clone()) }
+        (.MovePlayback { .. }, .Unit) => music.CatalogEvent.PlaybackMoved { request, outcome: .Ok(()) }
+        (.StartPlayback { .. }, .Unit) => music.CatalogEvent.PlaybackStarted { request, outcome: .Ok(()) }
         _ => music.CatalogEvent.LibraryContains { request, outcome: .Err(music.Problem.Unexpected { detail: "internal result mismatch" }) }
     }
 }

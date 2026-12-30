@@ -83,7 +83,7 @@ pub layer Player.Memory: music.Player {
             match target {
                 .Some(t) => {
                     let old = m.queue.current.clone()
-                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone()) }
+                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone(), music.QUEUE_PREVIOUS_LIMIT) }
                     m.queue.current = .Some(t.clone())
                     m.playback.item = .Some(t)
                 }
@@ -115,7 +115,7 @@ pub layer Player.Memory: music.Player {
             let old = m.queue.current.clone()
             match pop_front_track(mut m.queue.upcoming) {
                 .Some(next) => {
-                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone()) }
+                    if old is .Some(prev) { prepend_track(mut m.queue.previous, prev.clone(), music.QUEUE_PREVIOUS_LIMIT) }
                     m.queue.current = .Some(next.clone())
                     m.playback.item = .Some(next)
                     m.playback.status = .Playing
@@ -136,7 +136,7 @@ pub layer Player.Memory: music.Player {
             let old = m.queue.current.clone()
             match pop_front_track(mut m.queue.previous) {
                 .Some(prev) => {
-                    if old is .Some(t) { prepend_track(mut m.queue.upcoming, t.clone()) }
+                    if old is .Some(t) { prepend_track(mut m.queue.upcoming, t.clone(), music.QUEUE_UPCOMING_LIMIT) }
                     m.queue.current = .Some(prev.clone())
                     m.playback.item = .Some(prev)
                     m.playback.status = .Playing
@@ -200,7 +200,7 @@ pub layer Player.Memory: music.Player {
             match found {
                 .Some(t) => {
                     m.queue.upcoming.push(t)
-                    m.queue.upcoming.truncate(music.QUEUE_SHARED_LIMIT)
+                    m.queue.upcoming.truncate(music.QUEUE_UPCOMING_LIMIT)
                 }
                 .None => {}
             }
@@ -338,7 +338,7 @@ priv fn demo_player() -> PlayerMemory {
     PlayerMemory { setup: .Ready, playback, queue }
 }
 
-priv fn prepend_track(mut v: Vec<music.Track>, move t: music.Track) {
+priv fn prepend_track(mut v: Vec<music.Track>, move t: music.Track, limit: u64) {
     v.push(t.clone())
     let i = v.len() - 1u64
     while i > 0u64 {
@@ -346,7 +346,7 @@ priv fn prepend_track(mut v: Vec<music.Track>, move t: music.Track) {
         i -= 1u64
     }
     v[0] = t
-    v.truncate(music.QUEUE_SHARED_LIMIT)
+    v.truncate(limit)
 }
 
 priv fn pop_front_track(mut v: Vec<music.Track>) -> Option<music.Track> {

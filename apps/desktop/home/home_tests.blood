@@ -33,13 +33,101 @@ test "home names playlist cards fully and marks its headings" {
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         let home = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel").child("home")
         assert scene.a11y.speak(home.child("page_header").child("title")).contains("heading")
-        assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title())
+        assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("songs").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title())
         let card = home.child("home_scroll").child("home_body").child("playlists_section")
             .child("playlist_row_8").child("playlist_card_8")
         let spoken = scene.a11y.speak(card)
         assert spoken.contains(long_name)
         assert spoken.contains(long_owner)
         assert spoken.contains("button")
+    }
+}
+
+test "a song played several times is listed once, whichever release it came from" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.home.recent.len() >= 2u64
+        let first = app.home.recent[0].track.clone()
+        let other = app.home.recent[1].track.clone()
+        let single = first.clone()
+        single.uri = music.Uri.trusted(.Track, "single0")
+        app.home.recent_pending = true
+        let request = music.new_request(app.nav.owner)
+        let liked = music.RecentPlay { track: first.clone(), from: .LikedSongs }
+        let plays: Vec<music.RecentPlay> = [liked, music.RecentPlay { track: other.clone() }, music.RecentPlay { track: first.clone() }, music.RecentPlay { track: single }]
+        let page = music.Page<music.RecentPlay> { items: plays, total: 4u64 }
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(music.CatalogEvent.RecentlyPlayed { request, outcome: .Ok(page) })))))
+        assert app.home.recent.len() == 2u64
+        assert app.home.recent[0].track.uri == first.uri
+        assert app.home.recent[1].track.uri == other.uri
+        // The list played last leads the shortcuts, and playlists fill the rest without repeats.
+        assert app.home.tiles.len() == desktop.home.TILES_SHOWN
+        assert app.home.tiles[0].uri is .None
+        assert app.home.tiles[1].uri == .Some(app.home.playlists[0].playlist.uri.clone())
+    }
+}
+
+test "a played playlist outside the library is looked up and leads the shortcuts" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        shell_deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        // Someone else's playlist: played, but not among the user's.
+        let removed = app.home.playlists.try_remove(5u64)
+        let .Some(foreign) = removed else { assert false; return }
+        let uri = foreign.playlist.uri.clone()
+        let hidden = music.Uri.trusted(.Playlist, "madebyspotify")
+        app.home.recent_pending = true
+        let track = app.home.recent[0].track.clone()
+        let plays: Vec<music.RecentPlay> = [
+            music.RecentPlay { track: track.clone(), from: .Context(uri.clone()) },
+            music.RecentPlay { track, from: .Context(hidden) },
+        ]
+        let request = music.new_request(app.nav.owner)
+        let page = music.Page<music.RecentPlay> { items: plays, total: 2u64 }
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(music.CatalogEvent.RecentlyPlayed { request, outcome: .Ok(page) })))))
+        assert app.home.tiles.len() == desktop.home.TILES_SHOWN
+        assert app.home.tiles[0].uri == .Some(uri)
+        assert app.home.tiles[0].title == foreign.playlist.name
+        // The one Spotify will not name is left out without an error on screen.
+        assert app.home.tiles[1].uri is .None
+        assert app.home.recent_status is .Ready
+    }
+}
+
+test "Home keeps its content while it refreshes and offers remembered lists first" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let ctx = desktop.shell.Ctx { owner: music.new_owner(), window_w: 1120.0, window_h: 720.0 }
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let home = desktop.home.State.new()
+        let old = music.RecentList { uri: .Some(music.Uri.trusted(.Playlist, "older")), name: "Older than 50 songs" }
+        let _ = desktop.home.on(mut home, .Remembered([old.clone()]), ctx, mut cmds)
+        assert home.tiles.len() == 1u64 && home.tiles[0].title == old.name
+
+        let entered = desktop.shell.PageMsg.Entered { owner: ctx.owner, route: .Home }
+        let _ = desktop.home.on(mut home, .Page(entered.clone()), ctx, mut cmds)
+        for ev in move music.Catalog.poll(16u64) {
+            let answer = match move ev {
+                // One list in the history, so the remembered one still fits.
+                .RecentlyPlayed { request, .. } => music.CatalogEvent.RecentlyPlayed { request, outcome: .Ok(music.Page<music.RecentPlay> { items: [music.RecentPlay { track: music.demo.track(3u64), from: .LikedSongs }], total: 1u64 }) }
+                other => other
+            }
+            let _ = desktop.home.on(mut home, .Page(.Answer(.Catalog(answer))), ctx, mut cmds)
+        }
+        assert home.tiles[0].uri is .None && home.tiles[1].uri == old.uri
+        assert home.recent_status is .Ready && home.tiles.len() == desktop.home.TILES_SHOWN
+        let told = false
+        cmds.drain { move eff => if eff is .Send { msg: desktop.Msg.Shell(desktop.ShellMsg.ListsPlayed(lists)) } {
+            // The list from memory follows the ones in the history.
+            told = lists.len() > 1u64 && lists[lists.len() - 1u64] == old
+        } }
+        assert told
+
+        // A second visit asks again, with everything still on screen.
+        let _ = desktop.home.on(mut home, .Page(.Left), ctx, mut cmds)
+        let _ = desktop.home.on(mut home, .Page(entered), ctx, mut cmds)
+        assert home.recent_pending && home.recent_status is .Ready && !home.recent.is_empty() && !home.tiles.is_empty()
+        cmds.drain { move _eff => () }
     }
 }
 

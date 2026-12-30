@@ -42,6 +42,15 @@ test "artist shows albums and singles newest first, opens an album and toggles f
         assert app.artist.followed
         assert !app.artist.follow_pending
 
+        // The songs are the artist's own, and the singles filter leaves the single alone.
+        assert !app.artist.songs.is_empty() && app.artist.songs.len() <= SONGS_SHOWN
+        for song in app.artist.songs { assert by_artist(app.artist, song) }
+        deliver(mut app, desktop.Msg.Artist(Msg.Filter(2u64)))
+        for ix in app.artist.shown { assert app.artist.albums[ix].kind == .Single }
+        let singles = app.artist.shown.len()
+        deliver(mut app, desktop.Msg.Artist(Msg.Filter(1u64)))
+        assert singles >= 1u64 && singles + app.artist.shown.len() == app.artist.albums.len()
+
         let first_album = app.artist.albums[0].uri.clone()
         deliver(mut app, desktop.Msg.Artist(Msg.OpenAlbum(0u64)))
         assert app.collection.kind == .Album

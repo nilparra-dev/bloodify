@@ -413,3 +413,70 @@ priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.
     desktop.shell.update(mut s, move msg, mut cmds)
     cmds
 }
+
+test "the device list opens over the bar, moves playback and closes" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.ToggleDevices))
+        assert app.player.devices_open && app.player.devices.len() == 3u64
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let item = ui.key("root").child("devices_menu").child("layer").child("panel").child("item_1").child("action")
+        assert scene.a11y.speak(item).contains(app.player.devices[1].name)
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.PickDevice(1u64)))
+        assert !app.player.devices_open && app.player.notice is .None
+    }
+}
+
+test "the saved volume, shuffle and repeat reach the player once and later changes are kept" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let state = desktop.player.State.new()
+        let ctx = test_ctx()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.player.on(mut state, .Remember(desktop.player.Remembered { volume: 25u8, shuffle: true, repeat: .Context }), ctx, mut cmds)
+        // The player starts at its own 40 and off; that must not overwrite what was saved.
+        let fresh = music.Playback { volume: 40u8, actions: music.AvailableActions { set_volume: true } }
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: fresh.clone() })), ctx, mut cmds)
+        assert state.remembered == .Some(desktop.player.Remembered { volume: 25u8, shuffle: true, repeat: .Context })
+        let _ = desktop.player.on(mut state, .Service(.Player(.Setup { setup: .Ready })), ctx, mut cmds)
+        assert state.playback.volume == 25u8 && !state.playback.shuffle
+        // Shuffle and repeat wait until the player accepts them.
+        let playing = music.Playback { volume: 25u8, actions: music.AvailableActions { set_volume: true, set_shuffle: true, set_repeat: true } }
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: playing })), ctx, mut cmds)
+        assert state.playback.shuffle && state.playback.repeat == .Context
+        let _ = desktop.player.on(mut state, .Volume(60u8), ctx, mut cmds)
+        let _ = desktop.player.on(mut state, .ToggleShuffle, ctx, mut cmds)
+        assert state.remembered == .Some(desktop.player.Remembered { volume: 60u8, shuffle: false, repeat: .Context })
+        // A player that restarts gets the newest values.
+        let _ = desktop.player.on(mut state, .Service(.Player(.Setup { setup: .Starting })), ctx, mut cmds)
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: fresh })), ctx, mut cmds)
+        assert state.remembered is .Some(kept) && kept.volume == 60u8
+        cmds.drain { move _eff => () }
+    }
+}
+
+test "the bar rests on the last song until the player has one" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let state = desktop.player.State.new()
+        let ctx = test_ctx()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let last = music.LastPlayed { track: music.demo.track(3u64), context: .Some(music.Uri.trusted(.Playlist, "pl01")), position_ms: 61_000u64 }
+        let _ = desktop.player.on(mut state, .Service(.Player(.Setup { setup: .Ready })), ctx, mut cmds)
+        let _ = desktop.player.on(mut state, .RestoreSong(.Some(last)), ctx, mut cmds)
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: music.Playback {} })), ctx, mut cmds)
+        assert state.resting && state.playback.position_ms == 61_000u64 && state.playback.actions.play
+        assert desktop.player.on(mut state, .PlayPause, ctx, mut cmds).requests == 1u64
+        let started = false
+        for ev in music.Catalog.poll(16u64) { if ev is .PlaybackStarted { .. } { started = true } }
+        assert started
+        let song = music.demo.track(9u64)
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: ready_playback(song) })), ctx, mut cmds)
+        assert !state.resting && state.playback.item is .Some(now) && now.uri == song.uri
+        // An empty player later on does not bring the old song back.
+        let _ = desktop.player.on(mut state, .Service(.Player(.Playback { playback: music.Playback {} })), ctx, mut cmds)
+        assert !state.resting && state.playback.item is .None
+        cmds.drain { move _eff => () }
+    }
+}

@@ -60,6 +60,13 @@ pub fn app_window() -> u64 needs { NativeSys } {
     NativeSys.wh_desktop_app_window()
 }
 
+/// Moves the window behind `handle` and gives its content the size of `rect`, in physical pixels.
+/// Use it instead of `ui.Window.set_logical_size` on an open window, which stretches the window
+/// without telling the interface. False when the window is maximized, minimized or gone.
+pub fn place_window(handle: u64, rect: WindowRect) -> bool needs { NativeSys } {
+    NativeSys.wh_desktop_place_window(handle, rect.x.to_i64(), rect.y.to_i64(), rect.width.to_i64(), rect.height.to_i64()) != 0u64
+}
+
 /// Outer rectangle of the native window behind `handle`, in physical pixels.
 pub fn window_rect(handle: u64) -> Option<WindowRect> needs { NativeSys } {
     if handle == 0u64 { return .None }

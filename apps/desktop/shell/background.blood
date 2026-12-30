@@ -154,6 +154,8 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
             .SavedAlbums { outcome, .. } => observe_outcome(mut app, outcome)
             .FollowedArtists { outcome, .. } => observe_outcome(mut app, outcome)
             .RecentlyPlayed { outcome, .. } => observe_outcome(mut app, outcome)
+            .TopTracks { outcome, .. } => observe_outcome(mut app, outcome)
+            .TopArtists { outcome, .. } => observe_outcome(mut app, outcome)
             .Playlist { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistTracks { outcome, .. } => observe_outcome(mut app, outcome)
             .Album { outcome, .. } => observe_outcome(mut app, outcome)
@@ -167,6 +169,10 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
             .LibraryContains { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistCreated { outcome, .. } => observe_outcome(mut app, outcome)
             .PlaylistChanged { outcome, .. } => observe_outcome(mut app, outcome)
+            // The player bar plays the song another way when this fails.
+            .PlaybackStarted { .. } => {}
+            .Devices { outcome, .. } => observe_outcome(mut app, outcome)
+            .PlaybackMoved { outcome, .. } => observe_outcome(mut app, outcome)
         }
         .Account(ev) => match ev.outcome {
             .Ok(session) => {
@@ -322,6 +328,8 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                         playlists: items
                         saved_albums: app.cached_base.saved_albums.clone()
                         followed_artists: app.cached_base.followed_artists.clone()
+                        recent_lists: app.cached_base.recent_lists.clone()
+                        last_played: app.cached_base.last_played.clone()
                         saved_at_ms: 0u64
                         version: music.CACHE_VERSION
                     }
@@ -341,6 +349,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                     .Ok(prefs) => app.preferences = prefs.clone()
                     .Err(_) => {}
                 }
+                restore_playback(app, mut cmds)
                 app.windows_dark = music.Desktop.system_prefers_dark()
                 apply_startup_preferences(mut app)
                 if !app.session_requested {
@@ -352,7 +361,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                 }
             }
             .Saved { settings, .. } => {
-                app.preferences = settings.clone()
+                adopt_preferences(mut app, settings, mut cmds)
                 app.windows_dark = music.Desktop.system_prefers_dark()
             }
         }
@@ -360,8 +369,12 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
             .Loaded { outcome, .. } => match outcome {
                 .Ok(cached) => match cached {
                     .Some(cache) => {
-                        app.sidebar.apply_cache(cache.clone())
+                        // A stale snapshot comes without its library; the sidebar waits for the real one.
+                        if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
                         app.cached_base = cache.clone()
+                        app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
+                        cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
+                        cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))
                     }
                     .None => {}
                 }

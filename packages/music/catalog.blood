@@ -63,6 +63,24 @@ pub struct Track {
     pub explicit: bool = false
     pub disc_number: u64 = 1
     pub track_number: u64 = 0
+    /// Day the song entered the playlist or Liked Songs, as `YYYY-MM-DD`; empty elsewhere.
+    pub added_on: str = ""
+}
+
+/// Where a recent song was played from, as far as Spotify says.
+@derive(Eq, Show)
+pub enum PlayedFrom {
+    /// A playlist, album or artist.
+    Context(Uri)
+    LikedSongs
+    Unknown
+}
+
+/// One entry of the listening history.
+@derive(Eq, Show)
+pub struct RecentPlay {
+    pub track: Track
+    pub from: PlayedFrom = .Unknown
 }
 
 /// A track can be played when it is a track URI and Spotify marked it playable.

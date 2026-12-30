@@ -53,3 +53,30 @@ pub fn format_count(n: u64) -> str {
     }
     out
 }
+
+/// Length of a whole list: `9 h 44 min`, or `56 min` under an hour. Rounds down to minutes.
+pub fn format_total(ms: u64) -> str {
+    let minutes = ms / 60_000u64
+    if minutes < 60u64 { "${minutes} min" } else { "${minutes / 60u64} h ${minutes % 60u64} min" }
+}
+
+/// A `YYYY-MM-DD` day as `3 Apr 2024`, or `""` when it is not one.
+pub fn format_day(day: str) -> str {
+    if day.len() != 10u64 || day.byte(4u64) != '-' || day.byte(7u64) != '-' { return "" }
+    let month = number_at(day, 5u64, 7u64)
+    let date = number_at(day, 8u64, 10u64)
+    if month < 1u64 || month > 12u64 || date < 1u64 || date > 31u64 { return "" }
+    let names: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    "${date} ${names[month - 1u64]} ${day[0..4]}"
+}
+
+/// The number written in `s[from..to]`, or 0 when a character is not a digit.
+priv fn number_at(s: str, from: u64, to: u64) -> u64 {
+    let n = 0u64
+    for i in from..to {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return 0u64 }
+        n = n * 10u64 + (b - '0').to_u64()
+    }
+    n
+}

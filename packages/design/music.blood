@@ -292,6 +292,9 @@ pub struct CollectionHeaderSpec {
     pub artwork_size: f32 = ARTWORK_HEADER_SIZE
 }
 
+/// Longest name drawn at [[TYPE_HERO]].
+const HERO_MAX_BYTES: u64 = 24
+
 /// Artwork beside the kind, title, meta line and description of a collection.
 pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHeaderSpec, pal: Palette) {
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: COLLECTION_HEADER_GAP, align: .Center }, |mut v| {
@@ -302,7 +305,9 @@ pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHea
                 let kind_st = v.style(ui.Style { font: font(TYPE_XS, WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
                 v.text("kind", spec.kind, kind_st)
             }
-            let title_st = v.style(ui.Style { font: font(TYPE_DISPLAY, WEIGHT_BOLD), color: .Some(pal.text) })
+            // A long name gets the smaller size so that two lines still fit beside the cover.
+            let title_size = if spec.title.len() > HERO_MAX_BYTES { TYPE_DISPLAY } else { TYPE_HERO }
+            let title_st = v.style(ui.Style { font: font(title_size, WEIGHT_BOLD), color: .Some(pal.text) })
             v.text_box("title", spec.title, .Fill, .Hug, title_st)
             v.describe_label(spec.title)
             v.describe_heading()

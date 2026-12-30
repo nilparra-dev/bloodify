@@ -45,6 +45,8 @@ pub enum CatalogJob {
     SavedAlbums { cursor: music.PageCursor }
     FollowedArtists { cursor: music.PageCursor }
     RecentlyPlayed { cursor: music.PageCursor }
+    TopTracks { cursor: music.PageCursor }
+    TopArtists { cursor: music.PageCursor }
     Playlist { uri: music.Uri }
     PlaylistTracks { uri: music.Uri, cursor: music.PageCursor }
     Album { uri: music.Uri }
@@ -61,6 +63,9 @@ pub enum CatalogJob {
     AddToPlaylist { uri: music.Uri, track: music.Uri, position: Option<u64> }
     RemoveFromPlaylist { uri: music.Uri, track: music.Uri }
     MovePlaylistItem { uri: music.Uri, from: u64, to: u64 }
+    StartPlayback { start: music.PlayStart }
+    Devices
+    MovePlayback { device: str }
 }
 
 /// Typed result of a catalog job, mapped back to its `CatalogEvent` variant on delivery.
@@ -69,7 +74,9 @@ pub enum CatalogValue {
     LikedSongs(music.Page<music.Track>)
     SavedAlbums(music.Page<music.Album>)
     FollowedArtists(music.Page<music.Artist>)
-    RecentlyPlayed(music.Page<music.Track>)
+    RecentlyPlayed(music.Page<music.RecentPlay>)
+    TopTracks(music.Page<music.Track>)
+    TopArtists(music.Page<music.Artist>)
     Playlist(music.Playlist)
     PlaylistTracks(music.Page<music.Track>)
     Album(music.Album)
@@ -79,6 +86,7 @@ pub enum CatalogValue {
     Search(music.SearchResults)
     Unit
     LibraryContains(Vec<music.LibraryPresence>)
+    Devices(Vec<music.Device>)
     PlaylistCreated(music.Playlist)
     PlaylistChanged(music.Playlist)
 }
@@ -129,6 +137,7 @@ pub fn empty_tokens() -> StoredTokens {
         expires_at_ms: 0u64
         account_id: ""
         display_name: ""
+        scopes: ""
     }
 }
 
@@ -289,6 +298,8 @@ pub fn catalog_key(job: CatalogJob) -> str {
         .SavedAlbums { cursor } => "albums:${cursor.offset}:${cursor.limit}"
         .FollowedArtists { cursor } => "following:${cursor.offset}:${cursor.limit}"
         .RecentlyPlayed { cursor } => "recent:${cursor.offset}:${cursor.limit}"
+        .TopTracks { cursor } => "top_tracks:${cursor.offset}:${cursor.limit}"
+        .TopArtists { cursor } => "top_artists:${cursor.offset}:${cursor.limit}"
         .Playlist { uri } => "playlist:${uri.text()}"
         .PlaylistTracks { uri, cursor } => "playlist_items:${uri.text()}:${cursor.offset}:${cursor.limit}"
         .Album { uri } => "album:${uri.text()}"
@@ -319,5 +330,21 @@ pub fn catalog_key(job: CatalogJob) -> str {
         }
         .RemoveFromPlaylist { uri, track } => "remove_playlist:${uri.text()}:${track.text()}"
         .MovePlaylistItem { uri, from, to } => "move_playlist:${uri.text()}:${from}:${to}"
+        .Devices => "devices"
+        .MovePlayback { device } => "move_playback:${device}"
+        .StartPlayback { start } => match start {
+            .Context { context, track } => "start:${context.text()}:${track.text()}"
+            .LikedSongs { offset } => "start_liked:${offset}"
+            .Artist { artist } => "start:${artist.text()}"
+            .Resume { last } => "resume:${last.track.uri.text()}"
+            .Songs { uris } => {
+                let key = "start_songs"
+                for u in uris {
+                    key.push(",")
+                    key.push(u.text())
+                }
+                key
+            }
+        }
     }
 }

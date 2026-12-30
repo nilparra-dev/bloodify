@@ -29,6 +29,7 @@ pub struct App {
     pub session_requested: bool
     pub refreshed_account: str
     pub cached_base: music.CachedLibrary
+    pub memory: MemorySync
     pub player_setup: music.PlayerSetup
     pub notices: Notices
     pub live: bool
@@ -96,6 +97,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         session_requested: false
         refreshed_account: ""
         cached_base: music.CachedLibrary {}
+        memory: MemorySync {}
         player_setup: .NotInstalled
         notices: Notices.new()
         live
@@ -264,7 +266,11 @@ priv fn update_impl(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop
         .Collection(m) => { let o = desktop.collection.on(mut s.collection, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
         .Artist(m) => { let o = desktop.artist.on(mut s.artist, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
         .Search(m) => { let o = desktop.search.on(mut s.search, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
-        .Player(m) => { let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
+        .Player(m) => {
+            let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds)
+            finish(mut s, shell_ctx.owner, o, mut cmds)
+            remember_playback(mut s, mut cmds)
+        }
         .Queue(m) => { let o = desktop.queue.on(mut s.queue, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Palette(m) => { let o = desktop.palette.on(mut s.palette, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Setup(m) => { let o = desktop.setup.on(mut s.setup, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
@@ -440,8 +446,20 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             retry_notice(mut s, mut cmds)
         }
         .PreferencesChanged(prefs) => {
-            s.preferences = prefs
+            adopt_preferences(mut s, prefs, mut cmds)
             s.windows_dark = music.Desktop.system_prefers_dark()
+        }
+        .ListsPlayed(lists) => {
+            if s.cached_base.recent_lists != lists {
+                s.cached_base.recent_lists = lists
+                s.memory.cache_dirty = true
+                schedule_memory(mut s, mut cmds)
+            }
+        }
+        .SaveMemory => {
+            s.memory.scheduled = false
+            let count = save_memory(mut s)
+            shell_started(mut s, count, mut cmds)
         }
         .SessionChanged(session) => {
             apply_session(mut s, session, mut cmds)
@@ -508,6 +526,11 @@ pub fn apply_desktop_event(mut app: App, move event: music.DesktopEvent, mut cmd
 /// Sends the player command for one intent and tracks its answer.
 pub fn send_player_intent(mut app: App, intent: PlayerIntent, mut cmds: ui.Cmds<desktop.Msg>)
     needs { music.Player } {
+    if intent is .Play && app.player.resting {
+        // The player has nothing to resume yet; the bar knows the last song.
+        cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayPause))
+        return
+    }
     let me = app.background.shell_owner
     match intent {
         .Play => { let _ = music.Player.play(me, .None) }
@@ -653,6 +676,9 @@ pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<des
             if previous.is_active() {
                 app.sidebar.clear()
                 app.cached_base = music.CachedLibrary {}
+                // Nothing of this account stays for the next one.
+                app.home = desktop.home.State.new()
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(.None)))
             }
         }
         .SigningIn { .. } => {}
@@ -724,6 +750,8 @@ priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
     let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    let chrome = Ctx { owner: s.background.shell_owner, ..ctx }
+    let o = desktop.queue.on(mut s.queue, desktop.queue.Msg.Resized, chrome, mut cmds); finish(mut s, chrome.owner, o, mut cmds)
 }
 
 /// Draws the whole window from the state. Never starts work.
@@ -792,6 +820,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                 }
             })
         }
+        desktop.player.draw_devices(s.player, pal, mut v)
         desktop.palette.draw(s.palette, pal, screen, mut v)
     }
 }
@@ -859,6 +888,20 @@ priv fn install_app_fonts(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>)
 }
 
 /// Uploads the logo at `scale`. The pages go without it when its file is missing.
+/// Every uploaded cover some feature can still draw.
+pub fn images_in_use(s: App) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []
+    desktop.home.images_in_use(s.home, mut out)
+    desktop.library.images_in_use(s.library, mut out)
+    desktop.collection.images_in_use(s.collection, mut out)
+    desktop.artist.images_in_use(s.artist, mut out)
+    desktop.search.images_in_use(s.search, mut out)
+    desktop.palette.images_in_use(s.palette, mut out)
+    desktop.player.images_in_use(s.player, mut out)
+    desktop.queue.images_in_use(s.queue, mut out)
+    out
+}
+
 priv fn upload_logo(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, scale: f32) -> Option<ui.ImageId>
     needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
     let .Some(base) = font_base(desktop.updates.current_exe_path()) else { return .None }
@@ -908,14 +951,6 @@ priv fn observe_window(runner: ui.app.Runner<ui.app.Main, desktop.Msg>) -> Optio
         }
         .None => .None
     }
-}
-
-priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, placement: WindowPlacement)
-    needs { ui.WindowHost } {
-    let _ = runner.with_window(ui.app.MAIN, |mut sh| {
-        sh.set_logical_size(placement.w, placement.h)
-        let _ = sh.set_panel_origin(placement.x, placement.y)
-    })
 }
 
 /// Frame time above this is counted in `--timings` summaries as over budget.
@@ -1201,10 +1236,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                             uploaded = sh.upload_image(upload.pixels.view_of(), upload.width.to_u64(), upload.height.to_u64())
                         })
                         if !opened || uploaded.is_none() { continue }
-                        let evicted = registry.insert(ImageKey { url: upload.url, width: upload.width, height: upload.height }, uploaded)
-                        if evicted is .Some(old) {
-                            let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
-                        }
+                        registry.insert(ImageKey { url: upload.url, width: upload.width, height: upload.height }, uploaded)
                         uploaded
                     }
                 }
@@ -1214,6 +1246,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                     desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
                     { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
                 )
+            }
+            if registry.is_over_limit() {
+                let in_use = images_in_use(state)
+                for old in registry.trim(in_use.view_of()) {
+                    let _ = runner.with_window(ui.app.MAIN, |mut sh| { sh.release_image(old) })
+                }
             }
         }
 
@@ -1259,9 +1297,8 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             state.placement.placement_pending = false
             let monitors = windows_host.monitor_work_areas()
             if place_window(state.preferences, monitor_areas(monitors)) is .Some(placement) {
-                apply_placement(mut runner, placement)
-                state.window_w = placement.w.to_f32()
-                state.window_h = placement.h.to_f32()
+                // The size reaches the pages through `Resized`, like a resize by hand.
+                let _ = windows_host.place_window(windows_host.app_window(), placement.pixels)
                 state.placement.reclamp_pending = false
             }
         }
@@ -1279,9 +1316,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                     ..state.preferences.clone()
                 }
                 if place_window(current, monitor_areas(monitors)) is .Some(placement) {
-                    apply_placement(mut runner, placement)
-                    state.window_w = placement.w.to_f32()
-                    state.window_h = placement.h.to_f32()
+                    let _ = windows_host.place_window(windows_host.app_window(), placement.pixels)
                 }
             }
         }
@@ -1327,6 +1362,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             let _ = music.Settings.save(me, state.preferences)
         }
     }
+    save_memory_on_exit(mut state)
     if live {
         music.Desktop.hide_tray()
         music.Desktop.clear_media()

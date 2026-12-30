@@ -27,7 +27,9 @@ pub enum CatalogEvent {
     LikedSongs { request: RequestId, outcome: Result<Page<Track>, Problem> }
     SavedAlbums { request: RequestId, outcome: Result<Page<Album>, Problem> }
     FollowedArtists { request: RequestId, outcome: Result<Page<Artist>, Problem> }
-    RecentlyPlayed { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    RecentlyPlayed { request: RequestId, outcome: Result<Page<RecentPlay>, Problem> }
+    TopTracks { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    TopArtists { request: RequestId, outcome: Result<Page<Artist>, Problem> }
     Playlist { request: RequestId, outcome: Result<Playlist, Problem> }
     PlaylistTracks { request: RequestId, outcome: Result<Page<Track>, Problem> }
     Album { request: RequestId, outcome: Result<Album, Problem> }
@@ -41,7 +43,29 @@ pub enum CatalogEvent {
     LibraryContains { request: RequestId, outcome: Result<Vec<LibraryPresence>, Problem> }
     PlaylistCreated { request: RequestId, outcome: Result<Playlist, Problem> }
     PlaylistChanged { request: RequestId, playlist: Uri, outcome: Result<Playlist, Problem> }
+    PlaybackStarted { request: RequestId, outcome: Result<(), Problem> }
+    Devices { request: RequestId, outcome: Result<Vec<Device>, Problem> }
+    PlaybackMoved { request: RequestId, outcome: Result<(), Problem> }
 }
+
+/// Where playback starts so that the songs after the chosen one follow it.
+@derive(Eq, Show)
+pub enum PlayStart {
+    /// A playlist or album, starting at `track`.
+    Context { context: Uri, track: Uri }
+    /// Liked songs from `offset`, newest first. Spotify has no playable address for them, so a
+    /// limited run of songs is sent instead.
+    LikedSongs { offset: u64 }
+    /// The song and position the app closed with, inside its playlist or album when it had one.
+    Resume { last: LastPlayed }
+    /// An artist, in the order Spotify picks.
+    Artist { artist: Uri }
+    /// These songs in this order, up to [[START_SONGS_MAX]].
+    Songs { uris: Vec<Uri> }
+}
+
+/// Most songs sent in one [[PlayStart.Songs]].
+pub const START_SONGS_MAX: u64 = 100
 
 /// A command sent to the player; a refused command comes back with this name so the interface
 /// can undo the change it showed at once.
@@ -285,8 +309,12 @@ pub service Catalog {
     fn saved_albums(owner: OwnerId, cursor: PageCursor) -> RequestId;
     /// Followed artists, paged.
     fn followed_artists(owner: OwnerId, cursor: PageCursor) -> RequestId;
-    /// Recently played tracks, paged, most recent first.
+    /// Recent plays, paged, most recent first. A song played twice has two entries.
     fn recently_played(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// The songs the user played most in the last four weeks, paged.
+    fn top_tracks(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// The artists the user played most in the last four weeks, paged.
+    fn top_artists(owner: OwnerId, cursor: PageCursor) -> RequestId;
     /// One playlist's summary.
     fn playlist(owner: OwnerId, playlist: Uri) -> RequestId;
     /// One playlist's tracks, paged. Fails with `NotFound` when the playlist does not exist and
@@ -323,6 +351,13 @@ pub service Catalog {
     fn remove_from_playlist(owner: OwnerId, playlist: Uri, track: Uri) -> RequestId;
     /// Moves the item at `from` to index `to` in a playlist the user owns.
     fn move_playlist_item(owner: OwnerId, playlist: Uri, from: u64, to: u64) -> RequestId;
+    /// Starts playback on this app's player from a song inside a list, which `Player.play` cannot
+    /// do. Fails with `NotFound` when Spotify does not list the player.
+    fn start_playback(owner: OwnerId, start: PlayStart) -> RequestId;
+    /// The user's Spotify Connect devices that are online now.
+    fn devices(owner: OwnerId) -> RequestId;
+    /// Moves playback to the device with this [[Device.id]], playing or paused as it was.
+    fn move_playback(owner: OwnerId, device: str) -> RequestId;
     /// Cancels every pending request of `owner`; their answers are dropped.
     fn cancel(owner: OwnerId);
     /// Cancels one pending request; its answer is dropped.

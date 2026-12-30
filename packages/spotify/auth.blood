@@ -3,7 +3,7 @@ namespace spotify
 
 /// Scopes the Web API calls in this package need. Public metadata needs none; everything else
 /// is the smallest set that covers the library, playlist reads and edits, and recently played.
-pub const OAUTH_SCOPES: str = "playlist-read-private playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify user-read-recently-played"
+pub const OAUTH_SCOPES: str = "playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify user-read-recently-played user-top-read user-read-playback-position user-read-playback-state user-modify-playback-state user-read-currently-playing ugc-image-upload"
 
 /// Base64url text without padding, using Spotify's PKCE alphabet.
 pub fn base64url(bytes: [u8]) -> str {
@@ -101,6 +101,8 @@ pub struct StoredTokens {
     pub expires_at_ms: u64
     pub account_id: str
     pub display_name: str
+    /// The scopes asked for at sign-in. Empty in records saved before they were kept.
+    pub scopes: str
 }
 
 /// JSON for the credential store.

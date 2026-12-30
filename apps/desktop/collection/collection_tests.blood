@@ -300,3 +300,59 @@ test "scroll offset returns on re-entry and a late answer for an old playlist is
         assert app.collection.total == total_before
     }
 }
+
+test "filtering and sorting reorder the rows and keep playing in the order shown" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        // Liked Songs has 96 songs; a sort needs all of them, whatever the page size.
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.LikedSongs)))
+        deliver(mut app, desktop.Msg.Collection(Msg.Sort(.Duration)))
+        assert app.collection.tracks.len() == app.collection.total
+        assert app.collection.order.len() == app.collection.total
+        for row in 1..app.collection.order.len() {
+            let before = app.collection.tracks[app.collection.order[row - 1u64]].duration_ms
+            assert before <= app.collection.tracks[app.collection.order[row]].duration_ms
+        }
+        let shortest = app.collection.order[0]
+        deliver(mut app, desktop.Msg.Collection(Msg.Sort(.Duration)))
+        assert app.collection.order[app.collection.order.len() - 1u64] == shortest
+        // A third click goes back to the collection's own order.
+        deliver(mut app, desktop.Msg.Collection(Msg.Sort(.Duration)))
+        assert row_count(app.collection) == app.collection.total && track_at(app.collection, 5u64) == 5u64
+
+        // The filter keeps matching songs only, and the arrow keys walk the rows it left.
+        let wanted = app.collection.tracks[40].name.clone()
+        deliver(mut app, desktop.Msg.Collection(Msg.Filter(wanted.clone())))
+        assert row_count(app.collection) >= 1u64 && row_count(app.collection) < app.collection.total
+        for ix in app.collection.order { assert app.collection.tracks[ix].name.contains(wanted) }
+        deliver(mut app, desktop.Msg.Collection(Msg.KeyDown))
+        let .Some(chosen) = app.collection.sel_anchor else { assert false; return }
+        assert row_of(app.collection, chosen) < row_count(app.collection)
+        assert app.collection.tracks[chosen].name.contains(wanted)
+
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1500.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.a11y.node(song_row_id(0u64)) is .Some(_)
+        assert scene.a11y.node(song_row_id(row_count(app.collection))) is .None
+        deliver(mut app, desktop.Msg.Collection(Msg.Filter("no song is called this")))
+        assert row_count(app.collection) == 0u64
+    }
+}
+
+test "an album opens with its saved state and the heart changes it" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let .Some(album) = app.home.top[0].track.album_uri.clone() else { assert false; return }
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: album.clone() })))
+        let before = app.collection.album_saved
+        deliver(mut app, desktop.Msg.Collection(Msg.ToggleAlbumSaved))
+        assert app.collection.album_saved != before
+        // Reopening asks the library again.
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Home)))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: album })))
+        assert app.collection.album_saved != before
+    }
+}

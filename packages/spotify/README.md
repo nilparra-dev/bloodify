@@ -43,7 +43,7 @@ This means the background pump must keep running while a request is outstanding 
 ## Sign-in
 
 - PKCE S256. Verifier and state come from `music.Hashing.random_bytes` (64 and 32 bytes, base64url without padding); the challenge is base64url(SHA-256(verifier)).
-- The authorize URL uses `music.product.SPOTIFY_AUTHORIZE_URL`, the trimmed client ID, `code_challenge_method=S256`, state, and the scopes in `OAUTH_SCOPES`. That scope string is exactly what the endpoints used here need: playlist read and modify (public and private), library read and modify, follow read and modify, and recently played. Public metadata endpoints need none.
+- The authorize URL uses `music.product.SPOTIFY_AUTHORIZE_URL`, the trimmed client ID, `code_challenge_method=S256`, state, and the scopes in `OAUTH_SCOPES`. It asks for every Web API scope that gives a Personal app something: playlists, library, follows, recently played, top items, playback state and control, playback position and playlist covers. `user-read-email` and `user-read-private` are left out because Spotify never returns that data to Personal apps. The scopes are saved with the tokens, and a record with other scopes answers `Session.Expired`.
 - The loopback listener binds `127.0.0.1`, first on port 8989 and otherwise on an ephemeral port. The redirect URI uses the chosen port and `music.product.OAUTH_REDIRECT_PATH`; `localhost` is never used.
 - The callback checks the path and state, answers with a small HTML page on success or failure, and closes the listener on success, cancel, sign-out and after five minutes.
 - The token exchange is form-encoded at `music.product.SPOTIFY_TOKEN_URL` with no client secret. Tokens are saved only through `music.Secrets` under `music.product.SPOTIFY_CREDENTIAL_TARGET`. The stored JSON also keeps the account id, display name and wall-clock expiry so a restart can restore the `Active` session. Tokens never appear in logs, errors, detail strings or files.
@@ -66,7 +66,8 @@ This means the background pump must keep running while a request is outstanding 
 | Library | `GET /me/tracks`, `GET /me/albums`, `GET /me/following`, `PUT /me/library`, `DELETE /me/library`, `GET /me/library/contains` |
 | Albums | `GET /albums/{id}`, `GET /albums/{id}/tracks` |
 | Artists | `GET /artists/{id}`, `GET /artists/{id}/albums` |
-| Search and profile | `GET /search`, `GET /me`, `GET /me/player/recently-played` |
+| Playback | `GET /me/player/devices`, `PUT /me/player/play`, `PUT /me/player` |
+| Search and profile | `GET /search`, `GET /me`, `GET /me/player/recently-played`, `GET /me/top/tracks`, `GET /me/top/artists` |
 
 Each page size is clamped to the endpoint cap (playlists 50, library lists 50, playlist items 100, album tracks 50, artist albums 10, search 10 per kind, recently played 50, following 50). Search uses its own next cursor per kind. Cursor-based following and recently played pages walk from the previous cursor when the caller skips ahead. Library checks batch at most 40 URIs per request and return one result per input URI in order; playlist URIs always answer `false`.
 
