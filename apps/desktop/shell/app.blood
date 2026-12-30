@@ -910,14 +910,6 @@ priv fn observe_window(runner: ui.app.Runner<ui.app.Main, desktop.Msg>) -> Optio
     }
 }
 
-priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, placement: WindowPlacement)
-    needs { ui.WindowHost } {
-    let _ = runner.with_window(ui.app.MAIN, |mut sh| {
-        sh.set_logical_size(placement.w, placement.h)
-        let _ = sh.set_panel_origin(placement.x, placement.y)
-    })
-}
-
 /// Frame time above this is counted in `--timings` summaries as over budget.
 pub const SLOW_FRAME_MS: f32 = 16.7
 
@@ -1259,9 +1251,8 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             state.placement.placement_pending = false
             let monitors = windows_host.monitor_work_areas()
             if place_window(state.preferences, monitor_areas(monitors)) is .Some(placement) {
-                apply_placement(mut runner, placement)
-                state.window_w = placement.w.to_f32()
-                state.window_h = placement.h.to_f32()
+                // The size reaches the pages through `Resized`, like a resize by hand.
+                let _ = windows_host.place_window(windows_host.app_window(), placement.pixels)
                 state.placement.reclamp_pending = false
             }
         }
@@ -1279,9 +1270,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                     ..state.preferences.clone()
                 }
                 if place_window(current, monitor_areas(monitors)) is .Some(placement) {
-                    apply_placement(mut runner, placement)
-                    state.window_w = placement.w.to_f32()
-                    state.window_h = placement.h.to_f32()
+                    let _ = windows_host.place_window(windows_host.app_window(), placement.pixels)
                 }
             }
         }

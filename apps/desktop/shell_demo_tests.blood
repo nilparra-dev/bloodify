@@ -525,6 +525,8 @@ test "window placement validates and clamps against monitor work areas" {
     let .Some(placed) = desktop.shell.place_window(secondary, monitors) else { assert false; return }
     assert !placed.centered && placed.x == 2040.0 && std.f32.abs(placed.y - 53.333) < 0.1 && placed.w == 1120u32 && placed.h == 720u32
 
+    // Windows gets physical pixels: 150% of the size, moved up so that the bottom ends at 1160.
+    assert placed.pixels.x == 2100i32 && placed.pixels.y == 80i32 && placed.pixels.width == 1680i32 && placed.pixels.height == 1080i32
     let gone = music.Preferences { window_x: 9000i32, window_y: 100i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
     let .Some(centered) = desktop.shell.place_window(gone, monitors) else { assert false; return }
     assert centered.centered && centered.x == 400.0 && centered.y == 160.0 && centered.w == 1120u32 && centered.h == 720u32

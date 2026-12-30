@@ -373,6 +373,25 @@ uint64_t wh_desktop_window_geometry(uint64_t window, int64_t *out) {
     return 1u;
 }
 
+/// Moves the window and gives its content `width` x `height` physical pixels. Returns 0 for an
+/// invalid handle, an empty size or a maximized or minimized window, which keeps its place.
+///
+/// The toolkit's own resize ignores the WM_SIZE it causes, so the interface keeps drawing at the
+/// old size. This one arrives like a resize by hand.
+uint64_t wh_desktop_place_window(uint64_t window, int64_t x, int64_t y, int64_t width, int64_t height) {
+    if (window == 0u || width <= 0 || height <= 0) return 0u;
+    HWND hwnd = (HWND)(uintptr_t)window;
+    if (!IsWindow(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd)) return 0u;
+    // Move first: another monitor can change the scale and, with it, the frame around the content.
+    const UINT keep = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (!SetWindowPos(hwnd, NULL, (int)x, (int)y, 0, 0, keep | SWP_NOSIZE)) return 0u;
+    RECT outer, client;
+    if (!GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) return 0u;
+    int frame_w = (outer.right - outer.left) - client.right;
+    int frame_h = (outer.bottom - outer.top) - client.bottom;
+    return SetWindowPos(hwnd, NULL, (int)x, (int)y, (int)width + frame_w, (int)height + frame_h, keep) ? 1u : 0u;
+}
+
 static BOOL CALLBACK app_window_cb(HWND hwnd, LPARAM lp) {
     if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) return TRUE;

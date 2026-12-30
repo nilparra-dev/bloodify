@@ -70,7 +70,7 @@ pub struct MonitorArea {
     pub primary: bool = false
 }
 
-/// Validated logical placement to hand to the window toolkit.
+/// Validated placement: logical coordinates and size, and the same rectangle in physical pixels.
 @derive(Copy, Show)
 pub struct WindowPlacement {
     pub x: f32
@@ -78,6 +78,7 @@ pub struct WindowPlacement {
     pub w: u32
     pub h: u32
     pub centered: bool
+    pub pixels: windows_host.WindowRect
 }
 
 /// Per-playback media controls state. `playback` mirrors the last real Player snapshot so the
@@ -355,13 +356,24 @@ pub fn place_window(prefs: music.Preferences, monitors: Vec<MonitorArea>) -> Opt
             let ly = monitor.frame_top.to_f32() + (prefs.window_y.to_f32() - monitor.frame_top.to_f32()) / scale
             let x = clamp_axis(lx, work_x, work_x + work_w - rw)
             let y = clamp_axis(ly, work_y, work_y + work_h - rh)
-            .Some(WindowPlacement { x, y, w: width, h: height, centered: false })
+            .Some(WindowPlacement { x, y, w: width, h: height, centered: false, pixels: pixel_rect(monitor, x, y, rw, rh) })
         }
         .None => {
             let x = work_x + (work_w - rw) / 2.0
             let y = work_y + (work_h - rh) / 2.0
-            .Some(WindowPlacement { x, y, w: width, h: height, centered: true })
+            .Some(WindowPlacement { x, y, w: width, h: height, centered: true, pixels: pixel_rect(monitor, x, y, rw, rh) })
         }
+    }
+}
+
+/// Logical coordinates count from the monitor's corner, which is itself in physical pixels.
+priv fn pixel_rect(monitor: MonitorArea, x: f32, y: f32, w: f32, h: f32) -> windows_host.WindowRect {
+    let scale = area_scale(monitor)
+    windows_host.WindowRect {
+        x: monitor.frame_left + std.f32.round((x - monitor.frame_left.to_f32()) * scale).to_i32()
+        y: monitor.frame_top + std.f32.round((y - monitor.frame_top.to_f32()) * scale).to_i32()
+        width: std.f32.round(w * scale).to_i32()
+        height: std.f32.round(h * scale).to_i32()
     }
 }
 
