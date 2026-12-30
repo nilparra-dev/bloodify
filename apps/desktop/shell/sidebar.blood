@@ -186,26 +186,25 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
     }
 }
 
+/// Strength of the shortcut beside Quick find until the pointer is over the field.
+const FIND_KEYS_REST: f32 = 0.7
+
 /// The way into the command palette: looks like a field and shows its shortcut.
 priv fn draw_find(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
     let id = v.scope_id().child("find")
-    let press = design.press_amount(mut v, "find", id, pal)
     let st = v.style(ui.Style {
-        bg: .Some(pal.card)
-        hover_bg: .Some(pal.raised)
-        pressed_bg: .Some(pal.raised)
-        border_w: pal.hair
-        border: .Some(pal.border)
+        bg: .Some(pal.groove)
+        hover_bg: .Some(ui.Color.over_srgb(pal.groove, pal.text, design.RAISED_HOVER))
+        pressed_bg: .Some(ui.Color.over_srgb(pal.groove, pal.text, design.RAISED_PRESSED))
         radius: design.RADIUS_LG
-        scale: 1.0 - design.PRESS_SINK * press
         focus_for: pal.focus_target(id)
     })
     let text_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let keys_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_faint) })
-    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X - design.BORDER_W, 0.0), style: st }) { mut v =>
+    let keys_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted), opacity: FIND_KEYS_REST, hover_opacity: .Some(1.0), inherit_hover: true })
+    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0), style: st }) { mut v =>
         v.on_click(desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
         v.describe_label(desktop.text.nav_find())
-        design.icon(mut v, "icon", .Search, design.IconSpec { size: design.ICON_SM, color: pal.text_faint })
+        design.icon(mut v, "icon", .Search, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
         v.text("text", desktop.text.nav_find(), text_st)
         v.space()
         v.text("keys", desktop.text.nav_find_keys(), keys_st)

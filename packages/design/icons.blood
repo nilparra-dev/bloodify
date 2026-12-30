@@ -104,7 +104,7 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
             poly(mut c, s, st, [pt(s, 17.0, 10.0), pt(s, 21.0, 13.0), pt(s, 17.0, 16.0), pt(s, 17.0, 10.0)])
         }
         .Heart => heart_outline(mut c, s, st)
-        .HeartFilled => heart_filled(mut c, s, ink)
+        .HeartFilled => heart_filled(mut c, s, st)
         .Playlist => {
             seg(mut c, s, st, 4.0, 6.0, 15.0, 6.0)
             seg(mut c, s, st, 4.0, 12.0, 15.0, 12.0)
@@ -274,41 +274,54 @@ priv fn note(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, hx: f32, h
     seg(mut c, s, dot, hx - 1.0, hy, hx + 1.0, hy)
 }
 
-priv fn heart_outline(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
-    let bottom = pt(s, 12.0, 20.2)
-    let left_low = pt(s, 3.2, 9.0)
-    let left_top = pt(s, 7.7, 4.2)
-    let cleft = pt(s, 12.0, 7.2)
-    let right_top = pt(s, 16.3, 4.2)
-    let right_low = pt(s, 20.8, 9.0)
-    c.cubic_bezier(bottom, pt(s, 8.4, 17.2), pt(s, 3.2, 13.2), left_low, st)
-    c.cubic_bezier(left_low, pt(s, 3.2, 5.8), pt(s, 5.6, 4.2), left_top, st)
-    c.cubic_bezier(left_top, pt(s, 9.6, 4.2), pt(s, 11.1, 5.4), cleft, st)
-    c.cubic_bezier(cleft, pt(s, 12.9, 5.4), pt(s, 14.4, 4.2), right_top, st)
-    c.cubic_bezier(right_top, pt(s, 18.4, 4.2), pt(s, 20.8, 5.8), right_low, st)
-    c.cubic_bezier(right_low, pt(s, 20.8, 13.2), pt(s, 15.6, 17.2), bottom, st)
+/// The heart as six joined cubic curves: a start point, then two controls and an end for each.
+/// The outline and the filled heart share it, so saving a song never changes the shape.
+priv fn heart_path() -> [ui.canvas.Pt; 19] {
+    [
+        ui.canvas.Pt.new(12.0, 20.2),
+        ui.canvas.Pt.new(8.4, 17.2), ui.canvas.Pt.new(3.2, 13.2), ui.canvas.Pt.new(3.2, 9.0),
+        ui.canvas.Pt.new(3.2, 5.8), ui.canvas.Pt.new(5.6, 4.2), ui.canvas.Pt.new(7.7, 4.2),
+        ui.canvas.Pt.new(9.6, 4.2), ui.canvas.Pt.new(11.1, 5.4), ui.canvas.Pt.new(12.0, 7.2),
+        ui.canvas.Pt.new(12.9, 5.4), ui.canvas.Pt.new(14.4, 4.2), ui.canvas.Pt.new(16.3, 4.2),
+        ui.canvas.Pt.new(18.4, 4.2), ui.canvas.Pt.new(20.8, 5.8), ui.canvas.Pt.new(20.8, 9.0),
+        ui.canvas.Pt.new(20.8, 13.2), ui.canvas.Pt.new(15.6, 17.2), ui.canvas.Pt.new(12.0, 20.2),
+    ]
 }
 
-priv fn heart_filled(mut c: ui.canvas.Ctx, s: f32, ink: ui.Color) {
-    let outline: [ui.canvas.Pt; 24] = [
-        ui.canvas.Pt.new(12.0, 20.2), ui.canvas.Pt.new(9.6, 18.2), ui.canvas.Pt.new(7.2, 16.2), ui.canvas.Pt.new(5.2, 14.0),
-        ui.canvas.Pt.new(3.9, 12.0), ui.canvas.Pt.new(3.2, 10.0), ui.canvas.Pt.new(3.3, 8.2), ui.canvas.Pt.new(4.2, 6.5),
-        ui.canvas.Pt.new(5.8, 5.3), ui.canvas.Pt.new(7.8, 5.0), ui.canvas.Pt.new(9.5, 5.6), ui.canvas.Pt.new(10.9, 6.8),
-        ui.canvas.Pt.new(12.0, 8.4), ui.canvas.Pt.new(13.1, 6.8), ui.canvas.Pt.new(14.5, 5.6), ui.canvas.Pt.new(16.2, 5.0),
-        ui.canvas.Pt.new(18.2, 5.3), ui.canvas.Pt.new(19.8, 6.5), ui.canvas.Pt.new(20.7, 8.2), ui.canvas.Pt.new(20.8, 10.0),
-        ui.canvas.Pt.new(20.1, 12.0), ui.canvas.Pt.new(18.8, 14.0), ui.canvas.Pt.new(16.8, 16.2), ui.canvas.Pt.new(14.4, 18.2),
-    ]
-    let center = ui.canvas.Pt.new(12.0 * s, 10.8 * s)
-    let seam = ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND }
-    for i in 0..24u64 {
-        let a = pt(s, outline[i].x, outline[i].y)
-        let b_ix: u64 = (i + 1u64) % 24u64
-        let b = pt(s, outline[b_ix].x, outline[b_ix].y)
-        c.tri_solid(center, a, b, ink, 0u32)
-        // Each triangle fades at its own edges. Strokes over the seams keep the fill even.
-        c.line(center, a, seam)
-        c.line(a, b, seam)
+priv fn heart_outline(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
+    let p = heart_path()
+    for i in 0..6u64 {
+        let k = i * 3u64
+        c.cubic_bezier(pt(s, p[k].x, p[k].y), pt(s, p[k + 1u64].x, p[k + 1u64].y), pt(s, p[k + 2u64].x, p[k + 2u64].y), pt(s, p[k + 3u64].x, p[k + 3u64].y), st)
     }
+}
+
+/// The point at `t` of the cubic that starts at `p[k]`.
+priv fn heart_at(p: [ui.canvas.Pt; 19], k: u64, t: f32, s: f32) -> ui.canvas.Pt {
+    let u = 1.0 - t
+    let a = u * u * u
+    let b = 3.0 * u * u * t
+    let d = 3.0 * u * t * t
+    let e = t * t * t
+    pt(s,
+        a * p[k].x + b * p[k + 1u64].x + d * p[k + 2u64].x + e * p[k + 3u64].x,
+        a * p[k].y + b * p[k + 1u64].y + d * p[k + 2u64].y + e * p[k + 3u64].y)
+}
+
+priv fn heart_filled(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle) {
+    let p = heart_path()
+    let center = pt(s, 12.0, 10.8)
+    let seam = ui.canvas.StrokeStyle { width: 1.0, ink: st.ink, caps: ui.CAP_ROUND }
+    for i in 0..6u64 {
+        for step in 0..4u64 {
+            let a = heart_at(p, i * 3u64, step.to_f32() * 0.25, s)
+            let b = heart_at(p, i * 3u64, (step + 1u64).to_f32() * 0.25, s)
+            c.tri_solid(center, a, b, st.ink, 0u32)
+            // Each triangle fades at its own edges. Strokes over the seams keep the fill even.
+            c.line(center, a, seam)
+        }
+    }
+    heart_outline(mut c, s, st)
 }
 
 /// Draws one icon. A non-empty `spec.label` exposes it as an image with that name; otherwise it

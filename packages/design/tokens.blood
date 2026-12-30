@@ -19,11 +19,9 @@ pub struct Palette {
     pub selected: ui.Color
     /// Pressed and nested surfaces.
     pub raised_strong: ui.Color
-    /// Track of a segmented control and the plate under the picked segment.
+    /// Fill of a search field and track of a segmented control, and the plate under the picked segment.
     pub groove: ui.Color
     pub plate: ui.Color
-    /// Edge of a search field at rest: none in dark, a hairline in light, where its fill is white.
-    pub search_edge: ui.Color
     /// Empty part of a slider and a switch that is off.
     pub track: ui.Color
     /// Titles and main text.
@@ -38,6 +36,10 @@ pub struct Palette {
     pub border_strong: ui.Color
     /// Hover fill: white at 6% in dark, black at 4% in light.
     pub hover: ui.Color
+    /// Held fill of a button without a surface: white at 12% in dark, black at 9% in light.
+    pub pressed: ui.Color
+    /// Edge of a raised button: white at 20% in dark, black at 16% in light.
+    pub button_edge: ui.Color
     /// Play button, progress and switches. Blood red.
     pub accent: ui.Color
     /// Playing song and active icons; the red safe for small text on `panel`.
@@ -84,7 +86,6 @@ pub fn dark() -> Palette {
         raised_strong: ui.Color.srgb(0x2eu8, 0x2eu8, 0x2eu8, 1.0)
         groove: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
         plate: ui.Color.srgb(0x12u8, 0x12u8, 0x12u8, 1.0)
-        search_edge: ui.Color.clear()
         track: ui.Color.srgb(0x3au8, 0x3au8, 0x3au8, 1.0)
         text: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
         text_muted: ui.Color.srgb(0xaeu8, 0xaeu8, 0xaeu8, 1.0)
@@ -92,6 +93,8 @@ pub fn dark() -> Palette {
         border: ui.Color.over_srgb(panel, white, 0.08)
         border_strong: ui.Color.over_srgb(panel, white, 0.14)
         hover: veil(panel, white, 0.06)
+        pressed: veil(panel, white, 0.12)
+        button_edge: ui.Color.over_srgb(panel, white, 0.20)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xffu8, 0x40u8, 0x57u8, 1.0)
         scrim: veil(white, black, 0.55)
@@ -113,7 +116,6 @@ pub fn light() -> Palette {
         raised_strong: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
         groove: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
         plate: panel
-        search_edge: ui.Color.over_srgb(panel, black, 0.14)
         track: ui.Color.srgb(0xdbu8, 0xdbu8, 0xdbu8, 1.0)
         text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
         text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
@@ -122,6 +124,8 @@ pub fn light() -> Palette {
         border: ui.Color.over_srgb(panel, black, 0.08)
         border_strong: ui.Color.over_srgb(panel, black, 0.14)
         hover: veil(panel, black, 0.04)
+        pressed: veil(panel, black, 0.09)
+        button_edge: ui.Color.over_srgb(panel, black, 0.16)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xc5u8, 0x1au8, 0x33u8, 1.0)
         scrim: veil(white, black, 0.55)
@@ -386,13 +390,19 @@ pub const LOGO_ROUND: f32 = 0.2
 
 /// Room layouts leave for an edge. Edges themselves are drawn [`Palette.hair`] wide.
 pub const BORDER_W: f32 = 1.0
-/// Mix of the text ink over the panel for a disabled icon button.
-pub const DISABLED_INK: f32 = 0.30
-/// Whole-control opacity while disabled.
+/// Mix of the text ink over the surface of a disabled button.
+pub const DISABLED_INK: f32 = 0.36
+/// Accent left in a disabled primary button, and white left in its label.
+pub const DISABLED_FILL: f32 = 0.45
+pub const DISABLED_ON_ACCENT: f32 = 0.70
+/// Whole-control opacity while disabled, for controls other than buttons.
 pub const DISABLED_OPACITY: f32 = 0.45
-/// How far a hover or press shifts a solid fill toward white or black.
-pub const HOVER_ALPHA: f32 = 0.06
-pub const PRESSED_ALPHA: f32 = 0.18
+/// How far a hover or press darkens the accent fill.
+pub const HOVER_ALPHA: f32 = 0.10
+pub const PRESSED_ALPHA: f32 = 0.22
+/// How far a hover or press shifts a raised button towards the text ink.
+pub const RAISED_HOVER: f32 = 0.05
+pub const RAISED_PRESSED: f32 = 0.11
 /// Light at the top edge of an accent surface, fading to nothing at the bottom.
 pub const SHEEN_ALPHA: f32 = 0.16
 
@@ -401,7 +411,13 @@ pub const BUTTON_H_XS: f32 = 24.0 * TEXT_SCALE
 pub const BUTTON_H_SM: f32 = 28.0 * TEXT_SCALE
 pub const BUTTON_H_MD: f32 = 32.0 * TEXT_SCALE
 pub const BUTTON_H_LG: f32 = 36.0 * TEXT_SCALE
-pub const BUTTON_PAD_X: f32 = 12.0
+pub const BUTTON_PAD_XS: f32 = 9.0
+pub const BUTTON_PAD_SM: f32 = 11.0
+pub const BUTTON_PAD_MD: f32 = 13.0
+pub const BUTTON_PAD_LG: f32 = 15.0
+/// Gap between a button's icon and label, and the padding taken off the icon side.
+pub const BUTTON_ICON_GAP: f32 = 6.0
+pub const BUTTON_ICON_TRIM: f32 = 2.0
 /// Height of the box a control's label is drawn in. `ui` centres single-line text only in boxes
 /// up to 2.2 times the type size and pins it to the top of taller ones.
 pub const LABEL_BOX_H: f32 = 20.0 * TEXT_SCALE
@@ -421,6 +437,9 @@ pub const FIELD_H: f32 = 32.0 * TEXT_SCALE
 pub const FIELD_PAD_X: f32 = 10.0
 /// Height of the line inside a field. `ui` draws the caret and the selection exactly this tall.
 pub const FIELD_LINE_H: f32 = 18.0 * TEXT_SCALE
+/// Height and side padding of the search line that heads a panel of results.
+pub const SEARCH_LINE_H: f32 = 44.0 * TEXT_SCALE
+pub const SEARCH_LINE_PAD_X: f32 = 18.0
 /// Mix of the text ink into the edge of the field being edited.
 pub const FIELD_FOCUS_ALPHA: f32 = 0.30
 
