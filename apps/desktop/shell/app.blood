@@ -34,8 +34,8 @@ pub struct App {
     pub media: MediaSync
     pub tray: TraySync
     pub placement: WindowSync
-    /// Set by the geometry timer and first visible turn; the launcher reads the window rectangle
-    /// only when it is set, so a resting or hidden window does not poll the host every turn.
+    /// Set by the first turn, the geometry timer, a resize and visible pump ticks; the launcher
+    /// reads the window rectangle only when it is set, so a hidden window does not poll the host.
     pub geometry_due: bool
     pub home: desktop.home.State
     pub library: desktop.library.State
@@ -285,6 +285,9 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             }
             if updates_tick_due(s) {
                 cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))
+            }
+            if s.placement.visible {
+                s.geometry_due = true
             }
         }
         .Resized(info) => {
@@ -962,7 +965,8 @@ pub fn launch(live: bool) -> u8
 ///    answer is pumped by the 16 ms pump timer so the second frame shows the sidebar and page.
 /// 6. While the window is hidden to the tray, its 250 ms pump still drains playback, media and tray
 ///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
-///    uploads wait until the window is visible again.
+///    uploads wait until the window is visible again. While visible, geometry is read on the
+///    first turn, on resize, on the geometry timer and on pump ticks.
 pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
     let claimed = false
