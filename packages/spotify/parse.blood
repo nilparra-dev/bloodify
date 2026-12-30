@@ -370,6 +370,7 @@ priv fn parse_account_info(bytes: [u8]) -> Result<AccountInfo, music.Problem> {
     }
     let mut_id = j_str(c, "account_id")
     if mut_id.len() == 0u64 { mut_id = j_str(c, "id") }
+    if mut_id.len() == 0u64 { return .Err(music.Problem.Unexpected { detail: "profile response missing account id" }) }
     let mut_name = j_str(c, "display_name")
     if mut_name.len() == 0u64 { mut_name = mut_id.clone() }
     .Ok(AccountInfo { account_id: mut_id, display_name: mut_name })

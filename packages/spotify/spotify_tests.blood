@@ -193,6 +193,13 @@ test "token responses rotate refresh tokens, default expiry and reject damaged r
     let damaged = "{\"access_token\":"
     let damaged_bytes = bytes_of_str(damaged)
     assert parse_stored_tokens(damaged_bytes.view_of()) is .None
+    let empty_profile = bytes_of_str("{\"display_name\":\"No Id\"}")
+    assert parse_account_info(empty_profile.view_of()) is .Err(.Unexpected { .. })
+    let profile = bytes_of_str("{\"id\":\"acct\",\"display_name\":\"Listener\"}")
+    match parse_account_info(profile.view_of()) {
+        .Ok(info) => assert info.account_id == "acct" && info.display_name == "Listener"
+        .Err(_) => assert false
+    }
     let fresh = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 200_000u64, account_id: "", display_name: "" }
     assert token_fresh(fresh, 100_000u64)
     assert !token_fresh(fresh, 150_000u64)
