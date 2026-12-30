@@ -52,6 +52,8 @@ test "queue panel renders current, previous and upcoming rows with the shared-li
         assert scene.a11y.speak(list.child("row_current").child("meta").child("title")).contains(current_name)
         assert scene.a11y.speak(list.child("row_prev_0").child("meta").child("title")).contains(previous_name)
         assert scene.a11y.speak(list.child("row_next_0").child("meta").child("title")).contains(spoken_title(upcoming_name))
+        // Display-only rows still expose their full title and artist as the row's name.
+        assert scene.a11y.speak(list.child("row_current")).contains(spoken_title(current_name))
         let note = panel.child("queue_note").child("note")
         assert scene.a11y.speak(note).contains(desktop.text.queue_shared_note())
     }
