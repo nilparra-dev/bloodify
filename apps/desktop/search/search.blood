@@ -1,35 +1,720 @@
-/// Search: songs, albums, artists and playlists, ten at a time. An empty state until the
-/// search field and results are drawn here.
+/// Search: songs, albums, artists and playlists, ten at a time. Typing waits for a short pause,
+/// cancels the previous request and ignores answers from older queries. Each kind loads more on
+/// demand from its own next cursor.
 namespace desktop.search
 
-/// Search's state.
+/// Pause after the last keystroke before a search is sent.
+pub const DEBOUNCE_MS: i64 = 280
+
+/// Extra rows the virtual list realizes above and below the viewport, in points.
+pub const LIST_OVERSCAN: f32 = 96.0
+
+/// Most artwork URLs asked for at once. Old entries are dropped when a new query starts.
+pub const MAX_ARTWORK: u64 = 64
+
+const ART_WANT_PX: u64 = 64
+const HEADER_ROW_H: f32 = 32.0
+const MORE_ROW_H: f32 = 40.0
+const KIND_COL_W: f32 = 72.0
+const ROW_EXTRA_W: f32 = 162.0
+
+/// The four result kinds, in the order they are shown.
 @derive(Copy, Eq, Show)
-pub struct State {}
+pub enum Kind {
+    Tracks
+    Albums
+    Artists
+    Playlists
+}
+
+/// The four states of the page. An empty query and a query with no matches are both `Empty`;
+/// the query text picks the sentence.
+@derive(Eq, Show)
+pub enum LoadState {
+    Loading
+    Ready
+    Empty
+    Failed { problem: music.Problem }
+}
+
+/// One row of the flattened result list.
+@derive(Copy, Eq, Show)
+pub enum Row {
+    Header(Kind)
+    Track(u64)
+    Album(u64)
+    Artist(u64)
+    Playlist(u64)
+    LoadMore(Kind)
+    LoadingMore(Kind)
+}
+
+/// One artwork URL requested from the `ArtworkStore`. `request` stays set until the answer
+/// arrives, and `image` is filled when the shell delivers the uploaded image.
+pub struct ArtEntry {
+    pub url: str
+    pub request: Option<music.RequestId> = .None
+    pub image: Option<ui.ImageId> = .None
+}
+
+/// Search's state.
+pub struct State {
+    pub status: LoadState
+    pub owner: music.OwnerId
+    pub query: str
+    pub generation: u64
+    pub search_request: Option<music.RequestId>
+    pub search_gen: u64
+    pub tracks: Vec<music.Track>
+    pub albums: Vec<music.Album>
+    pub artists: Vec<music.Artist>
+    pub playlists: Vec<music.Playlist>
+    pub tracks_next: Option<music.PageCursor>
+    pub albums_next: Option<music.PageCursor>
+    pub artists_next: Option<music.PageCursor>
+    pub playlists_next: Option<music.PageCursor>
+    pub more_request: Option<music.RequestId>
+    pub more_kind: Option<Kind>
+    pub more_gen: u64
+    pub rows: Vec<Row>
+    pub list: ui.VList
+    pub view_h: f32
+    pub art: Vec<ArtEntry>
+}
 
 /// Search's messages.
 @derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
-    Reload
+    Typed(str)
+    Debounced(u64)
+    Retry
+    Scrolled(f32)
+    LoadMore(Kind)
+    ArtRequest { url: str, request: music.RequestId }
+    ArtReady { url: str, image: ui.ImageId }
 }
 
 pub fn State.new() -> State {
-    State {}
+    State {
+        status: .Empty
+        owner: music.new_owner()
+        query: ""
+        generation: 0u64
+        search_request: .None
+        search_gen: 0u64
+        tracks: []
+        albums: []
+        artists: []
+        playlists: []
+        tracks_next: .None
+        albums_next: .None
+        artists_next: .None
+        playlists_next: .None
+        more_request: .None
+        more_kind: .None
+        more_gen: 0u64
+        rows: []
+        list: empty_list(400.0)
+        view_h: 400.0
+        art: []
+    }
+}
+
+/// The node id of the search field, so opening the page can move keyboard focus there.
+pub fn field_id() -> ui.Id {
+    ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+        .child("search").child("search_header").child("field")
 }
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = state
-    desktop.shell.draw_empty_page("search", desktop.text.nav_search(), desktop.text.search_empty_title(), desktop.text.search_empty_body(), pal, screen, mut v)
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let inner_w = desktop.shell.panel_inner_w(screen.win_w)
+    let title_w = 140.0
+
+    v.col("search", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("search_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            v.text_box("title", desktop.text.nav_search(), .Fixed { pt: title_w }, .Hug, title_style)
+            design.text_field(mut v, "field", desktop.text.search_query_label(), state.query, pal, false, |move text| desktop.Msg.Search(Msg.Typed(text)))
+        }
+        match state.status {
+            .Loading => draw_skeleton(pal, mut v),
+            .Empty => {
+                let typed = state.query.trim().len() > 0u64
+                let heading = if typed { desktop.text.search_no_results_title(state.query.trim()) } else { desktop.text.search_empty_title() }
+                let body = if typed { desktop.text.search_no_results_body() } else { desktop.text.search_empty_body() }
+                design.empty_state(
+                    mut v,
+                    "search_empty",
+                    design.EmptyState { icon: .Some(.Search), title: heading, body },
+                    pal,
+                    .None,
+                )
+            }
+            .Failed { problem } => {
+                design.error_state(
+                    mut v,
+                    "search_failed",
+                    design.ErrorState { title: desktop.text.search_failed_title(), body: desktop.text.problem_line(problem), retry_label: desktop.text.search_retry() },
+                    pal,
+                    .Some(desktop.Msg.Search(Msg.Retry)),
+                )
+            }
+            .Ready => {
+                let at = state.list.shown()
+                let rows_open = v.open_list("results", ui.Box { w: .Fill, h: .Fill }, at)
+                for i in at.first..at.end {
+                    if i < state.rows.len() {
+                        draw_row(state, state.rows[i], i, inner_w, pal, mut v)
+                    }
+                }
+                v.end(move rows_open)
+                v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+                    .Wheel { dy, .. } => ui.Reply.Send(desktop.Msg.Search(Msg.Scrolled(dy)))
+                    _ => ui.Reply.Pass
+                } })
+            }
+        }
+    }
 }
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut _state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
-    let _ = ctx
-    let _ = cmds
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Catalog } {
     match msg {
-        .Page(_) => {}
-        .Reload => {}
+        .Page(page) => match page {
+            .Entered { owner, route } => match route {
+                .Search => {
+                    reset_page(mut state, owner, ctx)
+                    cmds.focus(field_id())
+                    desktop.shell.Outcome.none()
+                }
+                _ => desktop.shell.Outcome.none()
+            }
+            .Left => {
+                cancel_own(mut state)
+                let owner = state.owner
+                reset_page(mut state, owner, ctx)
+                desktop.shell.Outcome.none()
+            }
+            .Resized => {
+                resize(mut state, ctx)
+                desktop.shell.Outcome.none()
+            }
+            .Answer(answer) => match answer {
+                .Catalog(ev) => receive(mut state, move ev, mut cmds),
+                _ => desktop.shell.Outcome.none()
+            }
+            .Image(ready) => {
+                apply_image(mut state, ready)
+                desktop.shell.Outcome.none()
+            }
+        }
+        .Typed(text) => typed(mut state, move text, mut cmds),
+        .Debounced(gen) => debounced(mut state, gen),
+        .Retry => retry(mut state),
+        .Scrolled(dy) => {
+            let _ = state.list.scroll_by(dy)
+            desktop.shell.Outcome.none()
+        }
+        .LoadMore(kind) => load_more(mut state, kind),
+        .ArtRequest { url, request } => {
+            for entry in mut state.art {
+                if entry.url == url && entry.image is .None && entry.request is .None {
+                    entry.request = .Some(request)
+                }
+            }
+            desktop.shell.Outcome.none()
+        }
+        .ArtReady { url, image } => {
+            for entry in mut state.art {
+                if entry.url == url { entry.image = .Some(image) }
+            }
+            desktop.shell.Outcome.none()
+        }
+    }
+}
+
+priv fn empty_list(view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    ui.VList.from(0u64, 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv fn row_height(row: Row) -> f32 {
+    match row {
+        .Header(_) => HEADER_ROW_H
+        .Track(_) | .Album(_) | .Artist(_) | .Playlist(_) => design.SONG_ROW_H
+        .LoadMore(_) | .LoadingMore(_) => MORE_ROW_H
+    }
+}
+
+priv fn build_list(rows: Vec<Row>, view_h: f32) -> ui.VList {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for row in rows {
+        heights.push(ui.engine.units(row_height(row)))
+        heads.push(row is .Header(_))
+    }
+    ui.VList.from(heights.len(), 0u64, heights, heads, view_h, LIST_OVERSCAN)
+}
+
+priv fn list_h(window_h: f32) -> f32 {
+    let h = desktop.shell.content_h(window_h) - design.PAGE_HEADER_H
+    if h < 0.0 { 0.0 } else { h }
+}
+
+priv fn cancel_own(mut state: State) needs { music.Catalog } {
+    match state.search_request {
+        .Some(req) => music.Catalog.cancel_request(req)
+        .None => {}
+    }
+    match state.more_request {
+        .Some(req) => music.Catalog.cancel_request(req)
+        .None => {}
+    }
+    state.search_request = .None
+    state.more_request = .None
+}
+
+priv fn clear_results(mut state: State) {
+    state.tracks.clear()
+    state.albums.clear()
+    state.artists.clear()
+    state.playlists.clear()
+    state.tracks_next = .None
+    state.albums_next = .None
+    state.artists_next = .None
+    state.playlists_next = .None
+    state.more_request = .None
+    state.more_kind = .None
+    state.more_gen = 0u64
+    state.art.clear()
+}
+
+priv fn reset_page(mut state: State, owner: music.OwnerId, ctx: desktop.shell.Ctx) {
+    state.generation += 1u64
+    state.owner = owner
+    state.query = ""
+    state.search_request = .None
+    state.search_gen = 0u64
+    state.more_request = .None
+    state.more_kind = .None
+    state.more_gen = 0u64
+    clear_results(mut state)
+    state.status = .Empty
+    state.view_h = list_h(ctx.window_h)
+    refresh(mut state, false)
+}
+
+priv fn resize(mut state: State, ctx: desktop.shell.Ctx) {
+    state.view_h = list_h(ctx.window_h)
+    refresh(mut state, true)
+}
+
+priv fn typed(mut state: State, move text: str, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Catalog } {
+    if text == state.query { return desktop.shell.Outcome.none() }
+    cancel_own(mut state)
+    state.query = text
+    state.generation += 1u64
+    clear_results(mut state)
+    let has_query = state.query.trim().len() > 0u64
+    state.status = if has_query { .Loading } else { .Empty }
+    refresh(mut state, false)
+    if has_query {
+        cmds.after(std.time.millis(DEBOUNCE_MS), desktop.Msg.Search(Msg.Debounced(state.generation)))
     }
     desktop.shell.Outcome.none()
+}
+
+priv fn debounced(mut state: State, gen: u64) -> desktop.shell.Outcome needs { music.Catalog } {
+    if gen != state.generation { return desktop.shell.Outcome.none() }
+    let query = state.query.trim().clone()
+    if query.len() == 0u64 { return desktop.shell.Outcome.none() }
+    start_first(mut state, query, gen)
+}
+
+priv fn retry(mut state: State) -> desktop.shell.Outcome needs { music.Catalog } {
+    let query = state.query.trim().clone()
+    if query.len() == 0u64 { return desktop.shell.Outcome.none() }
+    state.generation += 1u64
+    let gen = state.generation
+    cancel_own(mut state)
+    clear_results(mut state)
+    start_first(mut state, query, gen)
+}
+
+priv fn start_first(mut state: State, query: str, gen: u64) -> desktop.shell.Outcome needs { music.Catalog } {
+    cancel_own(mut state)
+    clear_results(mut state)
+    state.status = .Loading
+    refresh(mut state, false)
+    let req = music.Catalog.search(state.owner, query, music.PageCursor { offset: 0u64, limit: music.SEARCH_PAGE_SIZE })
+    state.search_request = .Some(req)
+    state.search_gen = gen
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn next_cursor(state: State, kind: Kind) -> Option<music.PageCursor> {
+    match kind {
+        .Tracks => state.tracks_next
+        .Albums => state.albums_next
+        .Artists => state.artists_next
+        .Playlists => state.playlists_next
+    }
+}
+
+priv fn load_more(mut state: State, kind: Kind) -> desktop.shell.Outcome needs { music.Catalog } {
+    if !(state.status is .Ready) { return desktop.shell.Outcome.none() }
+    if state.more_request is .Some(_) { return desktop.shell.Outcome.none() }
+    let cursor = match next_cursor(state, kind) {
+        .Some(c) => c
+        .None => return desktop.shell.Outcome.none()
+    }
+    let query = state.query.trim().clone()
+    if query.len() == 0u64 { return desktop.shell.Outcome.none() }
+    let req = music.Catalog.search(state.owner, query, cursor)
+    state.more_request = .Some(req)
+    state.more_kind = .Some(kind)
+    state.more_gen = state.generation
+    refresh(mut state, true)
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn receive(mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+    match ev {
+        .Search { request, outcome } => {
+            let first = state.search_request is .Some(active) && active == request
+            let more = state.more_request is .Some(active) && active == request
+            if first {
+                if state.search_gen != state.generation { return desktop.shell.Outcome.none() }
+                state.search_request = .None
+                match outcome {
+                    .Ok(results) => {
+                        apply_first(mut state, results, mut cmds)
+                        desktop.shell.Outcome.none()
+                    }
+                    .Err(problem) => {
+                        clear_results(mut state)
+                        state.status = .Failed { problem }
+                        refresh(mut state, false)
+                        desktop.shell.Outcome.none()
+                    }
+                }
+            } else if more {
+                if state.more_gen != state.generation { return desktop.shell.Outcome.none() }
+                let kind = match state.more_kind {
+                    .Some(k) => k
+                    .None => return desktop.shell.Outcome.none()
+                }
+                state.more_request = .None
+                state.more_kind = .None
+                match outcome {
+                    .Ok(results) => {
+                        apply_more(mut state, kind, results, mut cmds)
+                        desktop.shell.Outcome.none()
+                    }
+                    .Err(problem) => {
+                        state.status = .Failed { problem }
+                        refresh(mut state, false)
+                        desktop.shell.Outcome.none()
+                    }
+                }
+            } else {
+                desktop.shell.Outcome.none()
+            }
+        }
+        _ => desktop.shell.Outcome.none()
+    }
+}
+
+priv fn apply_first(mut state: State, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
+    let n: u64 = 0u64
+
+    state.tracks_next = results.tracks.next
+    state.albums_next = results.albums.next
+    state.artists_next = results.artists.next
+    state.playlists_next = results.playlists.next
+
+    for i in 0..results.tracks.items.len() {
+        let item = results.tracks.items[i].clone()
+        n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.tracks.push(item)
+    }
+    for i in 0..results.albums.items.len() {
+        let item = results.albums.items[i].clone()
+        n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.albums.push(item)
+    }
+    for i in 0..results.artists.items.len() {
+        let item = results.artists.items[i].clone()
+        n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.artists.push(item)
+    }
+    for i in 0..results.playlists.items.len() {
+        let item = results.playlists.items[i].clone()
+        n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.playlists.push(item)
+    }
+
+    let total = state.tracks.len() + state.albums.len() + state.artists.len() + state.playlists.len()
+    state.status = if total == 0u64 { .Empty } else { .Ready }
+    refresh(mut state, false)
+    let _ = n
+}
+
+priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
+    let n: u64 = 0u64
+    match kind {
+        .Tracks => {
+            for i in 0..results.tracks.items.len() {
+                let item = results.tracks.items[i].clone()
+                n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.tracks.push(item)
+            }
+            state.tracks_next = results.tracks.next
+        }
+        .Albums => {
+            for i in 0..results.albums.items.len() {
+                let item = results.albums.items[i].clone()
+                n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.albums.push(item)
+            }
+            state.albums_next = results.albums.next
+        }
+        .Artists => {
+            for i in 0..results.artists.items.len() {
+                let item = results.artists.items[i].clone()
+                n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.artists.push(item)
+            }
+            state.artists_next = results.artists.next
+        }
+        .Playlists => {
+            for i in 0..results.playlists.items.len() {
+                let item = results.playlists.items[i].clone()
+                n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.playlists.push(item)
+            }
+            state.playlists_next = results.playlists.next
+        }
+    }
+    let _ = n
+    state.status = .Ready
+    refresh(mut state, true)
+}
+
+priv fn refresh(mut state: State, keep_offset: bool) {
+    state.rows.clear()
+    if state.status is .Ready {
+        append_rows(mut state, Kind.Tracks)
+        append_rows(mut state, Kind.Albums)
+        append_rows(mut state, Kind.Artists)
+        append_rows(mut state, Kind.Playlists)
+    }
+    let offset = if keep_offset { state.list.offset() } else { 0i64 }
+    state.list = build_list(state.rows, state.view_h)
+    if keep_offset && offset > 0i64 {
+        let _ = state.list.scroll_to(offset)
+    }
+}
+
+priv fn append_rows(mut state: State, kind: Kind) {
+    let count = match kind {
+        .Tracks => state.tracks.len()
+        .Albums => state.albums.len()
+        .Artists => state.artists.len()
+        .Playlists => state.playlists.len()
+    }
+    if count == 0u64 { return }
+    state.rows.push(Row.Header(kind))
+    for i in 0..count {
+        state.rows.push(match kind {
+            .Tracks => Row.Track(i)
+            .Albums => Row.Album(i)
+            .Artists => Row.Artist(i)
+            .Playlists => Row.Playlist(i)
+        })
+    }
+    let has_next = match next_cursor(state, kind) {
+        .Some(_) => true
+        .None => false
+    }
+    if has_next {
+        let loading = state.more_request is .Some(_) && state.more_kind is .Some(active) && active == kind
+        if loading {
+            state.rows.push(Row.LoadingMore(kind))
+        } else {
+            state.rows.push(Row.LoadMore(kind))
+        }
+    }
+}
+
+priv fn artwork_url(art: music.Artwork) -> str {
+    match art.image_for(ART_WANT_PX) {
+        .Some(img) => img.url.clone()
+        .None => ""
+    }
+}
+
+priv fn request_art(mut state: State, url: str, mut cmds: ui.Cmds<desktop.Msg>) -> u64 {
+    if url.len() == 0u64 || state.art.len() >= MAX_ARTWORK { return 0u64 }
+    for entry in state.art {
+        if entry.url == url { return 0u64 }
+    }
+    let owned = url.clone()
+    state.art.push(ArtEntry { url: owned.clone(), request: .None, image: .None })
+    cmds.send(desktop.Msg.Palette(desktop.palette.Msg.HostArt(owned)))
+    1u64
+}
+
+priv fn apply_image(mut state: State, ready: desktop.shell.ImageReady) {
+    for entry in mut state.art {
+        if entry.request is .Some(active) && active == ready.request {
+            entry.image = .Some(ready.image)
+            entry.request = .None
+            return
+        }
+    }
+}
+
+priv fn image_key(state: State, url: str) -> Option<ui.ImageId> {
+    if url.len() == 0u64 { return .None }
+    for entry in state.art {
+        if entry.url == url { return entry.image }
+    }
+    .None
+}
+
+priv fn section_label(kind: Kind) -> str {
+    match kind {
+        .Tracks => desktop.text.search_section_songs()
+        .Albums => desktop.text.search_section_albums()
+        .Artists => desktop.text.search_section_artists()
+        .Playlists => desktop.text.search_section_playlists()
+    }
+}
+
+priv fn load_more_label(kind: Kind) -> str {
+    match kind {
+        .Tracks => desktop.text.search_load_more_songs()
+        .Albums => desktop.text.search_load_more_albums()
+        .Artists => desktop.text.search_load_more_artists()
+        .Playlists => desktop.text.search_load_more_playlists()
+    }
+}
+
+priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let row_w = 120.0
+    v.col("search_loading", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2, pad: ui.Insets.xy(design.PAGE_EDGE, design.SPACE_2) }) { mut v =>
+        for i in 0..7u64 {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SONG_ROW_GAP }) { mut v =>
+                design.skeleton(mut v, "art", .Fixed { pt: design.ARTWORK_ROW_SIZE }, .Fixed { pt: design.ARTWORK_ROW_SIZE }, design.RADIUS_SM, pal)
+                v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+                    design.skeleton(mut v, "title", .Fill, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+                    design.skeleton(mut v, "subtitle", .Fixed { pt: row_w }, .Fixed { pt: design.SKELETON_LINE_H }, design.SKELETON_RADIUS, pal)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    match row {
+        .Header(kind) => {
+            let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
+            v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: HEADER_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
+                v.text("label", section_label(kind), st)
+            }
+        }
+        .Track(index) => {
+            if index < state.tracks.len() {
+                let track = state.tracks[index]
+                let image = image_key(state, artwork_url(track.artwork))
+                let title_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 120.0 }
+                let playable = track.is_playable()
+                let on_play: Option<desktop.Msg> = if playable { .Some(desktop.Msg.Palette(desktop.palette.Msg.HostPlay(track.uri.clone()))) } else { .None }
+                let spec = design.SongRowSpec {
+                    title: track.name.clone()
+                    artist: track.artist_names.clone()
+                    duration: track.duration_text()
+                    show_artwork: true
+                    disabled: !playable
+                    artwork_image: image
+                    title_w
+                    artist_w: title_w
+                }
+                design.song_row_ix(mut v, ix, spec, pal, on_play)
+            }
+        }
+        .Album(index) => {
+            if index < state.albums.len() {
+                let item = state.albums[index]
+                let image = image_key(state, artwork_url(item.artwork))
+                draw_nav_row(ix, item.name, item.artist_names, desktop.text.palette_kind_album(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: item.uri.clone() })), mut v)
+            }
+        }
+        .Artist(index) => {
+            if index < state.artists.len() {
+                let item = state.artists[index]
+                let image = image_key(state, artwork_url(item.artwork))
+                draw_nav_row(ix, item.name, desktop.text.search_kind_artist(), desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: item.uri.clone() })), mut v)
+            }
+        }
+        .Playlist(index) => {
+            if index < state.playlists.len() {
+                let item = state.playlists[index]
+                let image = image_key(state, artwork_url(item.artwork))
+                let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.search_kind_playlist() }
+                draw_nav_row(ix, item.name, subtitle, desktop.text.palette_kind_playlist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: item.uri.clone() })), mut v)
+            }
+        }
+        .LoadMore(kind) => {
+            v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: MORE_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
+                design.button(mut v, "load_more", load_more_label(kind), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Search(Msg.LoadMore(kind)))
+            }
+        }
+        .LoadingMore(_kind) => {
+            let st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+            v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: MORE_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
+                v.text("loading_more", desktop.text.search_loading_more(), st)
+            }
+        }
+    }
+}
+
+priv fn draw_nav_row(ix: u64, title: str, subtitle: str, kind_label: str, image: Option<ui.ImageId>, inner_w: f32, pal: design.Palette, move msg: desktop.Msg, mut v: ui.View<desktop.Msg>) {
+    let id = v.scope_id().index(ix)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(pal.hover)
+        pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
+        radius: design.RADIUS_MD
+        pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
+        focus_for: id
+    })
+    let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
+    let kind_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+    let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
+    let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
+    let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted) })
+    let text_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 80.0 }
+    let label = "${title}, ${subtitle}"
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
+        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+            let fitted = design.fit_text(mut v, title, title_font, text_w)
+            v.text_box("title", fitted, .Fill, .Hug, title_st)
+            let fitted_sub = design.fit_text(mut v, subtitle, sub_font, text_w)
+            v.text_box("subtitle", fitted_sub, .Fill, .Hug, sub_st)
+        }
+        v.text_box("kind", kind_label, .Fixed { pt: KIND_COL_W }, .Hug, kind_st)
+    }
 }
