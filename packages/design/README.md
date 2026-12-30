@@ -92,7 +92,7 @@ design.button(mut v, "cancel", "Cancel", design.ButtonSpec { kind: .Ghost }, pal
 design.button(mut v, "delete", "Delete playlist", design.ButtonSpec { kind: .Secondary, disabled: true }, pal, .Dismiss)
 ```
 
-`ButtonSpec`: `kind` (`.Primary`, `.Secondary`, `.Ghost`, default `.Secondary`), `size` (`.Xs`, `.Sm`, `.Md`, `.Lg`, heights 24, 28, 32, 36 and side padding 9, 11, 13, 15), `icon` (`.None` or `.Some(Icon)`), `disabled` and `fill` (fills the parent width). Primary is the blood-red `accent` fill with `on_accent()` text. Use one primary button per view. Delete actions use `.Secondary` or `.Ghost`, name what they remove and offer undo or a confirmation.
+`ButtonSpec`: `kind` (`.Primary`, `.Secondary`, `.Ghost`, default `.Secondary`), `size` (`.Xs`, `.Sm`, `.Md`, `.Lg`, heights 24, 28, 32, 36 and side padding 9, 11, 13, 15), `icon` (`.None` or `.Some(Icon)`), `disabled` and `fill` (fills the parent width). Primary is the blood-red `accent` fill with `on_accent()` text. It runs from `SHEEN_ALPHA` white at the top to `SHADE_ALPHA` black at the bottom. Buttons side by side share one size, so keep the default `.Md` for buttons with text. Use one primary button per view. Delete actions use `.Secondary` or `.Ghost`, name what they remove and offer undo or a confirmation.
 
 ### icon_button
 

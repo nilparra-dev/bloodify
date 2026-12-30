@@ -153,7 +153,7 @@ priv fn draw_section_error(mut v: ui.View<desktop.Msg>, pal: design.Palette, fai
         v.text("title", title, title_st)
         v.text("body", desktop.text.problem_line(problem), body_st)
         v.row("retry_row", ui.Box { h: .Hug, justify: .Start }) { mut v =>
-            design.button(mut v, retry_key, desktop.text.action_try_again(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, move on_retry)
+            design.button(mut v, retry_key, desktop.text.action_try_again(), design.ButtonSpec { kind: .Secondary }, pal, move on_retry)
         }
     }
 }

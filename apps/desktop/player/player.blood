@@ -231,7 +231,7 @@ priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.
             })
             design.fitted_text_box(mut v, "setup_message", message, design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), center_w, .Fixed { pt: center_w }, msg_style)
             v.describe_label(message)
-            design.button(mut v, "setup_action", desktop.text.nav_setup(), design.ButtonSpec { kind: .Primary, size: .Sm }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
+            design.button(mut v, "setup_action", desktop.text.nav_setup(), design.ButtonSpec {}, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
         }
     }
 }
