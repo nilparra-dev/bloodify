@@ -624,6 +624,14 @@ priv fn run_install(
             return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the downloaded Soloist executable does not have a valid Spotify signature" })
         }
     }
+    if request is .Some(req) {
+        if is_cancelled(runtime, req.raw) {
+            fs_remove_quiet(w.paths.new_exe)
+            publish_setup(mut w, runtime, previous)
+            complete_command(runtime, req, command, .Err(busy_problem("cancelled")))
+            return .Cancelled
+        }
+    }
     // Swap only now that the new executable is complete, verified and ready.
     let had_old: bool = fs_exists(w.paths.exe)
     if had_old {
