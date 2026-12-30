@@ -92,6 +92,14 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 
 Bloodify is released under the [MIT licence](LICENSE). Bundled fonts and adapted third-party code keep their own licences in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+## Code signing policy
+
+Free code signing is provided by [SignPath.io](https://about.signpath.io/), with a certificate from [SignPath Foundation](https://signpath.org/).
+
+- Committers and reviewers: [Nil Parra](https://github.com/nilparra-dev).
+- Approvers: [Nil Parra](https://github.com/nilparra-dev).
+- Releases are built from this repository by its GitHub Actions workflow. Only those installers are submitted for signing, and each signing request needs manual approval.
+
 ## Development
 
 Prerequisites:
