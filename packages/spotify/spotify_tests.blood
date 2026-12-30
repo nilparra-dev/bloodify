@@ -1,0 +1,565 @@
+/// Tests for PKCE helpers, defensive parsing, HTTP mapping, duplicate joins, cancellation and
+/// the live layer over a scripted fake Http service.
+namespace spotify
+
+priv struct TestReply {
+    status: u16
+    body: str
+    headers: Vec<music.HttpHeader>
+    problem: Option<music.Problem>
+}
+
+priv struct TestHttpState {
+    replies: std.VecDeque<TestReply>
+    requests: Vec<music.HttpRequest>
+}
+
+priv fn test_reply(status: u16, body: str) -> TestReply {
+    TestReply { status, body: body.clone(), headers: [], problem: .None }
+}
+
+priv fn test_fail(problem: music.Problem) -> TestReply {
+    TestReply { status: 0u16, body: "", headers: [], problem: .Some(problem.clone()) }
+}
+
+priv layer TestHttp(state: std.sync.Shared<std.sync.Mutex<TestHttpState>>): music.Http {
+    fn send(owner: music.OwnerId, request: music.HttpRequest, move sink: std.sync.Sink<music.HttpEvent>) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.HttpResponse, music.Problem> = std.sync.Shared.with_mutex<TestHttpState, Result<music.HttpResponse, music.Problem>>(state, |mut st: TestHttpState| -> Result<music.HttpResponse, music.Problem> {
+            st.requests.push(request.clone())
+            match st.replies.pop_front() {
+                .Some(reply) => match reply.problem {
+                    .Some(p) => .Err(p)
+                    .None => .Ok(music.HttpResponse {
+                        status: reply.status
+                        headers: reply.headers.clone()
+                        body: std.bytes.of_str(reply.body)
+                    })
+                }
+                .None => .Err(music.Problem.Unexpected { detail: "no scripted reply" })
+            }
+        })
+        let ev = music.HttpEvent { request: req, outcome }
+        let _ = sink.try_send(ev)
+        std.sync.Sink.release(move sink)
+        req
+    }
+
+    fn cancel(id: music.RequestId) {
+        let _ = id
+    }
+}
+
+priv fn script(state: std.sync.Shared<std.sync.Mutex<TestHttpState>>, reply: TestReply) {
+    std.sync.Shared.with_mutex<TestHttpState, ()>(state, |mut st: TestHttpState| {
+        st.replies.push_back(reply.clone())
+    })
+}
+
+priv fn request_count(state: std.sync.Shared<std.sync.Mutex<TestHttpState>>) -> u64 {
+    std.sync.Shared.with_mutex<TestHttpState, u64>(state, |mut st: TestHttpState| -> u64 { st.requests.len() })
+}
+
+priv fn test_request_at(state: std.sync.Shared<std.sync.Mutex<TestHttpState>>, index: u64) -> music.HttpRequest {
+    std.sync.Shared.with_mutex<TestHttpState, music.HttpRequest>(state, |mut st: TestHttpState| -> music.HttpRequest {
+        st.requests[index].clone()
+    })
+}
+
+priv fn test_spin_catalog(target: u64) -> Vec<music.CatalogEvent> needs { music.Catalog } {
+    let out: Vec<music.CatalogEvent> = []
+    let rounds = 0u64
+    while rounds < 2_000_000u64 && out.len() < target {
+        let got = music.Catalog.poll(32u64)
+        for ev in move got { out.push(ev) }
+        rounds += 1u64
+    }
+    out
+}
+
+priv fn test_spin_account(target: u64) -> Vec<music.AccountEvent> needs { music.Account } {
+    let out: Vec<music.AccountEvent> = []
+    let rounds = 0u64
+    while rounds < 2_000_000u64 && out.len() < target {
+        let got = music.Account.poll(32u64)
+        for ev in move got { out.push(ev) }
+        rounds += 1u64
+    }
+    out
+}
+
+priv fn test_stored_secret() -> Option<StoredTokens> needs { music.Secrets } {
+    let read: Result<Option<str>, music.Problem> = music.Secrets.read(music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
+    match read {
+        .Ok(.Some(secret)) => {
+            let raw = bytes_of_str(secret)
+            parse_stored_tokens(raw.view_of())
+        }
+        .Ok(.None) => .None
+        .Err(_) => .None
+    }
+}
+
+priv fn test_has_value(xs: Vec<str>, want: str) -> bool {
+    for x in xs {
+        if x == want { return true }
+    }
+    false
+}
+
+test "PKCE helpers build an authorize URL with the minimal scopes" {
+    let entropy = Vec.filled<u8>(64u64, 7u8)
+    let verifier = verifier_from_entropy(entropy.view_of())
+    assert verifier.len() == 86u64
+    assert !verifier.contains("=") && !verifier.contains("+") && !verifier.contains("/")
+    let state_entropy = Vec.filled<u8>(32u64, 9u8)
+    let state_value = state_from_entropy(state_entropy.view_of())
+    assert state_value.len() == 43u64
+    let digest: [u8; 32] = [7u8; 32]
+    let challenge = challenge_from_digest(digest)
+    assert challenge.len() == 43u64
+    let redirect = redirect_uri_for_port(8989u16)
+    assert redirect == "http://127.0.0.1:8989/callback"
+    let client = "0123456789abcdef0123456789abcdef"
+    let url = build_authorize_url(client, redirect, challenge, state_value)
+    assert url.starts_with(music.product.SPOTIFY_AUTHORIZE_URL)
+    assert url.contains("response_type=code")
+    assert url.contains("client_id=${client}")
+    assert url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Fcallback")
+    assert !url.contains("localhost")
+    assert url.contains("code_challenge_method=S256")
+    assert url.contains("code_challenge=${challenge}")
+    assert url.contains("state=${state_value}")
+    assert url.contains("scope=")
+    assert OAUTH_SCOPES == "playlist-read-private playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify user-read-recently-played"
+    let exchange = token_exchange_body("the-code", redirect, client, verifier)
+    assert exchange.contains("grant_type=authorization_code")
+    assert exchange.contains("code=the-code")
+    assert exchange.contains("code_verifier=${verifier}")
+    let refresh = token_refresh_body("refresh-token", client)
+    assert refresh.contains("grant_type=refresh_token")
+    assert refresh.contains("refresh_token=refresh-token")
+    assert refresh.contains("client_id=${client}")
+    let refresh_no_client = token_refresh_body("refresh-token", "")
+    assert !refresh_no_client.contains("client_id=")
+}
+
+test "token responses rotate refresh tokens, default expiry and reject damaged records" {
+    let rotated_raw = bytes_of_str("{\"access_token\":\"access-a\",\"refresh_token\":\"refresh-b\",\"expires_in\":7200,\"scope\":\"x y\"}")
+    match parse_token_grant(rotated_raw.view_of()) {
+        .Ok(g) => {
+            assert g.access_token == "access-a"
+            assert g.refresh_token == "refresh-b"
+            assert g.expires_in_s == 7200u64
+            assert g.scope == "x y"
+        }
+        .Err(_) => assert false
+    }
+    let plain_raw = bytes_of_str("{\"access_token\":\"access-a\"}")
+    match parse_token_grant(plain_raw.view_of()) {
+        .Ok(g) => {
+            assert g.refresh_token == ""
+            assert g.expires_in_s == 3600u64
+        }
+        .Err(_) => assert false
+    }
+    let missing = bytes_of_str("{\"error\":\"invalid_grant\"}")
+    match parse_token_grant(missing.view_of()) {
+        .Ok(_) => assert false
+        .Err(p) => assert p is .Unexpected { .. }
+    }
+    assert is_invalid_grant(missing.view_of())
+    let other_error = bytes_of_str("{\"error\":\"invalid_client\"}")
+    assert !is_invalid_grant(other_error.view_of())
+    let record = StoredTokens {
+        access_token: "access-q\"uote"
+        refresh_token: "refresh-ü"
+        expires_at_ms: 123456789u64
+        account_id: "acct"
+        display_name: "Ana \"A\" Sínger"
+    }
+    let encoded = encode_stored_tokens(record)
+    let encoded_bytes = bytes_of_str(encoded)
+    match parse_stored_tokens(encoded_bytes.view_of()) {
+        .Some(t) => {
+            assert t.access_token == "access-q\"uote"
+            assert t.refresh_token == "refresh-ü"
+            assert t.expires_at_ms == 123456789u64
+            assert t.account_id == "acct"
+            assert t.display_name == "Ana \"A\" Sínger"
+        }
+        .None => assert false
+    }
+    let damaged = "{\"access_token\":"
+    let damaged_bytes = bytes_of_str(damaged)
+    assert parse_stored_tokens(damaged_bytes.view_of()) is .None
+    let fresh = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 200_000u64, account_id: "", display_name: "" }
+    assert token_fresh(fresh, 100_000u64)
+    assert !token_fresh(fresh, 150_000u64)
+    let expired = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 90_000u64, account_id: "", display_name: "" }
+    assert !token_fresh(expired, 100_000u64)
+    let no_access = StoredTokens { access_token: "", refresh_token: "r", expires_at_ms: 900_000u64, account_id: "", display_name: "" }
+    assert !token_fresh(no_access, 100_000u64)
+}
+
+test "catalog parsing tolerates missing fields, nulls, local tracks and page caps" {
+    let playlist_items = bytes_of_str("{\"items\":[{\"item\":{\"uri\":\"spotify:track:abc123\",\"name\":\"Sparse\"}},{\"item\":null},{\"is_local\":true,\"item\":{\"uri\":\"spotify:local:Artist:Album:Local:12\",\"name\":\"Local file\",\"is_local\":true}},{\"item\":{\"id\":\"trk999\",\"name\":\"Blocked\",\"is_playable\":true,\"restrictions\":{\"reason\":\"market\"},\"artists\":[{\"name\":\"A\",\"uri\":\"spotify:artist:ar1\"},{\"name\":\"B\"}]}},{\"item\":{\"uri\":\"spotify:episode:ep1\",\"type\":\"episode\",\"name\":\"Episode\"}}],\"total\":150,\"limit\":100,\"offset\":0,\"next\":\"https://next\"}")
+    let cursor = music.PageCursor { offset: 0u64, limit: 500u64 }
+    match parse_playlist_tracks_page(playlist_items.view_of(), cursor) {
+        .Ok(page) => {
+            assert page.total == 150u64
+            assert page.items.len() == 3u64
+            match page.next {
+                .Some(n) => {
+                    assert n.offset == 100u64
+                    assert n.limit == 100u64
+                }
+                .None => assert false
+            }
+            assert page.items[0].name == "Sparse"
+            assert page.items[0].playable
+            assert page.items[0].disc_number == 1u64
+            assert page.items[0].duration_ms == 0u64
+            assert page.items[0].artist_names == ""
+            assert music.Artwork.missing(page.items[0].artwork)
+            assert !page.items[1].playable
+            assert page.items[1].uri.text().starts_with("spotify:track:")
+            assert !page.items[2].playable
+            assert page.items[2].artist_names == "A, B"
+            assert page.items[2].artist_uris.len() == 1u64
+            assert page.items[2].uri.identifier() == "trk999"
+        }
+        .Err(_) => assert false
+    }
+    let saved_tracks = bytes_of_str("{\"items\":[{\"track\":{\"uri\":\"spotify:track:t1\",\"name\":\"One\"}},{\"track\":null}],\"total\":2,\"limit\":50,\"offset\":0}")
+    let default_cursor = music.PageCursor { offset: 0u64, limit: 0u64 }
+    match parse_saved_tracks_page(saved_tracks.view_of(), default_cursor) {
+        .Ok(page) => {
+            assert page.items.len() == 1u64
+            assert page.total == 2u64
+            assert page.next is .None
+        }
+        .Err(_) => assert false
+    }
+    let playlists = bytes_of_str("{\"items\":[{\"id\":\"pl1\",\"name\":\"Mine\",\"owner\":{\"id\":\"me\",\"display_name\":\"Me\"},\"items\":{\"total\":7},\"tracks\":{\"total\":99},\"images\":[{\"url\":\"https://img/1\",\"width\":300,\"height\":300}]},{\"id\":\"pl2\",\"name\":\"Editorial\",\"owner\":{\"id\":\"spotify\"}}],\"total\":2,\"limit\":50,\"offset\":0}")
+    match parse_playlists_page(playlists.view_of(), music.PageCursor { offset: 0u64, limit: 50u64 }, "me") {
+        .Ok(page) => {
+            assert page.items.len() == 2u64
+            assert page.items[0].owned
+            assert page.items[0].track_count == 7u64
+            assert page.items[0].contents_available
+            assert page.items[0].owner_name == "Me"
+            assert page.items[0].artwork.images.len() == 1u64
+            assert !page.items[1].owned
+            assert !page.items[1].contents_available
+        }
+        .Err(_) => assert false
+    }
+    let playlist_detail = bytes_of_str("{\"id\":\"pl3\",\"name\":\"Spotify mix\",\"owner\":{\"id\":\"spotify\",\"display_name\":null},\"snapshot_id\":\"snap\"}")
+    match parse_playlist_detail(playlist_detail.view_of(), "me") {
+        .Ok(p) => {
+            assert !p.contents_available
+            assert p.owner_name == "spotify"
+            assert p.track_count == 0u64
+            assert p.description == ""
+        }
+        .Err(_) => assert false
+    }
+    let search = bytes_of_str("{\"tracks\":{\"items\":[{\"uri\":\"spotify:track:s1\",\"name\":\"Hit\"}],\"total\":25,\"limit\":10,\"offset\":0},\"artists\":{\"items\":[{\"id\":\"ar1\",\"name\":\"Band\"}],\"total\":25,\"limit\":10,\"offset\":0}}")
+    match parse_search(search.view_of(), "hit", music.PageCursor { offset: 0u64, limit: 50u64 }) {
+        .Ok(r) => {
+            assert r.query == "hit"
+            assert r.tracks.items.len() == 1u64
+            assert r.tracks.items[0].artist_names == ""
+            match r.tracks.next {
+                .Some(n) => assert n.offset == 10u64 && n.limit == 10u64
+                .None => assert false
+            }
+            match r.artists.next {
+                .Some(n) => assert n.offset == 10u64 && n.limit == 10u64
+                .None => assert false
+            }
+            assert r.albums.total == 0u64 && r.artists.items[0].followers == 0u64
+            assert music.Artwork.missing(r.artists.items[0].artwork)
+        }
+        .Err(_) => assert false
+    }
+    let album = bytes_of_str("{\"id\":\"al1\",\"name\":\"Record\",\"album_type\":\"single\",\"release_date\":\"1999-05-01\",\"total_tracks\":12,\"artists\":[{\"id\":\"ar1\",\"name\":\"A\"},{\"id\":\"ar2\",\"name\":\"B\"}]}")
+    match parse_album_detail(album.view_of()) {
+        .Ok(a) => {
+            assert a.kind is .Single
+            assert a.release_year == 1999u32
+            assert a.total_tracks == 12u64
+            assert a.artist_names == "A, B"
+            assert a.artist_uris.len() == 2u64
+            assert music.Artwork.missing(a.artwork)
+        }
+        .Err(_) => assert false
+    }
+    let artist = bytes_of_str("{\"id\":\"ar1\",\"name\":\"No Image\"}")
+    match parse_artist_detail(artist.view_of()) {
+        .Ok(a) => {
+            assert a.followers == 0u64
+            assert !a.followed
+            assert music.Artwork.missing(a.artwork)
+        }
+        .Err(_) => assert false
+    }
+    let contains = bytes_of_str("[true,false,true]")
+    match parse_library_contains(contains.view_of()) {
+        .Ok(flags) => {
+            assert flags.len() == 3u64
+            assert flags[0] && !flags[1] && flags[2]
+        }
+        .Err(_) => assert false
+    }
+    let damaged = bytes_of_str("{not json")
+    assert parse_search(damaged.view_of(), "x", default_cursor) is .Err(_)
+}
+
+test "HTTP status mapping covers 401, 403, 404, 429, 5xx and transport failures" {
+    assert status_problem(401u16, [], 0u64) is .SessionExpired
+    assert status_problem(403u16, [], 0u64) is .NotAllowed { .. }
+    assert status_problem(404u16, [], 0u64) is .NotFound { .. }
+    let retry_seconds: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "3" }]
+    match status_problem(429u16, retry_seconds, 0u64) {
+        .RateLimited { retry_after_ms } => assert retry_after_ms == 3000u64
+        _ => assert false
+    }
+    let retry_lower: Vec<music.HttpHeader> = [music.HttpHeader { name: "retry-after", value: "250" }]
+    match retry_after_ms(retry_lower, 0u64) {
+        n => assert n == 250000u64
+    }
+    let date_header: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "Wed, 21 Oct 2015 07:28:00 GMT" }]
+    let target_ms = parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT")
+    match target_ms {
+        .Some(ms) => {
+            match retry_after_ms(date_header, ms - 1500u64) {
+                n => assert n == 1500u64
+            }
+        }
+        .None => assert false
+    }
+    assert parse_http_date("not a date") is .None
+    match status_problem(500u16, [], 0u64) {
+        .Unexpected { detail } => assert detail.contains("HTTP 500")
+        _ => assert false
+    }
+    match status_problem(400u16, [], 0u64) {
+        .Unexpected { .. } => ()
+        _ => assert false
+    }
+    assert transport_problem(music.Problem.Offline { detail: "dns" }) is .Offline { .. }
+    match transport_problem(music.Problem.RateLimited { retry_after_ms: 42u64 }) {
+        .RateLimited { retry_after_ms } => assert retry_after_ms == 42u64
+        _ => assert false
+    }
+    assert transport_problem(music.Problem.SessionExpired) is .SessionExpired
+    assert transport_problem(music.Problem.Unexpected { detail: "tls" }) is .Offline { .. }
+}
+
+test "duplicate pending requests join, cancel drops waiters and queued answers, and the gate is set" {
+    let state = std.sync.Shared.new_mutex<CoreState>(new_core_state())
+    let owner_a = music.new_owner()
+    let owner_b = music.new_owner()
+    let req_a = music.new_request(owner_a)
+    let req_b = music.new_request(owner_b)
+    let job = CatalogJob.Playlists { cursor: music.PageCursor { offset: 0u64, limit: 50u64 } }
+    let mut_job = CatalogJob.Playlists { cursor: music.PageCursor { offset: 50u64, limit: 50u64 } }
+    let key = catalog_key(job.clone())
+    assert key == catalog_key(CatalogJob.Playlists { cursor: music.PageCursor { offset: 0u64, limit: 50u64 } })
+    assert key != catalog_key(mut_job)
+    let first = std.sync.Shared.with_mutex<CoreState, (bool, u64)>(state, |mut st: CoreState| -> (bool, u64) {
+        submit_pending(mut st, req_a, key.clone(), PendingKind.Catalog(job.clone()))
+    })
+    let second = std.sync.Shared.with_mutex<CoreState, (bool, u64)>(state, |mut st: CoreState| -> (bool, u64) {
+        submit_pending(mut st, req_b, key.clone(), PendingKind.Catalog(job.clone()))
+    })
+    assert !first.0 && second.0 && first.1 == second.1
+    let ticket = first.1
+    let waiters = std.sync.Shared.with_mutex<CoreState, u64>(state, |mut st: CoreState| -> u64 {
+        match pending_index(st, ticket) {
+            .Some(ix) => st.pending[ix].waiters.len()
+            .None => 0u64
+        }
+    })
+    assert waiters == 2u64
+    // Queued answers for both owners.
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        push_account(mut st, music.AccountEvent { request: .Some(req_a), outcome: .Ok(music.Session.SignedOut) })
+        push_account(mut st, music.AccountEvent { request: .Some(req_b), outcome: .Ok(music.Session.SignedOut) })
+        push_catalog(mut st, music.CatalogEvent.LibraryContains { request: req_a, outcome: .Ok([]) })
+        push_catalog(mut st, music.CatalogEvent.LibraryContains { request: req_b, outcome: .Ok([]) })
+    })
+    // A second pending with an active upstream HTTP request.
+    let req_c = music.new_request(music.new_owner())
+    let http_id = music.new_request(music.new_owner())
+    let (_, ticket_c) = std.sync.Shared.with_mutex<CoreState, (bool, u64)>(state, |mut st: CoreState| -> (bool, u64) {
+        submit_pending(mut st, req_c, "album:one", PendingKind.Account)
+    })
+    let _ = std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool {
+        set_pending_http(mut st, ticket_c, .Some(http_id))
+    })
+    let canceled_http = cancel_pending(state, .Some(owner_a), .None, CancelScope.Both)
+    assert canceled_http.len() == 0u64
+    let remaining = std.sync.Shared.with_mutex<CoreState, (u64, u64, u64)>(state, |mut st: CoreState| -> (u64, u64, u64) {
+        let p = match pending_index(st, ticket) {
+            .Some(ix) => st.pending[ix].waiters.len()
+            .None => 0u64
+        }
+        (p, st.account_events.len(), st.catalog_events.len())
+    })
+    assert remaining.0 == 1u64
+    assert remaining.1 == 1u64
+    assert remaining.2 == 1u64
+    let http_ids = cancel_pending(state, .None, .Some(req_c), CancelScope.Both)
+    assert http_ids.len() == 1u64
+    assert http_ids[0] == http_id
+    let dropped_http = cancel_pending(state, .Some(owner_b), .None, CancelScope.Both)
+    assert dropped_http.len() == 0u64
+    let dropped = std.sync.Shared.with_mutex<CoreState, (u64, u64, u64)>(state, |mut st: CoreState| -> (u64, u64, u64) {
+        (st.pending.len(), st.account_events.len(), st.catalog_events.len())
+    })
+    assert dropped.0 == 0u64 && dropped.1 == 0u64 && dropped.2 == 0u64
+    provide { std.sys.Clock.Fixed } {
+        set_gate(state, 7000u64)
+        let until = std.sync.Shared.with_mutex<CoreState, u64>(state, |mut st: CoreState| -> u64 { st.gate_until_ms })
+        assert until == 7000u64
+    }
+    std.sync.Shared.release_mutex(move state)
+}
+
+test "live layer joins duplicate pages and loads and clears the stored session" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState {
+            replies: std.VecDeque.new<TestReply>()
+            requests: []
+        })
+        let handle = state.share()
+        provide { spotify.Live, TestHttp(handle) } {
+            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener" }
+            let secret = encode_stored_tokens(saved)
+            match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
+                .Ok(()) => ()
+                .Err(_) => assert false
+            }
+            let owner = music.new_owner()
+            let _ = music.Account.session(owner, "0123456789abcdef0123456789abcdef")
+            let session_events = test_spin_account(1u64)
+            assert session_events.len() == 1u64
+            match session_events[0].outcome {
+                .Ok(s) => {
+                    assert s is .Active { .. }
+                    assert s.account_id() == "acct"
+                }
+                .Err(_) => assert false
+            }
+            script(state, test_reply(200u16, "{\"items\":[{\"id\":\"pl1\",\"name\":\"Mix\",\"owner\":{\"id\":\"acct\"},\"items\":{\"total\":1}}],\"total\":1,\"limit\":50,\"offset\":0}"))
+            let cursor = music.PageCursor { offset: 0u64, limit: 50u64 }
+            let _first = music.Catalog.playlists(owner, cursor)
+            let _second = music.Catalog.playlists(owner, cursor)
+            let events = test_spin_catalog(2u64)
+            assert events.len() == 2u64
+            for ev in events {
+                match ev {
+                    .Playlists { outcome, .. } => match outcome {
+                        .Ok(page) => {
+                            assert page.items.len() == 1u64
+                            assert page.items[0].name == "Mix"
+                        }
+                        .Err(_) => assert false
+                    }
+                    _ => assert false
+                }
+            }
+            assert request_count(state) == 1u64
+            let _signout = music.Account.sign_out(owner)
+            let out_events = test_spin_account(1u64)
+            assert out_events.len() == 1u64
+            assert out_events[0].outcome is .Ok(music.Session.SignedOut)
+            assert test_stored_secret() is .None
+            let _ = music.Account.session(owner, "")
+            let again = test_spin_account(1u64)
+            assert again.len() == 1u64
+            assert again[0].outcome is .Ok(music.Session.NeedsClientId)
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "live layer refreshes before expiry, retries once on 401 and maps 403" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState {
+            replies: std.VecDeque.new<TestReply>()
+            requests: []
+        })
+        let handle = state.share()
+        provide { spotify.Live, TestHttp(handle) } {
+            let expired = StoredTokens { access_token: "old-access", refresh_token: "old-refresh", expires_at_ms: 0u64, account_id: "acct", display_name: "Listener" }
+            let secret = encode_stored_tokens(expired)
+            match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
+                .Ok(()) => ()
+                .Err(_) => assert false
+            }
+            script(state, test_reply(200u16, "{\"access_token\":\"access-new\",\"refresh_token\":\"refresh-new\",\"expires_in\":3600}"))
+            script(state, test_reply(200u16, "{\"items\":[{\"id\":\"pl1\",\"name\":\"After refresh\",\"owner\":{\"id\":\"acct\"},\"items\":{\"total\":1}}],\"total\":1,\"limit\":50,\"offset\":0}"))
+            let owner = music.new_owner()
+            let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
+            let events = test_spin_catalog(1u64)
+            assert events.len() == 1u64
+            match events[0] {
+                .Playlists { outcome, .. } => assert outcome is .Ok(_)
+                _ => assert false
+            }
+            assert request_count(state) == 2u64
+            let refresh_req = test_request_at(state, 0u64)
+            assert refresh_req.method == "POST"
+            assert refresh_req.url == music.product.SPOTIFY_TOKEN_URL
+            let form = std.bytes.to_str(refresh_req.body.view_of()) ?? ""
+            assert form.contains("grant_type=refresh_token")
+            assert form.contains("refresh_token=old-refresh")
+            let list_req = test_request_at(state, 1u64)
+            assert list_req.url.starts_with("${music.product.SPOTIFY_API_BASE}/me/playlists?")
+            assert !header_value(list_req.headers, "Authorization").is_empty()
+            let stored = match test_stored_secret() {
+                .Some(t) => t
+                .None => empty_tokens()
+            }
+            assert stored.access_token == "access-new"
+            assert stored.refresh_token == "refresh-new"
+            // 403 from a Personal app's allow list becomes NotAllowed.
+            script(state, test_reply(403u16, "{\"error\":{\"status\":403}}"))
+            let _ = music.Catalog.album(owner, music.Uri.trusted(.Album, "album403"))
+            let denied = test_spin_catalog(1u64)
+            assert denied.len() == 1u64
+            match denied[0] {
+                .Album { outcome, .. } => assert outcome is .Err(.NotAllowed { .. })
+                _ => assert false
+            }
+            // A 401 refreshes once, stores the rotated refresh token and retries once.
+            script(state, test_reply(401u16, "{\"error\":{\"status\":401}}"))
+            script(state, test_reply(200u16, "{\"access_token\":\"access-2\",\"refresh_token\":\"refresh-2\",\"expires_in\":3600}"))
+            script(state, test_reply(200u16, "{\"id\":\"album1\",\"name\":\"Record\",\"album_type\":\"album\",\"release_date\":\"2001\",\"artists\":[]}"))
+            let _ = music.Catalog.album(owner, music.Uri.trusted(.Album, "album1"))
+            let retried = test_spin_catalog(1u64)
+            assert retried.len() == 1u64
+            match retried[0] {
+                .Album { outcome, .. } => match outcome {
+                    .Ok(a) => assert a.name == "Record"
+                    .Err(_) => assert false
+                }
+                _ => assert false
+            }
+            assert request_count(state) == 6u64
+            let rotated = match test_stored_secret() {
+                .Some(t) => t
+                .None => empty_tokens()
+            }
+            assert rotated.access_token == "access-2"
+            assert rotated.refresh_token == "refresh-2"
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
