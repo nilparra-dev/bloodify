@@ -150,11 +150,10 @@ pub fn song_row<Msg>(mut v: ui.View<Msg>, key: str, spec: SongRowSpec, pal: Pale
     let id = v.scope_id().child(key)
     let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
     let st = song_row_style(mut v, spec, pal, id)
-    let clickable = !spec.disabled && on_play is .Some(_)
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
         let click = move on_play
-        if click is .Some(msg) && clickable { v.on_click(move msg) }
-        paint_song_row(mut v, spec, pal, clickable)
+        if click is .Some(msg) { v.on_click(move msg) }
+        paint_song_row(mut v, spec, pal)
     })
 }
 
@@ -164,11 +163,10 @@ pub fn song_row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, spec: SongRowSpec, pal: Pa
     let id = v.scope_id().index(ix)
     let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
     let st = song_row_style(mut v, spec, pal, id)
-    let clickable = !spec.disabled && on_play is .Some(_)
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
         let click = move on_play
-        if click is .Some(msg) && clickable { v.on_click(move msg) }
-        paint_song_row(mut v, spec, pal, clickable)
+        if click is .Some(msg) { v.on_click(move msg) }
+        paint_song_row(mut v, spec, pal)
     })
 }
 
@@ -187,16 +185,14 @@ priv fn song_row_style<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     })
 }
 
-priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette, clickable: bool) {
+priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette) {
     let named = spec.artist.len() > 0u64
-    if clickable {
-        if spec.label.len() > 0u64 {
-            v.describe_label(spec.label)
-        } else if named {
-            v.describe_label("${spec.title}, ${spec.artist}")
-        } else {
-            v.describe_label(spec.title)
-        }
+    if spec.label.len() > 0u64 {
+        v.describe_label(spec.label)
+    } else if named {
+        v.describe_label("${spec.title}, ${spec.artist}")
+    } else {
+        v.describe_label(spec.title)
     }
     if spec.disabled { v.describe(ui.DISABLED, "") }
     if spec.selected { v.describe(ui.SELECTED, "") }
@@ -288,7 +284,8 @@ pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHea
                 v.text("kind", spec.kind, kind_st)
             }
             let title_st = v.style(ui.Style { font: font(TYPE_DISPLAY, WEIGHT_BOLD), color: .Some(pal.text) })
-            v.text("title", spec.title, title_st)
+            v.text_box("title", spec.title, .Fill, .Hug, title_st)
+            v.describe_label(spec.title)
             v.describe_heading()
             if spec.meta.len() > 0u64 {
                 let meta_st = v.style(ui.Style { font: font(TYPE_CONTROL, WEIGHT_REGULAR), color: .Some(pal.text_muted) })

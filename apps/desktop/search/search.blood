@@ -636,7 +636,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
                 let image = image_key(state, artwork_url(track.artwork))
                 let title_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 120.0 }
                 let playable = track.is_playable()
-                let on_play: Option<desktop.Msg> = if playable { .Some(desktop.Msg.Palette(desktop.palette.Msg.HostPlay(track.uri.clone()))) } else { .None }
+                let on_play: Option<desktop.Msg> = .Some(desktop.Msg.Palette(desktop.palette.Msg.HostPlay(track.uri.clone())))
                 let spec = design.SongRowSpec {
                     title: track.name.clone()
                     artist: track.artist_names.clone()
@@ -648,8 +648,6 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
                     artist_w: title_w
                 }
                 design.song_row_ix(mut v, ix, spec, pal, on_play)
-                let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-                v.describe_label(label)
             }
         }
         .Album(index) => {

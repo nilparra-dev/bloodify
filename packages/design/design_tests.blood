@@ -148,6 +148,55 @@ test "switch toggles by keyboard and exposes its role and checked state" {
     assert !app.checked
 }
 
+// --- Song row ---
+
+@derive(Copy, Eq, Show)
+priv enum RowMsg { Hit(u64) }
+
+@derive(Copy)
+priv struct RowApp { hits: u64 = 0 }
+
+priv fn row_app_draw(_s: RowApp, mut v: ui.View<RowMsg>) {
+    let pal = design.dark()
+    let title = "A Very Long Song Title That Does Not Fit In One Row"
+    let label = "A Very Long Song Title That Does Not Fit In One Row, Some Artist"
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2 }, |mut v| {
+        design.song_row(mut v, "playable", design.SongRowSpec { title, artist: "Some Artist", label, show_artwork: false, title_w: 120.0, artist_w: 120.0 }, pal, .Some(.Hit(1u64)))
+        design.song_row(mut v, "off", design.SongRowSpec { title: "Blocked Song", artist: "Some Artist", disabled: true, show_artwork: false }, pal, .Some(.Hit(2u64)))
+        design.song_row(mut v, "static", design.SongRowSpec { title: "Static Song", artist: "Some Artist", label: "Static Song, Some Artist", show_artwork: false }, pal, .None)
+    })
+}
+
+priv fn row_app_on(mut s: RowApp, move msg: RowMsg, move cmds: ui.Cmds<RowMsg>) -> ui.Cmds<RowMsg> {
+    match msg {
+        .Hit(_) => s.hits += 1u64
+    }
+    cmds
+}
+
+test "song rows name static rows and expose disabled rows as inert buttons" {
+    let app = RowApp {}
+    let w = ui.Scene.open<RowMsg>(64u64, 360.0, 220.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, row_app_draw)
+    let root = ui.key("root")
+    let playable = root.child("playable")
+    let off = root.child("off")
+    let static_row = root.child("static")
+    assert w.a11y.speak(playable).contains("A Very Long Song Title That Does Not Fit In One Row, Some Artist")
+    assert w.a11y.speak(playable).contains("button")
+    let .Some(off_sem) = w.a11y.node(off) else { assert false; return }
+    assert off_sem.role is .Button && (off_sem.flags & ui.DISABLED) != 0u8
+    assert w.a11y.speak(off).contains("Blocked Song, Some Artist")
+    assert w.a11y.speak(static_row).contains("Static Song, Some Artist")
+
+    w.input_with(mut app, .Activate { id: off }, row_app_draw, row_app_on)
+    assert app.hits == 0u64
+    w.input_with(mut app, .Activate { id: playable }, row_app_draw, row_app_on)
+    assert app.hits == 1u64
+}
+
 // --- Seek bar ---
 
 @derive(Copy, Eq, Show)
