@@ -1985,7 +1985,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             // Asked before a minimized window opens: rebuild the device now, so the window opens with
             // its last frame and not with an empty one.
             if (ui_gpu_is_suspended(s->gpu)) s->redraw_on_show = ui_gpu_recover_device_removed(s->gpu);
-            break;
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_SHOWWINDOW:
             if (lp == 0) {
