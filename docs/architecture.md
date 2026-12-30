@@ -234,7 +234,7 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 | Group | Tests | Protects |
 |---|---|---|
 | music (7) | `uri_tests`, `demo_tests`, `format_tests`, `memory_tests` | URI parsing, product identity and demo library, formatting and Problem mapping, playback position, catalog paging and closed pages, catalog edits and search, in-memory services round trip |
-| design (6) | `design_tests` | Token contrast, labelled and decorative icons, keyboard button activation, switch state and role, song row names and disabled roles, seek bar preview and single commit |
+| design (7) | `design_tests` | Token contrast, labelled and decorative icons, keyboard button activation, switch state and role, search field keys, song row names and disabled roles, seek bar preview and single commit |
 | spotify (7) | `spotify_tests` | PKCE and authorize URL, token rotation and damaged records, defensive catalog parsing, HTTP status mapping, duplicate joins, cancellation and the gate, live session restore and sign-out, proactive refresh with 401 retry and 403 mapping |
 | storage (7) | `storage_tests` | Settings round trip and damaged-file recovery, library cache versioning and staleness, artwork serving, deduplication and memory and disk caching, LRU eviction, cache clearing, info and cancellation, account cleanup, log limit and redaction |
 | soloist (5) | `soloist_tests` | WebSocket handshake and accept key, masked frames and fragmentation, decoder limits, protocol event folding and position extrapolation, build dates, expiry, backoff, key rules and download host |

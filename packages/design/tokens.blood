@@ -19,11 +19,9 @@ pub struct Palette {
     pub selected: ui.Color
     /// Pressed and nested surfaces.
     pub raised_strong: ui.Color
-    /// Track of a segmented control and the plate under the picked segment.
+    /// Fill of a search field and track of a segmented control, and the plate under the picked segment.
     pub groove: ui.Color
     pub plate: ui.Color
-    /// Edge of a search field at rest: none in dark, a hairline in light, where its fill is white.
-    pub search_edge: ui.Color
     /// Empty part of a slider and a switch that is off.
     pub track: ui.Color
     /// Titles and main text.
@@ -36,12 +34,12 @@ pub struct Palette {
     pub border: ui.Color
     /// Field and control edges: white or black at 14% over `panel`.
     pub border_strong: ui.Color
+    /// Hover fill: white at 6% in dark, black at 4% in light.
+    pub hover: ui.Color
     /// Held fill of a button without a surface: white at 12% in dark, black at 9% in light.
     pub pressed: ui.Color
     /// Edge of a raised button: white at 20% in dark, black at 16% in light.
     pub button_edge: ui.Color
-    /// Hover fill: white at 6% in dark, black at 4% in light.
-    pub hover: ui.Color
     /// Play button, progress and switches. Blood red.
     pub accent: ui.Color
     /// Playing song and active icons; the red safe for small text on `panel`.
@@ -88,16 +86,15 @@ pub fn dark() -> Palette {
         raised_strong: ui.Color.srgb(0x2eu8, 0x2eu8, 0x2eu8, 1.0)
         groove: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
         plate: ui.Color.srgb(0x12u8, 0x12u8, 0x12u8, 1.0)
-        search_edge: ui.Color.clear()
         track: ui.Color.srgb(0x3au8, 0x3au8, 0x3au8, 1.0)
         text: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
         text_muted: ui.Color.srgb(0xaeu8, 0xaeu8, 0xaeu8, 1.0)
         text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
-        pressed: veil(panel, white, 0.12)
-        button_edge: ui.Color.over_srgb(panel, white, 0.20)
         border: ui.Color.over_srgb(panel, white, 0.08)
         border_strong: ui.Color.over_srgb(panel, white, 0.14)
         hover: veil(panel, white, 0.06)
+        pressed: veil(panel, white, 0.12)
+        button_edge: ui.Color.over_srgb(panel, white, 0.20)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xffu8, 0x40u8, 0x57u8, 1.0)
         scrim: veil(white, black, 0.55)
@@ -119,17 +116,16 @@ pub fn light() -> Palette {
         raised_strong: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
         groove: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
         plate: panel
-        search_edge: ui.Color.over_srgb(panel, black, 0.14)
         track: ui.Color.srgb(0xdbu8, 0xdbu8, 0xdbu8, 1.0)
         text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
         text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
         // 5.1:1 on panel white and 4.9:1 on backdrop #fafafa, so placeholders stay readable.
-        pressed: veil(panel, black, 0.09)
-        button_edge: ui.Color.over_srgb(panel, black, 0.16)
         text_faint: ui.Color.srgb(0x6eu8, 0x6eu8, 0x6eu8, 1.0)
         border: ui.Color.over_srgb(panel, black, 0.08)
         border_strong: ui.Color.over_srgb(panel, black, 0.14)
         hover: veil(panel, black, 0.04)
+        pressed: veil(panel, black, 0.09)
+        button_edge: ui.Color.over_srgb(panel, black, 0.16)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xc5u8, 0x1au8, 0x33u8, 1.0)
         scrim: veil(white, black, 0.55)
@@ -441,6 +437,9 @@ pub const FIELD_H: f32 = 32.0 * TEXT_SCALE
 pub const FIELD_PAD_X: f32 = 10.0
 /// Height of the line inside a field. `ui` draws the caret and the selection exactly this tall.
 pub const FIELD_LINE_H: f32 = 18.0 * TEXT_SCALE
+/// Height and side padding of the search line that heads a panel of results.
+pub const SEARCH_LINE_H: f32 = 44.0 * TEXT_SCALE
+pub const SEARCH_LINE_PAD_X: f32 = 18.0
 /// Mix of the text ink into the edge of the field being edited.
 pub const FIELD_FOCUS_ALPHA: f32 = 0.30
 

@@ -148,6 +148,47 @@ test "switch toggles by keyboard and exposes its role and checked state" {
     assert !app.checked
 }
 
+// --- Search field ---
+
+@derive(Eq, Show)
+priv enum FindMsg { Typed(str), Up, Down }
+
+priv struct FindApp {
+    text: str = "abc"
+    moves: u64 = 0
+}
+
+priv fn find_app_draw(s: FindApp, mut v: ui.View<FindMsg>) {
+    let pal = design.dark()
+    v.col("root", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
+        design.search_field(mut v, "box", "Filter", s.text, "Clear", pal, |move text| .Typed(text))
+        design.search_line(mut v, "line", "Find", s.text, "Clear", pal, |move text| .Typed(text), .Up, .Down)
+    })
+}
+
+priv fn find_app_on(mut s: FindApp, move msg: FindMsg, move cmds: ui.Cmds<FindMsg>) -> ui.Cmds<FindMsg> {
+    match move msg {
+        .Typed(text) => s.text = text
+        .Up | .Down => s.moves += 1u64
+    }
+    cmds
+}
+
+test "escape empties a search field but leaves a search line to its panel" {
+    let app = FindApp {}
+    let w = ui.Scene.open<FindMsg>(64, 320.0, 160.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, find_app_draw)
+    let root = ui.key("root")
+    w.input_with(mut app, .Focus { id: root.child("line").child("input") }, find_app_draw, find_app_on)
+    w.input_with(mut app, .Key { key: .Down }, find_app_draw, find_app_on)
+    w.input_with(mut app, .Key { key: .Escape }, find_app_draw, find_app_on)
+    assert app.moves == 1u64 && app.text == "abc"
+    w.input_with(mut app, .Focus { id: root.child("box").child("input") }, find_app_draw, find_app_on)
+    w.input_with(mut app, .Key { key: .Escape }, find_app_draw, find_app_on)
+    assert app.text == ""
+}
+
 // --- Song row ---
 
 @derive(Copy, Eq, Show)

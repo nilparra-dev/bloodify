@@ -158,7 +158,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             v.text("title", desktop.text.nav_search(), title_style)
             v.describe_heading()
             v.col("field_box", ui.Box { w: .Fill, max_w: FIELD_MAX_W, h: .Hug }) { mut v =>
-                design.search_field(mut v, "field", desktop.text.search_query_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Search(Msg.Typed(text)), .None)
+                design.search_field(mut v, "field", desktop.text.search_query_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Search(Msg.Typed(text)))
             }
         }
         design.divider(mut v, "header_line", pal)

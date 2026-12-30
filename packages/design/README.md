@@ -6,7 +6,7 @@ Tokens, bundled fonts, icons and components for the Bloodify interface. It draws
 - `icons.blood`: outline icons drawn with `ui.canvas` at 16 and 20 px.
 - `components.blood`: buttons, text field, switch, segmented control, menu, dialog, tooltip, toast, scroll area, divider, empty state, error state and skeleton.
 - `music.blood`: artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator.
-- `design_tests.blood`: headless tests for token contrast, icons, keyboard activation and inert disabled controls, song row names and roles, and the seek bar contract.
+- `design_tests.blood`: headless tests for token contrast, icons, keyboard activation and inert disabled controls, search field keys, song row names and roles, and the seek bar contract.
 
 ```blood
 let pal = design.resolve(prefs.theme, windows_is_dark)
@@ -259,10 +259,11 @@ For hot rows that already cache their text, `design.fit_bytes(mut v, text, font,
 ### search_field
 
 ```blood
-design.search_field(mut v, "filter", "Filter library", s.filter, "Clear", pal, |move text| .Filter(text), .None)
+design.search_field(mut v, "filter", "Filter library", s.filter, "Clear", pal, |move text| .Filter(text))
+design.search_line(mut v, "field", "Search", s.query, "Clear", pal, |move text| .Typed(text), .Up, .Down)
 ```
 
-Filled field with a magnifier and, once it holds text, a button that empties it. The field's own node is `key/input`, which is the id to focus. The last argument holds the messages Up and Down send, for a list of results below.
+`search_field` is filled with `groove`, has a magnifier and gets an edge only while it is edited. Once it holds text, a button and Escape empty it. `search_line` is the same field without a box, for the top of a panel of results such as the command palette; Up and Down send its last two messages. In both, the field's own node is `key/input`, which is the id to focus.
 
 ### card, card_row, section_label
 

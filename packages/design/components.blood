@@ -401,50 +401,82 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, pa
 }
 
 /// Text field for searching: filled, without an edge until it is edited, with a magnifier and a
-/// button that empties it. The field's own node is `key/input`. `arrows` are the messages Up and
-/// Down send while the field has focus, for a list of results below it.
-pub fn search_field<Msg>(
-    mut v: ui.View<Msg>,
-    key: str,
-    label: str,
-    value: str,
-    clear_label: str,
-    pal: Palette,
-    send: |move str| -> Msg,
-    move arrows: Option<(Msg, Msg)>,
-) {
+/// button that empties it. Escape empties it too. The field's own node is `key/input`.
+pub fn search_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, clear_label: str, pal: Palette, send: |move str| -> Msg) {
+    let look = SearchLook {
+        h: FIELD_H
+        pad_x: FIELD_PAD_X
+        text_size: TYPE_CONTROL
+        fill: pal.groove
+        hover: ui.Color.over_srgb(pal.groove, pal.text, RAISED_HOVER)
+        edit_edge: ui.Color.over_srgb(pal.border_strong, pal.text, FIELD_FOCUS_ALPHA)
+        radius: RADIUS_LG
+    }
+    paint_search(mut v, key, label, value, clear_label, look, pal, send, .Empties)
+}
+
+/// The search line at the top of a panel of results: no box of its own, because the panel is the
+/// box. Up and Down send `up` and `down`. The field's own node is `key/input`.
+pub fn search_line<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, clear_label: str, pal: Palette, send: |move str| -> Msg, move up: Msg, move down: Msg) {
+    let clear = ui.Color.clear()
+    let look = SearchLook { h: SEARCH_LINE_H, pad_x: SEARCH_LINE_PAD_X, text_size: TYPE_BODY, fill: clear, hover: clear, edit_edge: clear, radius: 0.0 }
+    paint_search(mut v, key, label, value, clear_label, look, pal, send, .Moves { up, down })
+}
+
+@derive(Copy)
+priv struct SearchLook {
+    h: f32
+    pad_x: f32
+    text_size: f32
+    fill: ui.Color
+    hover: ui.Color
+    edit_edge: ui.Color
+    radius: f32
+}
+
+/// The keys a search field answers while it has focus, besides typing.
+priv enum SearchKeys<Msg> {
+    /// Escape empties the field.
+    Empties
+    /// Up and Down move through the results.
+    Moves { up: Msg, down: Msg }
+}
+
+priv fn paint_search<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, clear_label: str, look: SearchLook, pal: Palette, send: |move str| -> Msg, move keys: SearchKeys<Msg>) {
     let empty = value.len() == 0u64
-    let side = FIELD_PAD_X + ICON_SM + SPACE_2
-    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: FIELD_H } }, |mut v| {
+    let side = look.pad_x + ICON_SM + SPACE_2
+    let field_font = font(look.text_size, WEIGHT_REGULAR)
+    let pad_y = (look.h - FIELD_LINE_H) * 0.5
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: look.h } }, |mut v| {
         let st = v.style(ui.Style {
-            font: font(TYPE_CONTROL, WEIGHT_REGULAR)
-            bg: .Some(pal.raised)
-            hover_bg: .Some(pal.raised_strong)
-            pressed_bg: .Some(pal.raised)
+            font: field_font
+            bg: .Some(look.fill)
+            hover_bg: .Some(look.hover)
+            pressed_bg: .Some(look.fill)
             color: .Some(if empty { pal.text_faint } else { pal.text })
             caret_ink: .Some(pal.text)
             border_w: pal.hair
-            border: .Some(pal.search_edge)
-            pressed_border: .Some(ui.Color.over_srgb(pal.border_strong, pal.text, FIELD_FOCUS_ALPHA))
-            radius: RADIUS_LG
-            pad: ui.Insets { left: side, top: (FIELD_H - FIELD_LINE_H) * 0.5, right: side, bottom: (FIELD_H - FIELD_LINE_H) * 0.5 }
+            border: .Some(ui.Color.clear())
+            pressed_border: .Some(look.edit_edge)
+            radius: look.radius
+            pad: ui.Insets { left: side, top: pad_y, right: side, bottom: pad_y }
         })
-        let spec = ui.FieldSpec { w: .Fill, h: .Fixed { pt: FIELD_H }, font: .Some(font(TYPE_CONTROL, WEIGHT_REGULAR)), style: st }
+        let spec = ui.FieldSpec { w: .Fill, h: .Fixed { pt: look.h }, font: .Some(field_font), style: st }
         v.field("input", label, value, spec, send)
-        let keys = move arrows
-        if keys is .Some(pair) {
-            let (up, down) = move pair
-            v.on_key(.Up, ui.Mods {}, move up)
-            v.on_key(.Down, ui.Mods {}, move down)
+        match move keys {
+            .Empties => if !empty { v.on_key(.Escape, ui.Mods {}, send("")) }
+            .Moves { up, down } => {
+                v.on_key(.Up, ui.Mods {}, move up)
+                v.on_key(.Down, ui.Mods {}, move down)
+            }
         }
-        v.row("ornaments", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: FIELD_PAD_X, top: 0.0, right: SPACE_1, bottom: 0.0 } }, |mut v| {
-            icon(mut v, "lens", .Search, IconSpec { size: ICON_SM, color: pal.text_faint })
+        v.row("ornaments", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: look.pad_x, top: 0.0, right: (look.h - BUTTON_H_XS) * 0.5, bottom: 0.0 } }, |mut v| {
+            icon(mut v, "lens", .Search, IconSpec { size: ICON_SM, color: pal.text_muted })
             v.space()
             if !empty { icon_button(mut v, "clear", clear_label, .Close, IconButtonSpec { size: .Xs }, pal, send("")) }
         })
     })
 }
-
 /// Segmented control. Labels must be unique. Every segment is as wide as the widest label needs,
 /// and a plate slides under the picked one. The selected segment carries the selected flag; every
 /// segment is a button reachable with Tab and activated with Enter or Space.

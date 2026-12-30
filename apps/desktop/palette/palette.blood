@@ -10,10 +10,15 @@ pub const DEBOUNCE_MS: i64 = 280
 pub const MAX_ARTWORK: u64 = 64
 
 const PALETTE_W: f32 = 560.0
-const PALETTE_H: f32 = 480.0
-const LIST_MAX_H: f32 = 300.0
+/// Height of the palette with a full list. Its top edge sits where this height would be centred
+/// and stays there, so the field never moves while the results change.
+const PALETTE_H: f32 = 420.0
+const LIST_MAX_H: f32 = 320.0
+/// Space between the panel's edge and its rows.
+const PANEL_INSET: f32 = 6.0
+const HINTS_H: f32 = 32.0
 const LIST_OVERSCAN: f32 = 48.0
-const COMMAND_ROW_H: f32 = 36.0
+const COMMAND_ROW_H: f32 = 32.0
 const RESULT_ROW_H: f32 = 48.0
 const KIND_COL_W: f32 = 72.0
 const ART_WANT_PX: u64 = 64
@@ -156,6 +161,8 @@ pub fn field_id() -> ui.Id {
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     if !state.open { return }
     let panel_w = if screen.win_w - design.SPACE_8 * 2.0 < PALETTE_W { screen.win_w - design.SPACE_8 * 2.0 } else { PALETTE_W }
+    let centred = (screen.win_h - PALETTE_H) * 0.5
+    let top = if centred > design.SPACE_6 { centred } else { design.SPACE_6 }
     let scrim = v.style(ui.Style {
         overlay: true
         blocks_input: true
@@ -168,7 +175,6 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         border_w: pal.hair
         border: .Some(pal.border_strong)
         radius: design.RADIUS_XL
-        pad: ui.Insets.all(design.SPACE_4)
         shadow_blur: design.SHADOW_BLUR
         shadow_dy: design.SHADOW_DY
         shadow_alpha: design.SHADOW_ALPHA
@@ -192,16 +198,17 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         v.key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Palette(Msg.Activate))
         v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, desktop.Msg.Palette(Msg.QueueSelected))
 
-        v.col("palette_center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("palette_panel", ui.Box { w: .Fixed { pt: panel_w }, h: .Fixed { pt: PALETTE_H }, gap: design.SPACE_3, style: panel }) { mut v =>
+        v.col("palette_center", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("palette_panel", ui.Box { w: .Fixed { pt: panel_w }, h: .Hug, style: panel }) { mut v =>
                 v.describe_dialog()
                 v.describe_label(desktop.text.palette_field_label())
-                design.search_field(mut v, "field", desktop.text.palette_field_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Palette(Msg.Typed(text)), .Some((desktop.Msg.Palette(Msg.Up), desktop.Msg.Palette(Msg.Down))))
+                design.search_line(mut v, "field", desktop.text.palette_field_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Palette(Msg.Typed(text)), desktop.Msg.Palette(Msg.Up), desktop.Msg.Palette(Msg.Down))
+                design.divider(mut v, "field_line", pal)
 
-                v.col("palette_body", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2 }) { mut v =>
+                v.col("palette_body", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets.all(PANEL_INSET) }) { mut v =>
                     if state.entries.is_empty() {
                         if !state.spotify_pending {
-                            v.col("palette_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, align: .Center, pad: ui.Insets.xy(0.0, design.SPACE_4) }) { mut v =>
+                            v.col("palette_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, align: .Center, pad: ui.Insets.xy(0.0, design.SPACE_8) }) { mut v =>
                                 v.text("empty_title", desktop.text.palette_no_results_title(), empty_title_st)
                                 v.text("empty_body", desktop.text.palette_no_results_body(), empty_body_st)
                             }
@@ -230,14 +237,17 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     }
                     match state.spotify_problem {
                         .Some(problem) => {
-                            v.text_box("spotify_problem", desktop.text.problem_line(problem), .Fill, .Hug, error_st)
+                            v.row("problem_row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, design.SPACE_1) }) { mut v =>
+                                v.text_box("spotify_problem", desktop.text.problem_line(problem), .Fill, .Hug, error_st)
+                            }
                         }
                         .None => {}
                     }
                 }
 
-                v.row("hints", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-                    let available = panel_w - design.SPACE_4 * 2.0
+                design.divider(mut v, "hints_line", pal)
+                v.row("hints", ui.Box { w: .Fill, h: .Fixed { pt: design.text_scaled(HINTS_H) }, align: .Center, pad: ui.Insets.xy(design.SEARCH_LINE_PAD_X, 0.0) }) { mut v =>
+                    let available = panel_w - design.SEARCH_LINE_PAD_X * 2.0
                     let full_hints = desktop.text.palette_hints()
                     design.fitted_text_box(mut v, "hints_text", full_hints, hint_font, available, .Fill, hint_st)
                     v.describe_label(full_hints)
@@ -1057,6 +1067,26 @@ priv fn draw_pending_row(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     }
 }
 
+/// Draws a row's title with the letters that match the query in the accent ink. A title that has
+/// to be cut, or that matches only through an accent or a keyword, is drawn plain.
+priv fn draw_title(title: str, query: str, title_font: ui.Font, text_w: f32, title_st: ui.StyleId, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    if query.len() > 0u64 && v.measure_text(title, title_font) <= text_w {
+        let folded = std.text.ascii_lower_str(title)
+        let at = folded.find(std.text.ascii_lower_str(query)) ?? std.u64.MAX
+        if at < title.len() {
+            let end = at + query.len()
+            let match_st = v.style(ui.Style { font: title_font, color: .Some(pal.accent_text) })
+            v.row("title", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                if at > 0u64 { v.text_box("before", title[0..at], .Hug, .Hug, title_st) }
+                v.text_box("match", title[at..end], .Hug, .Hug, match_st)
+                if end < title.len() { v.text_box("after", title[end..title.len()], .Hug, .Hug, title_st) }
+            }
+            return
+        }
+    }
+    design.fitted_text_box(mut v, "title", title, title_font, text_w, .Fill, title_st)
+}
+
 priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let entry = state.entries[ix]
     let selected = entry.key == state.selected_key
@@ -1077,8 +1107,8 @@ priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut
     let kind_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
     let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
-    let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted) })
-    let panel_inner = panel_w - design.SPACE_4 * 2.0
+    let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
+    let panel_inner = panel_w - PANEL_INSET * 2.0
     let row_inner = panel_inner - design.SONG_ROW_PAD_X * 2.0
     let lead_w = if entry.kind is .Command { design.ICON_SM } else { design.ARTWORK_ROW_SIZE }
     let fixed = lead_w + design.SONG_ROW_GAP * 2.0 + KIND_COL_W
@@ -1108,7 +1138,7 @@ priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut
             }
         }
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-            design.fitted_text_box(mut v, "title", entry.title, title_font, text_w, .Fill, title_st)
+            draw_title(entry.title, state.query.trim(), title_font, text_w, title_st, pal, mut v)
             if entry.subtitle.len() > 0u64 {
                 design.fitted_text_box(mut v, "subtitle", entry.subtitle, sub_font, text_w, .Fill, sub_st)
             }

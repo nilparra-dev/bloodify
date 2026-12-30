@@ -22,7 +22,7 @@ pub fn nav_settings() -> str { "Settings" }
 pub fn nav_playlists() -> str { "Playlists" }
 pub fn search_clear() -> str { "Clear" }
 pub fn nav_find() -> str { "Quick find" }
-pub fn nav_find_keys() -> str { "Ctrl K" }
+pub fn nav_find_keys() -> str { "Ctrl+K" }
 pub fn nav_back() -> str { "Back" }
 pub fn nav_forward() -> str { "Forward" }
 

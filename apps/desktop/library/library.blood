@@ -186,7 +186,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 v.describe_heading()
                 v.space()
                 v.col("filter_box", ui.Box { w: .Fixed { pt: FILTER_W }, h: .Hug }, |mut v| {
-                    design.search_field(mut v, "filter", desktop.text.library_filter_label(), state.filter, desktop.text.search_clear(), pal, |move text| desktop.Msg.Library(Msg.Filter(text)), .None)
+                    design.search_field(mut v, "filter", desktop.text.library_filter_label(), state.filter, desktop.text.search_clear(), pal, |move text| desktop.Msg.Library(Msg.Filter(text)))
                 })
                 design.button(mut v, "new_playlist", desktop.text.library_new_playlist(), design.ButtonSpec { kind: .Secondary, icon: .Some(.Plus) }, pal, desktop.Msg.Library(Msg.OpenCreate))
             })

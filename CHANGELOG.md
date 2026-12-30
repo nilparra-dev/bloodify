@@ -12,9 +12,10 @@
 - Buttons have a hairline edge, a short shadow and, on the red ones, light at the top. They sink when pressed and spring back. Grey buttons have a clearer edge and change colour again while held, red ones darken, larger buttons have more room around the text, and disabled ones look disabled in the dark theme. Switches and the selected tab slide, slider thumbs grow while held, and dialogs and the command palette rise into place.
 - Settings groups its options in cards with icons. Every page has a header with a line under it.
 - Tabs and the theme setting share one selector: a light track with the choice on a dark plate, sized to its labels.
-- Search fields have a magnifier, no edge until you type in them, and a button that empties them.
+- Search fields are a filled box with a magnifier and no edge until you type in them. A button or `Esc` empties them.
 - Settings uses the whole width of the window, and Home shows more playlists per row in large windows.
 - A Quick find field at the top of the sidebar opens the command palette.
+- The command palette is one panel: the search line on top, a thin rule and the results below, with the letters that match in red. It grows and shrinks with its results and the search line stays in place.
 - `--demo` draws covers for its invented albums and playlists.
 - Bloodify has a new logo: a bone-coloured B with blood running down it. It is the app icon, and it shows on the welcome screen and in Settings.
 - The icon beside the clock is Bloodify's own instead of the Windows default.
@@ -28,8 +29,8 @@
 - The text cursor in search and other fields is as tall as the text instead of filling the field.
 - Small text keeps its shape at 125% and 150% scale. Inter now comes in the exact weights of the design, with a finer cut for large titles.
 - Edges are exactly one pixel wide at every scale.
-- Labels are centred in buttons and switches.
 - The heart keeps its shape when you save a song.
+- Labels are centred in buttons and switches.
 - Borders, hover fills and the dimmed background behind dialogs have the strength the design asks for.
 - The last search result no longer covers the first section heading.
 - Home shows the covers of recently played songs when many arrive at once.
