@@ -11,7 +11,7 @@ pub const MAX_PENDING_COMMANDS: u64 = 16
 pub const MAX_PENDING_SAVES: u64 = 8
 
 /// Width the artwork is decoded at for the bar.
-const ART_PX: u64 = 96u64
+const ART_PX: u64 = music.ARTWORK_ROW_PX
 
 /// Left and right sections of the bar; the transport takes the rest of the width.
 const NOW_W: f32 = 296.0

@@ -6,11 +6,12 @@ namespace desktop.shell
 const PLAYLIST_OVERSCAN: f32 = 56.0
 
 /// Size the covers are decoded at, and most of them kept.
-const COVER_PX: u64 = 96u64
+const COVER_PX: u64 = music.ARTWORK_ROW_PX
 const COVERS_MAX: u64 = 48u64
 
-/// The cover of one playlist, by address.
+/// The cover of one playlist, by list index and address.
 priv struct SidebarCover {
+    index: u64
     url: str
     request: Option<music.RequestId>
     image: Option<ui.ImageId> = .None
@@ -68,6 +69,7 @@ pub fn Sidebar.clear(mut sidebar: Sidebar) {
 pub fn Sidebar.apply_cache(mut sidebar: Sidebar, cache: music.CachedLibrary) {
     if sidebar.from_network { return }
     sidebar.playlists = cache.playlists.clone()
+    sidebar.covers.clear()
     sidebar.loaded = true
     sidebar.failed = .None
     sidebar.from_cache = true
@@ -80,6 +82,7 @@ pub fn apply(mut sidebar: Sidebar, move ev: music.CatalogEvent) {
         .Playlists { outcome, .. } => match outcome {
             .Ok(page) => {
                 sidebar.playlists = page.items
+                sidebar.covers.clear()
                 sidebar.loaded = true
                 sidebar.failed = .None
                 sidebar.from_cache = false
@@ -118,10 +121,10 @@ pub fn Sidebar.request_covers(mut sidebar: Sidebar, owner: music.OwnerId) -> u64
         if i >= sidebar.playlists.len() { break }
         let .Some(art) = sidebar.playlists[i].artwork.image_for(COVER_PX) else { continue }
         let known = false
-        for each in sidebar.covers { if each.url == art.url { known = true } }
+        for each in sidebar.covers { if each.index == i && each.url == art.url { known = true } }
         if known { continue }
         if sidebar.covers.len() >= COVERS_MAX { let _ = sidebar.covers.try_remove(0u64) }
-        sidebar.covers.push(SidebarCover { url: art.url.clone(), request: .Some(music.ArtworkStore.get(owner, art.url, COVER_PX)) })
+        sidebar.covers.push(SidebarCover { index: i, url: art.url.clone(), request: .Some(music.ArtworkStore.get(owner, art.url, COVER_PX)) })
         count += 1u64
     }
     count
@@ -137,9 +140,7 @@ pub fn Sidebar.images_in_use(sidebar: Sidebar, mut out: Vec<ui.ImageId>) {
 }
 
 priv fn Sidebar.cover(sidebar: Sidebar, i: u64) -> Option<ui.ImageId> {
-    for size in sidebar.playlists[i].artwork.images {
-        for each in sidebar.covers { if each.url == size.url { return each.image } }
-    }
+    for each in sidebar.covers { if each.index == i { return each.image } }
     .None
 }
 

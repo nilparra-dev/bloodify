@@ -50,8 +50,10 @@ pub const MAX_SAVED_KNOWN: u64 = 4096
 /// Most routes whose scroll offset is kept for back and forward navigation.
 pub const MAX_SCROLL_ENTRIES: u64 = 32
 
-/// Size of the cover in the header, enough for its largest side at 150%.
-const HEADER_PX: u64 = 320u64
+/// Size of the cover in the header, enough for its largest side on high-DPI displays.
+const HEADER_PX: u64 = music.ARTWORK_CARD_PX
+/// Size of the small cover in each song row.
+const ROW_ART_PX: u64 = music.ARTWORK_ROW_PX
 
 /// Most cover requests made for one page visit.
 pub const MAX_ART: u64 = 128
@@ -1413,11 +1415,11 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
             match outcome {
                 .Ok(info) => {
                     let unavailable = !info.contents_available
-                    let url = artwork_url(info.artwork, 320u64)
+                    let url = artwork_url(info.artwork, HEADER_PX)
                     state.contents_unavailable = unavailable
                     state.playlist = .Some(info)
                     state.header_dirty = true
-                    let art_n = request_art(mut state, ctx, url, 320u64)
+                    let art_n = request_art(mut state, ctx, url, HEADER_PX)
                     if unavailable {
                         state.total = 0u64
                         state.tracks.clear()
@@ -1446,10 +1448,10 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
             state.meta_pending = false
             match outcome {
                 .Ok(info) => {
-                    let url = artwork_url(info.artwork, 320u64)
+                    let url = artwork_url(info.artwork, HEADER_PX)
                     state.album = .Some(info)
                     state.header_dirty = true
-                    request_art(mut state, ctx, url, 320u64)
+                    request_art(mut state, ctx, url, HEADER_PX)
                 }
                 .Err(problem) => {
                     state.status = .Failed { problem }
@@ -2337,7 +2339,7 @@ priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
     let day = music.format_day(track.added_on)
     if day.len() > 0u64 { state.has_days = true }
     state.row_labels.insert(at, track_label(track)) ?? ()
-    state.row_art_urls.insert(at, artwork_url(track.artwork, 64u64)) ?? ()
+    state.row_art_urls.insert(at, artwork_url(track.artwork, ROW_ART_PX)) ?? ()
     state.row_days.insert(at, day) ?? ()
     state.tracks.insert(at, move track) ?? ()
 }
@@ -2458,7 +2460,7 @@ priv fn ensure_visible_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 need
     let n: u64 = 0u64
     for row in first..end {
         let ix = track_at(state, row)
-        if ix < state.tracks.len() && state.art.request(owner, state.row_art_urls[ix], 64u64) { n += 1u64 }
+        if ix < state.tracks.len() && state.art.request(owner, state.row_art_urls[ix], ROW_ART_PX) { n += 1u64 }
     }
     let _ = ctx
     n

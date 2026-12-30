@@ -17,31 +17,167 @@ pub struct Artwork {
     pub images: Vec<ArtworkImage> = []
 }
 
+/// Side covers and rows are decoded at least this wide, so they stay sharp up to 300% scaling
+/// and when a smaller source is scaled down.
+pub const ARTWORK_ROW_PX: u64 = 192u64
+
+/// Cards and collection headers are decoded at least this wide.
+pub const ARTWORK_CARD_PX: u64 = 512u64
+
+/// The cover opened large (viewer, now playing card and screen) is decoded at least this wide.
+pub const ARTWORK_LARGE_PX: u64 = 1024u64
+
 /// True when there is no image to draw.
 pub fn Artwork.missing(a: Artwork) -> bool {
     a.images.is_empty()
 }
 
-/// The smallest image at least `want` wide, or the largest image when none is that wide.
+/// The image to fetch for a cover drawn at `want` pixels: the smallest Spotify option at least
+/// that wide, or the largest when none is, moved to the larger copy its Spotify CDN address
+/// offers when the option is smaller than `want`. When an image does not say its width, the size
+/// code in a Spotify CDN address decides it.
 pub fn Artwork.image_for(a: Artwork, want: u64) -> Option<ArtworkImage> {
     let best: Option<ArtworkImage> = .None
+    let best_w: u64 = 0u64
     let largest: Option<ArtworkImage> = .None
+    let largest_w: u64 = 0u64
     for img in a.images {
-        match largest {
-            .None => largest = .Some(img.clone())
-            .Some(l) => if img.width >= l.width { largest = .Some(img.clone()) }
+        let w = artwork_image_width(img)
+        if largest is .None || w > largest_w {
+            largest = .Some(img.clone())
+            largest_w = w
         }
-        if img.width >= want {
-            match best {
-                .None => best = .Some(img.clone())
-                .Some(b) => if img.width < b.width { best = .Some(img.clone()) }
+        if w >= want {
+            if best is .None || w < best_w {
+                best = .Some(img.clone())
+                best_w = w
             }
         }
     }
-    match best {
+    let chosen: Option<ArtworkImage> = match best {
         .Some(b) => .Some(b)
         .None => largest
     }
+    match chosen {
+        .Some(img) => .Some(ArtworkImage {
+            url: artwork_larger_url(img.url, want)
+            width: img.width
+            height: img.height
+        })
+        .None => .None
+    }
+}
+
+priv fn artwork_image_width(img: ArtworkImage) -> u64 {
+    if img.width > 0u64 { return img.width }
+    artwork_cdn_width(img.url)
+}
+
+/// Width of the Spotify CDN copy in `url`, or 0 when the address is not a known size.
+pub fn artwork_cdn_width(url: str) -> u64 {
+    let at = url.find("/image/") ?? std.u64.MAX
+    if at == std.u64.MAX { return 0u64 }
+    let start = at + 7u64
+    if start + 16u64 > url.len() { return 0u64 }
+    let family = url[start..start + 8u64]
+    let code = url[start + 12u64..start + 16u64]
+    cdn_width(family, code)
+}
+
+priv fn cdn_width(family: str, code: str) -> u64 {
+    if family == "ab67616d" {
+        if code == "4851" || code == "745c" { return 64u64 }
+        if code == "1e02" || code == "f848" { return 300u64 }
+        if code == "b273" || code == "d452" { return 640u64 }
+        if code == "82c1" { return 1500u64 }
+    } else if family == "ab67706f" {
+        if code == "0001" { return 64u64 }
+        if code == "0002" { return 300u64 }
+        if code == "0003" { return 640u64 }
+        if code == "0004" { return 1280u64 }
+    } else if family == "ab676161" {
+        if code == "f178" { return 160u64 }
+        if code == "5174" { return 320u64 }
+        if code == "e5eb" { return 640u64 }
+    }
+    0u64
+}
+
+/// The same Spotify image moved to the copy nearest `want` pixels when `want` is larger than the
+/// copy in `url`, for example the original upload (`82c1`) behind a 640 pixel album cover. Other
+/// URLs and covers without a larger copy come back unchanged.
+pub fn artwork_larger_url(url: str, want: u64) -> str {
+    let at = url.find("/image/") ?? std.u64.MAX
+    if at == std.u64.MAX { return url.clone() }
+    let start = at + 7u64
+    if start + 16u64 > url.len() { return url.clone() }
+    let family = url[start..start + 8u64]
+    let code = url[start + 12u64..start + 16u64]
+    let have = cdn_width(family, code)
+    if have == 0u64 || want <= have { return url.clone() }
+    let target = cdn_code_for(family, want)
+    if target.len() == 0u64 || target == code { return url.clone() }
+    let head = url[0..start + 12u64]
+    let tail = url[start + 16u64..]
+    "${head}${target}${tail}"
+}
+
+priv fn cdn_code_for(family: str, want: u64) -> str {
+    if family == "ab67616d" {
+        if want > 640u64 { return "82c1" }
+        if want > 300u64 { return "b273" }
+        if want > 64u64 { return "1e02" }
+        return "4851"
+    }
+    if family == "ab67706f" {
+        if want > 640u64 { return "0004" }
+        if want > 300u64 { return "0003" }
+        if want > 64u64 { return "0002" }
+        return "0001"
+    }
+    if family == "ab676161" {
+        if want > 320u64 { return "e5eb" }
+        if want > 160u64 { return "5174" }
+        return "f178"
+    }
+    ""
+}
+
+/// The next smaller Spotify CDN copy of `url`, for a download that failed because a size code is
+/// no longer served, or `.None` when there is no smaller known copy.
+pub fn artwork_fallback_url(url: str) -> Option<str> {
+    let at = url.find("/image/") ?? std.u64.MAX
+    if at == std.u64.MAX { return .None }
+    let start = at + 7u64
+    if start + 16u64 > url.len() { return .None }
+    let family = url[start..start + 8u64]
+    let code = url[start + 12u64..start + 16u64]
+    let next = cdn_fallback_code(family, code)
+    if next.len() == 0u64 || next == code { return .None }
+    let head = url[0..start + 12u64]
+    let tail = url[start + 16u64..]
+    .Some("${head}${next}${tail}")
+}
+
+priv fn cdn_fallback_code(family: str, code: str) -> str {
+    if family == "ab67616d" {
+        if code == "82c1" { return "b273" }
+        if code == "b273" || code == "d452" { return "1e02" }
+        if code == "1e02" || code == "f848" { return "4851" }
+        return ""
+    }
+    if family == "ab67706f" {
+        if code == "0004" { return "0003" }
+        if code == "0003" { return "0002" }
+        if code == "0002" { return "0001" }
+        return ""
+    }
+    if family == "ab676161" {
+        if code == "e5eb" { return "5174" }
+        if code == "5174" { return "f178" }
+        return ""
+    }
+    ""
 }
 
 /// A song as the screens show it. Tracks know whether they can be played right now.

@@ -21,7 +21,7 @@ const LIST_OVERSCAN: f32 = 48.0
 const COMMAND_ROW_H: f32 = 32.0
 const RESULT_ROW_H: f32 = 48.0
 const KIND_COL_W: f32 = 72.0
-const ART_WANT_PX: u64 = 64
+const ART_WANT_PX: u64 = music.ARTWORK_ROW_PX
 
 /// The commands the palette can run. The table below is the one list of definitions.
 @derive(Copy, Eq, Show)

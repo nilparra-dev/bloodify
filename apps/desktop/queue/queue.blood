@@ -3,7 +3,7 @@
 namespace desktop.queue
 
 /// Width the queue artwork is decoded at.
-const ART_PX: u64 = 64u64
+const ART_PX: u64 = music.ARTWORK_ROW_PX
 
 /// Most artwork cache slots kept for queue rows; more than a tall window shows at once.
 const MAX_ART_ENTRIES: u64 = 64u64

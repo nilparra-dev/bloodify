@@ -2,8 +2,8 @@
 /// when the large one arrives.
 namespace desktop.viewer
 
-/// Size asked from the artwork store: the largest Spotify has.
-const COVER_PX: u64 = 640u64
+/// Size asked from the artwork store: the largest copy Spotify has.
+const COVER_PX: u64 = music.ARTWORK_LARGE_PX
 
 /// Share of the window's shorter side the cover may take.
 const FILL: f32 = 0.78

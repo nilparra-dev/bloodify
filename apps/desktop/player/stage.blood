@@ -4,7 +4,7 @@
 namespace desktop.player
 
 /// Size the large cover is decoded at.
-const BIG_ART_PX: u64 = 640u64
+const BIG_ART_PX: u64 = music.ARTWORK_LARGE_PX
 
 /// Share of the way the cover has to be dragged to stay open, or to close.
 const DROP_SHARE: f32 = 0.18
