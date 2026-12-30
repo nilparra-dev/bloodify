@@ -3,6 +3,9 @@
 /// besides `std.sys.Fs`, `std.sys.Net` and `std.sys.Clock` goes through the host-call inbox.
 namespace soloist
 
+/// Largest HTTP upgrade response the WebSocket handshake accepts, including headers.
+priv const HANDSHAKE_MAX_BYTES: u64 = 65_536u64
+
 @derive(Eq, Show)
 pub struct Pending {
     pub request: music.RequestId
@@ -1571,7 +1574,8 @@ priv fn run_session(
     let head_end: u64 = std.u64.MAX
     let handshake_deadline: u64 = now_ms() + HANDSHAKE_TIMEOUT_MS
     let handshake_lost: bool = false
-    while head_end == std.u64.MAX && !handshake_lost {
+    let handshake_too_large: bool = false
+    while head_end == std.u64.MAX && !handshake_lost && !handshake_too_large {
         if stopping(runtime) {
             set_proc(runtime, .None)
             return .Stopped
@@ -1604,19 +1608,26 @@ priv fn run_session(
         match rr {
             .Ok(0u64) => handshake_lost = true,
             .Ok(_) => {
-                head_end = find_header_end(resp_buf.view_of())
+                if resp_buf.len() > HANDSHAKE_MAX_BYTES {
+                    handshake_too_large = true
+                } else {
+                    head_end = find_header_end(resp_buf.view_of())
+                }
             },
             .Err(err) => {
                 if !(err.kind is .WouldBlock) { handshake_lost = true }
             }
         }
-        if head_end == std.u64.MAX && !handshake_lost {
+        if head_end == std.u64.MAX && !handshake_lost && !handshake_too_large {
             if now_ms() >= handshake_deadline {
                 return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "Soloist did not answer the WebSocket upgrade in time" })
             }
             drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
             sleep_ms(5u64)
         }
+    }
+    if handshake_too_large {
+        return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "the Soloist handshake response is too large" })
     }
     if handshake_lost || head_end == std.u64.MAX {
         return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Offline { detail: "Soloist closed the WebSocket handshake" })
