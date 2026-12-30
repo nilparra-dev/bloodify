@@ -187,7 +187,7 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 ## Tests
 
-`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 42 tests cover only failures that would hurt:
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 43 tests cover only failures that would hurt:
 
 | Group | Tests | Protects |
 |---|---|---|
@@ -197,4 +197,4 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 | storage (7) | `storage_tests` | Settings round trip and damaged-file recovery, library cache versioning and staleness, artwork serving, deduplication and memory and disk caching, LRU eviction, cache clearing, info and cancellation, account cleanup, log limit and redaction |
 | soloist (5) | `soloist_tests` | WebSocket handshake and accept key, masked frames and fragmentation, decoder limits, protocol event folding and position extrapolation, build dates, expiry, backoff, key rules and download host |
 | windows_host (9) | `windows_host_tests` | SHA-256 and random bytes, Credential Manager round trip, archive extraction and refusals, process streams, exit codes, stop and kill, loopback HTTP, timeout and cancellation, redirects, desktop validation |
-| desktop demo (2) | `shell_demo_tests` | Sidebar to playlist, wheel scrolling, pages ahead and bounded realized nodes; an ownerless snapshot does not complete a pending request |
+| desktop demo (3) | `shell_demo_tests` | Sidebar to playlist, wheel scrolling, pages ahead and bounded realized nodes; an ownerless snapshot does not complete a pending request; upload queue cap and image LRU reuse and eviction |

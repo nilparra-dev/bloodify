@@ -86,3 +86,46 @@ test "an ownerless player snapshot does not complete a pending request" {
         assert app.player.playback.item is .Some(_)
     }
 }
+
+test "image uploads are bounded and reuse or evict by URL and pixel size" {
+    let uploads = desktop.shell.PendingUploads.new()
+    let owner = music.new_owner()
+    let i: u64 = 0u64
+    while i < desktop.shell.MAX_PENDING_UPLOADS + 2u64 {
+        uploads.push(desktop.shell.PendingUpload {
+            request: music.new_request(owner)
+            url: "${i}"
+            width: 64u32
+            height: 64u32
+            pixels: []
+        })
+        i += 1u64
+    }
+    let .Some(first) = uploads.take() else { assert false; return }
+    assert first.url == "2"
+    let remaining: u64 = 0u64
+    while uploads.take() is .Some(_) { remaining += 1u64 }
+    assert remaining == desktop.shell.MAX_PENDING_UPLOADS - 1u64
+
+    let registry = desktop.shell.ImageRegistry.new()
+    let .Some(slot0) = ui.ExternalSlot.new(1u32) else { assert false; return }
+    let id0 = ui.ImageId.external(slot0)
+    let .Some(slot1) = ui.ExternalSlot.new(2u32) else { assert false; return }
+    let id1 = ui.ImageId.external(slot1)
+    let i: u64 = 0u64
+    while i < desktop.shell.MAX_UPLOADED_IMAGES {
+        let .Some(slot) = ui.ExternalSlot.new((i % ui.MAX_EXTERNAL.to_u64()).to_u32() + 1u32) else { assert false; return }
+        let evicted = registry.insert(desktop.shell.ImageKey { url: "${i}", width: 64u32, height: 64u32 }, ui.ImageId.external(slot))
+        assert evicted is .None
+        i += 1u64
+    }
+    assert registry.find("0", 64u32, 64u32) == .Some(id0)
+    assert registry.find("0", 128u32, 64u32) is .None
+    let .Some(slot2) = ui.ExternalSlot.new(3u32) else { assert false; return }
+    let evicted = registry.insert(desktop.shell.ImageKey { url: "128", width: 64u32, height: 64u32 }, ui.ImageId.external(slot2))
+    assert evicted == .Some(id1)
+    assert registry.find("0", 64u32, 64u32) == .Some(id0)
+    assert registry.find("1", 64u32, 64u32) is .None
+    assert registry.take_all().len() == desktop.shell.MAX_UPLOADED_IMAGES
+    assert registry.find("0", 64u32, 64u32) is .None
+}
