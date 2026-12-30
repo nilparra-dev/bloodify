@@ -290,7 +290,7 @@ priv fn run_probe(
     let deadline: u64 = now_ms() + PROBE_TIMEOUT_MS
     while !exited {
         if stopping(runtime) {
-            set_proc(runtime, .None)
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
             return .Stopped
         }
         let more: bool = true
@@ -365,6 +365,14 @@ priv fn run_key_process(
             return .Failed { code: -1i32 }
         }
     }
+    if stopping(runtime) {
+        let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+        return .Stopped
+    }
+    if is_cancelled(runtime, request.raw) {
+        let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+        return .Cancelled
+    }
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(key.len() + 1u64)
     bytes.push_str(key)
     bytes.push_byte(10u8)
@@ -387,12 +395,11 @@ priv fn run_key_process(
     let deadline: u64 = now_ms() + KEY_TIMEOUT_MS
     while !exited {
         if stopping(runtime) {
-            set_proc(runtime, .None)
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
             return .Stopped
         }
         if is_cancelled(runtime, request.raw) {
             let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
-            complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
             return .Cancelled
         }
         let more: bool = true
@@ -1275,9 +1282,6 @@ priv fn fail_start(
         .Some(id) => {
             stop_process_brief(runtime, host, id, proc_ch)
             set_proc(runtime, .None)
-            if !stopping(runtime) {
-                set_proc(runtime, .None)
-            }
         },
         .None => {}
     }
@@ -1447,6 +1451,7 @@ priv fn run_session(
     let early_exit: Option<i32> = .None
     while port is .None && early_exit is .None {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             return .Stopped
         }
@@ -1504,6 +1509,7 @@ priv fn run_session(
         .None => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("Soloist did not write its port"))
     }
     if stopping(runtime) {
+        stop_process_brief(runtime, host, pid, proc_ch)
         set_proc(runtime, .None)
         return .Stopped
     }
@@ -1521,6 +1527,7 @@ priv fn run_session(
     let connect_deadline: u64 = now_ms() + CONNECT_TIMEOUT_MS
     while connected is .None {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             discard_connected(move connected)
             return .Stopped
@@ -1614,6 +1621,7 @@ priv fn run_session(
     let handshake_too_large: bool = false
     while head_end == std.u64.MAX && !handshake_lost && !handshake_too_large {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             return .Stopped
         }
@@ -1683,6 +1691,7 @@ priv fn run_session(
 
     match online_loop(mut w, runtime, host, job_ch, proc_ch, fd, start_req, leftover) {
         .Stopped => {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             .Stopped
         },
@@ -1714,6 +1723,7 @@ priv fn run_session(
                 emit_failed(runtime, offline(detail))
                 .Crashed { detail, stable }
             } else {
+                stop_process_brief(runtime, host, pid, proc_ch)
                 set_proc(runtime, .None)
                 .Stopped
             }
