@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the latest 1.0.x release. Older versions are not supported once a newer one is published.
+Security fixes go into the latest release. Older versions are not supported once a newer one is published.
 
 ## Reporting a vulnerability
 

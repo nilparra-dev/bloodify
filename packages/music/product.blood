@@ -6,7 +6,7 @@ namespace music.product
 pub const NAME: str = "Bloodify"
 
 /// The app version shown in settings. Kept equal to `apps/desktop/package.blood`.
-pub const VERSION: str = "1.0.0"
+pub const VERSION: str = "0.1.0"
 
 /// Windows AppUserModelID used for taskbar grouping, notifications and the tray.
 pub const APP_ID: str = "Bloodify.Desktop"

@@ -36,7 +36,7 @@ Build the app and the per-user installer from the repository root:
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-The installer is written to `build\installer\Bloodify-1.0.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the logo, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
+The installer is written to `build\installer\Bloodify-0.1.0-setup.exe`. It needs Inno Setup 6 and needs no administrator rights. It installs `Bloodify.exe`, the bundled fonts, the logo, the icon and notices under `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. User data stays in `%LOCALAPPDATA%\Bloodify`. The uninstaller removes the app, Soloist and the cache, and asks before removing settings and saved sign-in. Silent uninstalls keep settings and saved sign-in unless `/REMOVEDATA=1` is passed.
 
 You can also run `build\Bloodify.exe` straight from the repository after `scripts\build.cmd`. The app looks for `assets\fonts` next to `Bloodify.exe`, one folder above it or in the current directory, and falls back to Segoe UI and Consolas when the files are missing.
 
@@ -116,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 The live app writes failures with their reason, sign-in and player setup steps and page names to `%LOCALAPPDATA%\Bloodify\bloodify.log`, up to 256 KiB. It never writes songs, playlists, searches, accounts, tokens or keys. `--debug` adds successful answers and prints the log to the console. When the previous run crashed or was ended by force, the next one says so in its first line.
 
-Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 121 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
+Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 128 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 
 Repository layout:
 

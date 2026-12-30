@@ -4,7 +4,7 @@ Bloodify releases are Windows installers published as GitHub Releases, with a si
 
 ## Current status
 
-No public release has been cut yet. GitHub Actions is configured for CI and releases, but billing is blocked on this account, so neither workflow has run to completion. No signed release, code-signed installer, install on a clean PC or real rollback has been exercised. Treat the first release as a supervised test on a clean Windows 10 or 11 machine.
+Version 0.1.0 is prepared but has not been tagged or published. GitHub Actions is configured for CI and releases, but billing is blocked on this account, so neither workflow has run to completion. No signed release, code-signed installer, install on a clean PC or real rollback has been exercised. Treat the first release as a supervised test on a clean Windows 10 or 11 machine.
 
 ## Version
 
@@ -17,23 +17,17 @@ The release workflow reads both and fails when they differ or when a pushed tag 
 
 ### Version numbers
 
-The owner decided on 30 December 2026 that the first release is **0.1.0**, not 1.0.0. The files still say 1.0.0, which was never tagged or published, so nobody has a copy that the lower number would stop from updating.
+The first release is **0.1.0**.
 
 - `0.1.1` for fixes, `0.2.0` for new features.
 - `1.0.0` when every part has been tested, the app works on someone else's PC and the owner has decided whether to show the Spotify logo beside Spotify's content.
-
-The change to 0.1.0 belongs to the first release commit, together with:
-
-- `CHANGELOG.md`: move everything under `Unreleased` and `1.0.0` into one `0.1.0` section.
-- `apps/desktop/updates/updates_tests.blood`: one test expects 1.0.0 not to be newer than the app's `VERSION`, and others use 1.0.0 as the installed version.
-- The 1.0.0 in the installer name in `README.md` and in the examples in this guide and `installer/README.md`.
 
 `package.lock` pins Blood packages at their own versions. Those numbers have nothing to do with the Bloodify version.
 
 ## Checklist before tagging
 
 1. Merge the work for the release on `main`.
-2. Bump `VERSION` in `packages/music/product.blood` and `version` in `apps/desktop/package.blood` together, in a commit of its own such as `chore(release): 1.0.0`.
+2. Bump `VERSION` in `packages/music/product.blood` and `version` in `apps/desktop/package.blood` together, in a commit of its own such as `chore(release): 0.1.0`.
 3. Run `scripts\check.cmd`. It must pass with `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`, with no failures or skips.
 4. Run `scripts\build.cmd` and check `build\Bloodify.exe --demo` on a clean machine or VM.
 5. Run `powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1` and confirm it writes `build\installer\Bloodify-<version>-setup.exe`.
@@ -89,7 +83,7 @@ Workflow secrets:
 These steps produce the same assets as the workflow. Run them in PowerShell 7 (`pwsh`) from the repository root on Windows with the release commit checked out, `scripts\check.cmd` passing, and the update signing key available outside the repository. PowerShell 7 provides the ECDSA PEM import and `ToHexString` calls used below.
 
 ```powershell
-$version = "1.0.0"
+$version = "0.1.0"
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 New-Item -ItemType Directory -Force dist | Out-Null
