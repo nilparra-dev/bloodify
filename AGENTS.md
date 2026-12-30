@@ -16,8 +16,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 
 - `.toolchain\` and `build\` are gitignored. `toolchain.ps1` never installs anything: if Clang 16 or newer or the Visual Studio C++ tools are missing, it names what is missing and exits non-zero.
 - Run `scripts\check.cmd` before every commit. It must pass without edits or skipped checks.
-- Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` and reviews it.
-- Without `--demo` the app prints a message and exits non-zero, because the shell is not wired to the live layers yet. Keep it that way until it is.
+- Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` or `build\Bloodify.exe` and reviews it.
+- Without `--demo` the app starts on the live layers. Testing live sign-in, playback or Soloist needs a real account, a real browser and a real PC; automated tests stay on `music.memory.Demo` and headless scenes.
 
 ## Where things live
 
@@ -29,7 +29,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 | `packages/soloist` | Live `Player` layer (`soloist.Player.Live`) for Soloist download, install, key setup, process supervision, WebSocket and playback. `caps: [.Clock, .Env, .Fs, .Net, .Scheduler]`. Same import rule. |
 | `packages/storage` | Live `Settings`, `LibraryCache` and `ArtworkStore` layers (`storage.Live`), account cleanup and bounded diagnostic log. `caps: [.Fs, .Clock, .Env, .Scheduler]`. Same import rule. |
 | `packages/windows_host` | Live `Http`, `Secrets`, `Hashing`, `Processes`, `Archives` and `Desktop` layers over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. `caps: [.Fs, .Scheduler]`, `test_caps: [.Env, .Net]`. It is the only package allowed `ffi` with C sources. |
-| `apps/desktop/shell` | Program entry, layout, sidebar, player bar host, navigation, background pump and the one `update` and `draw`. The app root declares `caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]` and grants each live dependency its capabilities. |
+| `apps/desktop/shell` | Program entry wiring for demo and live providers, font registration, layout, sidebar with the one-colour Spotify logo, player bar host, navigation, background pump, notice banner and the one `update` and `draw`. The app root declares `caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]` and grants each live dependency its capabilities. |
 | `apps/desktop/text.blood` | Every user-facing sentence, in English. Views read strings from here. |
 | `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. |
 
@@ -44,7 +44,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
 ```
 
-- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) react to `Msg.Page`: `Entered { owner, route }`, `Left`, `Resized`, `Answer(ServiceAnswer)` and `Image(ImageReady)`. Ignore routes, answers and image ids that are not yours.
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) react to `Msg.Page`: `Entered { owner, route }`, `Left`, `Resized`, `Answer(ServiceAnswer)` and `Image(ImageReady)`. Ignore routes, answers and image ids that are not yours. `Ctx.live` is true on live layers and false in `--demo` and demo tests.
 - Chrome features (`player`, `queue`, `palette`) add `Service(desktop.shell.ServiceAnswer)` to their `Msg` for shell-owner answers and ownerless player snapshots, and `Image(desktop.shell.ImageReady)` for uploaded artwork ids.
 - To show artwork, call `music.ArtworkStore.get(ctx.owner, url, want_px)` in `on`, count the request, keep the request id and URL in state, and when `ImageReady` arrives with that request pass `image: .Some(ready.image)` to `design.artwork`. The shell uploads, deduplicates and releases the window images; see `docs/architecture.md`.
 - Start requests in `on`, never in `draw`. Return `Outcome.requested(n)` with the number of requests submitted. The shell records them and pumps their answers in the same turn.
@@ -57,8 +57,11 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 ## Live mode
 
-- The shell still launches only on the in-memory demo layers with `--demo`. Wiring live mode means providing `std.sys.Host`, `std.sys.Threads.Live`, `windows_host.NativeSys` and the six `windows_host` layers, `spotify.Live`, `soloist.Player.Live` and `storage.Live` in `main.blood`, registering the fonts with `design.install_fonts` before the first frame, and keeping `--demo` working.
-- In live mode the shell must keep calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. Ownerless Soloist snapshots, crash restarts, the 14-day update preparation, sign-in callback completion after `SigningIn`, and `429` gates advance only in `poll`.
+- `main.blood` provides `ui.WindowHost` and `music.memory.Demo` for `--demo`, and `std.sys.Host`, `std.sys.Threads.Live`, `windows_host.NativeSys` and the six `windows_host` layers, `spotify.Live`, `soloist.Player.Live`, `storage.Live` together with `ui.WindowHost` without the flag. Both call `shell.launch(live)`.
+- `launch` calls `design.install_fonts(mut runner, base_dir)` before the first frame, finding `assets\fonts` in the working directory, the executable folder or its parent, and falls back to `design.install_system_fonts(mut runner)` when the files are missing. Packaged builds put `assets\fonts` next to the executable.
+- In live mode the shell keeps calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. The pump timer is 16 ms while requests are tracked, 50 ms while the live player setup is `Starting`, `NeedsPairing`, `Downloading` or `Ready`, or the session is `SigningIn`, and absent otherwise so an idle window sleeps. `Desktop.poll_events` is drained on each pump. Ownerless Soloist snapshots, crash restarts, the 14-day update preparation, sign-in callback completion after `SigningIn`, and `429` gates advance only in `poll`.
+- `LibraryCache.load` fills the sidebar before the account refresh. The shell starts `Account.session` once preferences arrive, enters the routed pages and requests `Catalog.playlists` when the session is `Active`, and shows a shell-owned banner for offline, expired session, stopped player and account setup or sign-out. Demo mode keeps the same visible pages without account prompts.
+- On sign-out, Settings calls `storage.clear_account()` in live mode after `Account.sign_out` answers `SignedOut`, clears `ArtworkStore` and `LibraryCache` through their services, and sends `ShellMsg.SessionChanged` so the shell empties the sidebar.
 - The `music` system services `Http`, `Secrets`, `Hashing`, `Desktop`, `Processes` and `Archives` are not shareable. The `spotify` and `soloist` workers hand calls to them to the UI thread through bounded host queues that `poll` drains. Soloist install may block `poll` briefly while `Archives.extract` or `Desktop.verify_authenticode` runs.
 
 ## Contracts

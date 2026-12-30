@@ -1,35 +1,522 @@
-/// Settings: theme, startup, account, client ID, player status, cache and licences. An empty
-/// state until those controls are drawn here.
+/// Settings: theme, startup, account, client ID, player status, cache, version and licences.
+/// Requests use the page owner from `Entered`; every change is saved through `Settings.save`.
 namespace desktop.settings
 
+const THEME_SEGMENT_W: f32 = 320.0
+
+/// Load state of the settings form.
+@derive(Eq, Show)
+pub enum LoadState {
+    Loading
+    Ready
+    Failed { problem: music.Problem }
+}
+
+/// Last save or action result shown to the user.
+@derive(Eq, Show)
+pub enum Flash {
+    None
+    Saved
+    InvalidClientId
+    CacheCleared
+    Error { problem: music.Problem }
+}
+
 /// Settings' state.
-@derive(Copy, Eq, Show)
-pub struct State {}
+pub struct State {
+    pub active: bool
+    pub owner: music.OwnerId
+    pub status: LoadState
+    pub prefs: music.Preferences
+    pub session: music.Session
+    pub client_id_text: str
+    pub client_id_error: bool
+    pub player: music.PlayerSetup
+    pub cache_info: Option<music.ArtworkCacheInfo>
+    pub cache_loading: bool
+    pub cache_failed: Option<music.Problem>
+    pub clearing: bool
+    pub sign_out_pending: bool
+    pub saving: bool
+    pub session_pending: bool
+    pub flash: Flash
+}
 
 /// Settings' messages.
 @derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
+    SetTheme(u64)
+    ToggleStartWithWindows
+    ToggleCloseToTray
+    TypedClientId(str)
+    SaveClientId
+    SignIn
+    SignOut
+    OpenSetup
+    RetryPlayer
+    ClearCache
 }
 
 pub fn State.new() -> State {
-    State {}
+    State {
+        active: false
+        owner: music.new_owner()
+        status: .Loading
+        prefs: music.Preferences.defaults()
+        session: music.Session.SignedOut
+        client_id_text: ""
+        client_id_error: false
+        player: .NotInstalled
+        cache_info: .None
+        cache_loading: false
+        cache_failed: .None
+        clearing: false
+        sign_out_pending: false
+        saving: false
+        session_pending: false
+        flash: .None
+    }
 }
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = state
-    desktop.shell.draw_empty_page("settings", desktop.text.settings_title(), desktop.text.settings_empty_title(), desktop.text.settings_empty_body(), pal, screen, mut v)
+    let _ = screen
+    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+            v.text("title", desktop.text.settings_title(), title_style)
+        }
+        match state.status {
+            .Loading => {
+                v.col("settings_loading", ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_2, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+                }) { mut v =>
+                    design.skeleton_lines(mut v, "settings_skeleton", 6u64, design.SKELETON_LINE_H, design.SPACE_3, pal)
+                }
+            }
+            .Failed { problem } => {
+                design.error_state(
+                    mut v,
+                    "settings_failed",
+                    design.ErrorState {
+                        title: desktop.text.settings_load_failed()
+                        body: desktop.text.problem_line(problem)
+                        retry_label: desktop.text.action_try_again()
+                    },
+                    pal,
+                    .Some(desktop.Msg.Settings(Msg.Reload)),
+                )
+            }
+            .Ready => {
+                design.scroll_area(mut v, "settings_scroll", design.SPACE_6, |mut v| {
+                    v.col("settings_body", ui.Box {
+                        w: .Fill
+                        h: .Hug
+                        gap: design.SPACE_6
+                        pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
+                    }) { mut v =>
+                        draw_flash(state, pal, mut v)
+                        draw_appearance(state, pal, mut v)
+                        draw_playback(state, pal, mut v)
+                        draw_account(state, pal, mut v)
+                        draw_client_id(state, pal, mut v)
+                        draw_cache(state, pal, mut v)
+                        draw_about(pal, mut v)
+                    }
+                })
+            }
+        }
+    }
+}
+
+priv fn draw_flash(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let line = match state.flash {
+        .None => "",
+        .Saved => desktop.text.settings_saved(),
+        .CacheCleared => desktop.text.settings_cache_cleared(),
+        .InvalidClientId => desktop.text.settings_client_id_invalid(),
+        .Error { problem } => desktop.text.problem_line(problem)
+    }
+    if line.len() == 0u64 { return }
+    let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
+    v.row("flash", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.text("text", line, st)
+    }
+}
+
+priv fn section_title(mut v: ui.View<desktop.Msg>, pal: design.Palette, label: str) {
+    let st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    v.row("section_title", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.text("label", label, st)
+    }
+}
+
+priv fn body_text(mut v: ui.View<desktop.Msg>, pal: design.Palette, text: str) {
+    let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.row("body", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.text("text", text, st)
+    }
+}
+
+priv fn draw_appearance(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("appearance", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_appearance())
+        let labels: [str; 3] = [
+            desktop.text.theme_dark(),
+            desktop.text.theme_light(),
+            desktop.text.theme_follow_windows(),
+        ]
+        let selected: u64 = match state.prefs.theme {
+            .Dark => 0u64,
+            .Light => 1u64,
+            .FollowWindows => 2u64
+        }
+        v.row("theme_row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            design.segments(mut v, "theme", labels, selected, THEME_SEGMENT_W, pal, |i| desktop.Msg.Settings(Msg.SetTheme(i)))
+        }
+        design.switch(mut v, "start_with_windows", desktop.text.settings_start_with_windows(), design.SwitchSpec { checked: state.prefs.start_with_windows }, pal, desktop.Msg.Settings(Msg.ToggleStartWithWindows))
+        design.switch(mut v, "close_to_tray", desktop.text.settings_close_to_tray(), design.SwitchSpec { checked: state.prefs.close_to_tray }, pal, desktop.Msg.Settings(Msg.ToggleCloseToTray))
+    }
+}
+
+priv fn draw_playback(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("playback", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_playback())
+        body_text(mut v, pal, desktop.text.player_setup_line(state.player))
+        let retry = state.player is .Failed { .. } | .BuildExpired
+        v.row("playback_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+            if retry {
+                design.button(mut v, "retry_player", desktop.text.action_retry(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.RetryPlayer))
+            }
+            design.button(mut v, "open_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+        }
+    }
+}
+
+priv fn draw_account(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("account", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_account())
+        body_text(mut v, pal, desktop.text.session_line(state.session))
+        let active = state.session.is_active()
+        let signing_in = state.session is .SigningIn { .. }
+        let can_sign_in = music.normalize_client_id(state.client_id_text).len() > 0u64
+        v.row("account_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+            if active {
+                design.button(mut v, "sign_out", desktop.text.action_sign_out(), design.ButtonSpec { kind: .Secondary, disabled: state.sign_out_pending }, pal, desktop.Msg.Settings(Msg.SignOut))
+            } else if signing_in {
+                design.button(mut v, "open_setup_signing", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+            } else {
+                design.button(mut v, "sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Secondary, disabled: !can_sign_in || state.session_pending }, pal, desktop.Msg.Settings(Msg.SignIn))
+                design.button(mut v, "open_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+            }
+        }
+    }
+}
+
+priv fn draw_client_id(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let can_save = music.normalize_client_id(state.client_id_text).len() > 0u64 && !state.saving
+    v.col("client_id", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_client_id())
+        design.text_field(mut v, "client_id_field", desktop.text.settings_client_id(), state.client_id_text, pal, false, |move text| desktop.Msg.Settings(desktop.settings.Msg.TypedClientId(text)))
+        body_text(mut v, pal, desktop.text.settings_client_id_hint())
+        if state.client_id_error {
+            body_text(mut v, pal, desktop.text.settings_client_id_invalid())
+        }
+        v.row("client_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+            design.button(mut v, "save_client_id", desktop.text.action_save(), design.ButtonSpec { kind: .Secondary, disabled: !can_save }, pal, desktop.Msg.Settings(Msg.SaveClientId))
+        }
+    }
+}
+
+priv fn draw_cache(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let summary = if state.cache_loading {
+        desktop.text.settings_cache_loading()
+    } else if state.cache_failed is .Some(problem) {
+        desktop.text.problem_line(problem)
+    } else if state.cache_info is .Some(info) {
+        desktop.text.settings_cache_usage(info.bytes_on_disk, info.limit_bytes)
+    } else {
+        desktop.text.settings_cache_loading()
+    }
+    v.col("cache", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_cache())
+        body_text(mut v, pal, summary)
+        let label = if state.clearing { desktop.text.settings_clearing() } else { desktop.text.settings_clear_cache() }
+        v.row("cache_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+            design.button(mut v, "clear_cache", label, design.ButtonSpec { kind: .Secondary, disabled: state.clearing }, pal, desktop.Msg.Settings(Msg.ClearCache))
+        }
+    }
+}
+
+priv fn draw_about(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("about", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        section_title(mut v, pal, desktop.text.settings_about())
+        body_text(mut v, pal, desktop.text.settings_version())
+        body_text(mut v, pal, desktop.text.settings_licences_title())
+        body_text(mut v, pal, desktop.text.settings_licences_body())
+    }
 }
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
-pub fn on(mut _state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
-    let _ = ctx
-    let _ = cmds
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
     match msg {
-        .Page(_) => {}
-        .Reload => {}
+        .Page(page) => match page {
+            .Entered { owner, route } => match route {
+                .Settings => {
+                    state.active = true
+                    state.owner = owner
+                    return start_load(mut state, owner)
+                }
+                _ => {
+                    state.active = false
+                    desktop.shell.Outcome.none()
+                }
+            }
+            .Left => {
+                state.active = false
+                state.sign_out_pending = false
+                state.clearing = false
+                state.saving = false
+                state.session_pending = false
+                desktop.shell.Outcome.none()
+            }
+            .Resized => desktop.shell.Outcome.none(),
+            .Answer(answer) => receive(mut state, move answer, ctx, mut cmds),
+            .Image(_) => desktop.shell.Outcome.none()
+        }
+        .Reload => {
+            if !state.active { return desktop.shell.Outcome.none() }
+            state.owner = ctx.owner
+            start_load(mut state, ctx.owner)
+        }
+        .SetTheme(index) => {
+            let mode = match index {
+                0u64 => music.ThemeMode.Dark
+                1u64 => music.ThemeMode.Light
+                2u64 => music.ThemeMode.FollowWindows
+                _ => return desktop.shell.Outcome.none()
+            }
+            state.prefs.theme = mode
+            save(mut state, ctx.owner)
+        }
+        .ToggleStartWithWindows => {
+            let next = !state.prefs.start_with_windows
+            match music.Desktop.set_start_with_windows(next) {
+                .Ok(()) => {
+                    state.prefs.start_with_windows = next
+                    save(mut state, ctx.owner)
+                }
+                .Err(problem) => {
+                    state.flash = .Error { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+        }
+        .ToggleCloseToTray => {
+            state.prefs.close_to_tray = !state.prefs.close_to_tray
+            save(mut state, ctx.owner)
+        }
+        .TypedClientId(text) => {
+            state.client_id_text = text
+            state.client_id_error = state.client_id_text.len() > 0u64 && music.normalize_client_id(state.client_id_text).len() == 0u64
+            desktop.shell.Outcome.none()
+        }
+        .SaveClientId => {
+            let cid = music.normalize_client_id(state.client_id_text)
+            if cid.len() == 0u64 {
+                state.client_id_error = true
+                state.flash = .InvalidClientId
+                return desktop.shell.Outcome.none()
+            }
+            state.client_id_error = false
+            state.prefs.client_id = cid
+            save(mut state, ctx.owner)
+        }
+        .SignIn => {
+            let cid = music.normalize_client_id(state.client_id_text)
+            if cid.len() == 0u64 {
+                state.client_id_error = true
+                state.flash = .InvalidClientId
+                return desktop.shell.Outcome.none()
+            }
+            let count: u64 = 0u64
+            if state.prefs.client_id != cid {
+                state.prefs.client_id = cid.clone()
+                state.saving = true
+                let _ = music.Settings.save(ctx.owner, state.prefs.clone())
+                count += 1u64
+            }
+            state.session_pending = true
+            state.flash = .None
+            let _ = music.Account.sign_in(ctx.owner, cid)
+            desktop.shell.Outcome.requested(count + 1u64)
+        }
+        .SignOut => {
+            if state.sign_out_pending { return desktop.shell.Outcome.none() }
+            state.sign_out_pending = true
+            state.session_pending = true
+            let _ = music.Account.sign_out(ctx.owner)
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .OpenSetup => {
+            cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
+            desktop.shell.Outcome.none()
+        }
+        .RetryPlayer => {
+            let _ = music.Player.retry(ctx.owner)
+            desktop.shell.Outcome.requested(1u64)
+        }
+        .ClearCache => {
+            if state.clearing { return desktop.shell.Outcome.none() }
+            state.clearing = true
+            state.flash = .None
+            let _ = music.ArtworkStore.clear_cache(ctx.owner)
+            let _ = music.LibraryCache.clear(ctx.owner)
+            desktop.shell.Outcome.requested(2u64)
+        }
     }
-    desktop.shell.Outcome.none()
+}
+
+priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome
+    needs { music.Settings, music.Player, music.ArtworkStore } {
+    state.status = .Loading
+    state.flash = .None
+    state.client_id_error = false
+    state.cache_loading = true
+    state.cache_failed = .None
+    state.clearing = false
+    state.sign_out_pending = false
+    state.saving = false
+    state.session_pending = false
+    let _ = music.Settings.load(owner)
+    let _ = music.Player.setup(owner)
+    let _ = music.ArtworkStore.cache_info(owner)
+    desktop.shell.Outcome.requested(3u64)
+}
+
+priv fn save(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Settings } {
+    state.saving = true
+    state.flash = .None
+    let _ = music.Settings.save(owner, state.prefs.clone())
+    desktop.shell.Outcome.requested(1u64)
+}
+
+priv fn receive(mut state: State, move answer: desktop.shell.ServiceAnswer, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+    needs { music.Account, music.LibraryCache, music.ArtworkStore, std.sys.Fs, std.sys.Env } {
+    match answer {
+        .Settings(ev) => match ev {
+            .Loaded { outcome, .. } => match outcome {
+                .Ok(prefs) => {
+                    state.prefs = prefs.clone()
+                    state.client_id_text = prefs.client_id.clone()
+                    state.client_id_error = false
+                    state.status = .Ready
+                    state.session_pending = true
+                    let _ = music.Account.session(ctx.owner, prefs.client_id)
+                    desktop.shell.Outcome.requested(1u64)
+                }
+                .Err(problem) => {
+                    state.status = .Failed { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+            .Saved { settings, outcome, .. } => {
+                state.saving = false
+                match outcome {
+                    .Ok(()) => {
+                        state.prefs = settings.clone()
+                        state.client_id_text = settings.client_id.clone()
+                        state.flash = .Saved
+                        cmds.send(desktop.Msg.Shell(desktop.ShellMsg.PreferencesChanged(settings)))
+                    }
+                    .Err(problem) => {
+                        state.flash = .Error { problem }
+                    }
+                }
+                desktop.shell.Outcome.none()
+            }
+        }
+        .Account(ev) => {
+            state.session_pending = false
+            match ev.outcome {
+                .Ok(session) => {
+                    state.session = session.clone()
+                    cmds.send(desktop.Msg.Shell(desktop.ShellMsg.SessionChanged(session.clone())))
+                    if session is .SignedOut && state.sign_out_pending {
+                        state.sign_out_pending = false
+                        if ctx.live {
+                            let _ = storage.clear_account()
+                        }
+                        state.cache_loading = true
+                        state.cache_info = .None
+                        let _ = music.ArtworkStore.clear_cache(ctx.owner)
+                        let _ = music.LibraryCache.clear(ctx.owner)
+                        return desktop.shell.Outcome.requested(2u64)
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                .Err(problem) => {
+                    state.sign_out_pending = false
+                    state.flash = .Error { problem }
+                    desktop.shell.Outcome.none()
+                }
+            }
+        }
+        .Player(ev) => {
+            match ev {
+                .Setup { setup } => {
+                    state.player = setup
+                }
+                .Failed { problem } => {
+                    state.flash = .Error { problem }
+                }
+                .Command { outcome: .Err(problem), .. } => {
+                    state.flash = .Error { problem }
+                }
+                _ => {}
+            }
+            desktop.shell.Outcome.none()
+        }
+        .ArtworkStore(ev) => {
+            match ev {
+                .CacheInfo { outcome, .. } => {
+                    state.cache_loading = false
+                    match outcome {
+                        .Ok(info) => {
+                            state.cache_info = .Some(info)
+                            state.cache_failed = .None
+                        }
+                        .Err(problem) => {
+                            state.cache_info = .None
+                            state.cache_failed = .Some(problem)
+                        }
+                    }
+                    desktop.shell.Outcome.none()
+                }
+                .Cleared { outcome, .. } => {
+                    match outcome {
+                        .Ok(()) => {
+                            state.clearing = false
+                            state.flash = .CacheCleared
+                            state.cache_loading = true
+                            let _ = music.ArtworkStore.cache_info(ctx.owner)
+                            desktop.shell.Outcome.requested(1u64)
+                        }
+                        .Err(problem) => {
+                            state.clearing = false
+                            state.flash = .Error { problem }
+                            desktop.shell.Outcome.none()
+                        }
+                    }
+                }
+                _ => desktop.shell.Outcome.none()
+            }
+        }
+        _ => desktop.shell.Outcome.none()
+    }
 }

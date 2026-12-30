@@ -1,25 +1,41 @@
 # Bloodify
 
-Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It opens a window with a library sidebar, a content panel and a player bar. The live packages for Spotify, Soloist, storage and Windows services exist, but the app shell is not wired to them yet, so the app currently runs on an in-memory demo library.
+Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. It opens a window with a library sidebar, a home page for recently played songs and your playlists, a content panel, a player bar and a settings page. It runs on the live Spotify, Soloist, storage and Windows layers, or on the in-memory demo library with `--demo`.
 
 ## What it needs
 
 - Windows 10 or 11 on x86-64.
 - Blood 0.0.26, Clang 16 or newer with `lld-link`, and Visual Studio 2022 with the C++ desktop workload and a Windows 10 or 11 SDK. `scripts\toolchain.ps1` finds them (or downloads Blood 0.0.26 into `.toolchain\`) and says what to install when something is missing.
-- For the finished product: a Spotify Premium account, a Spotify developer app registration (client ID) and a Soloist API key. Demo mode needs none of these.
+- For live mode: a Spotify Premium account, your own Spotify developer app registration (client ID), and your own Soloist API key. Demo mode needs none of these.
+
+Bloodify is not made or endorsed by Spotify.
+
+## Run it live
+
+```powershell
+scripts\build.cmd
+build\Bloodify.exe
+```
+
+Soloist is not bundled. The app downloads Spotify's official Windows build on the user's PC and accepts it only when its host and Authenticode signature verify.
+
+First run:
+
+1. Open Settings or Set Up Playback and paste your client ID from the Spotify developer dashboard. Register `http://127.0.0.1:8989/callback` on the app; the app checks the client ID has 32 hexadecimal characters before saving it.
+2. Sign in. The app opens the Spotify authorize page in your browser and catches the callback on `127.0.0.1`.
+3. Open Set Up Playback, paste your Soloist API key from `https://developer.spotify.com/dashboard/soloist`, and pick the Bloodify device in the Spotify app to pair.
+
+The client ID and Soloist key are personal. One Spotify registration works for its owner and up to five invited accounts, so every other user brings their own client ID and key.
+
+The app looks for `assets\fonts` in the current directory, next to `Bloodify.exe`, or one folder above it (the repository root when running from `build\`). Copy `assets\fonts` next to the executable in any packaged build. If the font files are missing, the app falls back to Segoe UI and Consolas.
 
 ## Run the demo
 
 ```powershell
-scripts\build.cmd
 build\Bloodify.exe --demo
 ```
 
-Without `--demo` the app prints that live services are not connected and exits with a non-zero status. It does not fake them.
-
-`--demo` provides the twelve in-memory layers from `packages/music`: account, catalog, player, preferences, library cache, artwork store, HTTP, secrets, hashing, processes, archives and desktop. No network, credentials or disk files are used. The sidebar lists 40 invented playlists. Open "The Long Haul: 10,000 Songs" and scroll it; the list is drawn with `v.list`, so only the visible rows enter the frame. The player bar starts paused on a demo song and answers play, pause, previous and next in memory. `Ctrl+K` opens the command palette placeholder and `Queue` toggles the queue panel.
-
-All other pages are empty states until their feature folders are filled.
+`--demo` provides the twelve in-memory layers from `packages/music`: account, catalog, player, preferences, library cache, artwork store, HTTP, secrets, hashing, processes, archives and desktop. No network, credentials or app data files are used. The sidebar lists 40 invented playlists, Home shows demo recently played songs and playlists, the player bar starts paused on a demo song and answers play, pause, previous and next in memory. `Ctrl+K` opens the command palette and `Queue` toggles the queue panel.
 
 ## Check and build
 
@@ -45,6 +61,7 @@ packages/spotify/      live Account and Catalog layers over the Spotify Web API
 packages/soloist/      live Player layer for Soloist install, supervision and playback
 packages/storage/      live Settings, LibraryCache and ArtworkStore layers
 packages/windows_host/ live Windows system services, the only package with C sources
+assets/fonts/          Inter and OpenMono files with their licences
 scripts/               toolchain, check and build
 docs/architecture.md   packages, contracts, the background path and tests
 THIRD-PARTY-NOTICES.md notices for Switchblade, fonts and bundled Blood packages
@@ -52,10 +69,8 @@ THIRD-PARTY-NOTICES.md notices for Switchblade, fonts and bundled Blood packages
 
 ## Limits today
 
-- The app still runs only in demo mode (`--demo`). The live layers exist, but the shell is not connected to them yet, so without `--demo` the app prints a message and exits.
-- Sign-in, playback through Soloist, search and the library pages are not connected in the app yet.
-- Artwork and the bundled fonts are not drawn or loaded by the shell yet; song rows use the compact 36 px height without artwork.
-- Transport buttons show text labels until the shell uses the design kit and icon set.
+- Live mode has not been run against a real Spotify account, browser sign-in or Soloist process in the automated tests. Those need a real person on a real PC.
+- The player bar, queue, search, library, collection, artist, palette and setup screens are filled in by their own feature folders. Settings, Home, the shell pump and the app-wide notices are connected.
+- Tray icon, media keys, system media controls, close to tray behaviour and single instance handling are not wired into the shell yet.
+- Podcasts, audiobooks, video, lyrics, downloads and an equalizer are out of scope for 1.0.
 - The repository has no licence file yet.
-
-Bloodify is not made or endorsed by Spotify.

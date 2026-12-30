@@ -1,15 +1,31 @@
 /// Bloodify desktop entry point.
 namespace desktop
 
-/// Runs the app. `--demo` opens the library on the in-memory services; without it the app
-/// stops with a message, because the live services are not connected yet.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    if !has_demo_flag() {
-        std.sys.Stdio.eprintln(desktop.text.need_demo())
-        return 1u8
-    }
-    provide { ui.WindowHost, music.memory.Demo } {
-        desktop.shell.launch()
+/// Runs the app. `--demo` opens the library on the in-memory services; without it the app runs
+/// on the live Spotify, Soloist, storage and Windows services.
+pub fn main() -> u8 needs { std.sys.Env } {
+    if has_demo_flag() {
+        provide { ui.WindowHost, std.sys.Host, music.memory.Demo } {
+            desktop.shell.launch(false)
+        }
+    } else {
+        provide {
+            ui.WindowHost,
+            std.sys.Host,
+            std.sys.Threads.Live,
+            windows_host.NativeSys,
+            windows_host.Http.WinHttp,
+            windows_host.Secrets.CredMan,
+            windows_host.Hashing.Cng,
+            windows_host.Processes.Win32,
+            windows_host.Archives.Zip,
+            windows_host.Desktop.Windows,
+            spotify.Live,
+            soloist.Player.Live,
+            storage.Live,
+        } {
+            desktop.shell.launch(true)
+        }
     }
 }
 
