@@ -15,9 +15,7 @@ pub enum Msg {
     PlayPause
     Prev
     Next
-    Playback(music.Playback)
-    Command { command: music.PlayerCommand, outcome: Result<(), music.Problem> }
-    Failed(music.Problem)
+    Service(desktop.shell.ServiceAnswer)
 }
 
 pub fn State.new() -> State {
@@ -116,11 +114,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let _ = music.Player.skip_next(ctx.owner)
             desktop.shell.Outcome.requested(1u64)
         }
-        .Playback(playback) => {
-            state.playback = playback
+        .Service(answer) => {
+            match answer {
+                .Player(ev) => match ev {
+                    .Playback { playback } => state.playback = playback
+                    _ => {}
+                }
+                _ => {}
+            }
             desktop.shell.Outcome.none()
         }
-        .Command { .. } => desktop.shell.Outcome.none()
-        .Failed(_) => desktop.shell.Outcome.none()
     }
 }

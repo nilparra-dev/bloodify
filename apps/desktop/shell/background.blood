@@ -46,10 +46,12 @@ pub fn Background.expect(mut bg: Background, owner: music.OwnerId, count: u64) {
     }
 }
 
-/// Records one answer for `owner`. Extra answers for an owner with nothing tracked are ignored.
-pub fn Background.complete(mut bg: Background, owner: music.OwnerId) {
+/// Records one tagged answer for `request`. Only an event that carries a `RequestId` completes
+/// a tracked request; ownerless events never call this. Extra answers for an owner with nothing
+/// tracked are ignored.
+pub fn Background.complete(mut bg: Background, request: music.RequestId) {
     for i in 0..bg.inflight.len() {
-        if bg.inflight[i] == owner {
+        if bg.inflight[i] == request.owner {
             remove_at(mut bg.inflight, i)
             return
         }
@@ -92,110 +94,110 @@ priv fn remove_at(mut list: Vec<music.OwnerId>, at: u64) {
 /// a service filled its batch and another pump turn should follow.
 pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
-    let page_owner = app.nav.owner
-    let me = app.background.shell_owner
     let more = false
 
-    // Catalog: page answers go to the collection page while it is current; sidebar answers
-    // update the playlist list. Anything else is a late answer and is dropped.
     let catalog_events = music.Catalog.poll(PUMP_BATCH)
     if catalog_events.len() == PUMP_BATCH { more = true }
     for ev in move catalog_events {
-        let owner = music.memory.catalog_event_owner(ev)
-        app.background.complete(owner)
-        if owner == page_owner {
-            cmds.send(desktop.Msg.Collection(desktop.collection.Msg.Catalog(ev)))
-        } else if owner == me {
-            apply(mut app.sidebar, move ev)
-        }
+        route_answer(mut app, ServiceAnswer.Catalog(move ev), mut cmds)
     }
 
-    // Account: only the window-wide session request is tracked for now.
     let account_events = music.Account.poll(PUMP_BATCH)
     if account_events.len() == PUMP_BATCH { more = true }
     for ev in move account_events {
-        match ev.request {
-            .Some(req) => {
-                app.background.complete(req.owner)
-                if req.owner == me {
-                    match ev.outcome {
-                        .Ok(session) => app.session = session
-                        .Err(_) => {}
-                    }
-                }
-            }
-            .None => match ev.outcome {
-                .Ok(session) => app.session = session
-                .Err(_) => {}
-            }
-        }
+        route_answer(mut app, ServiceAnswer.Account(move ev), mut cmds)
     }
 
-    // Player: snapshots go to the player bar, queue panel and setup page; command answers go
-    // to the player bar.
     let player_events = music.Player.poll(PUMP_BATCH)
     if player_events.len() == PUMP_BATCH { more = true }
     for ev in move player_events {
-        match ev {
-            .Playback { playback } => {
-                cmds.send(desktop.Msg.Player(desktop.player.Msg.Playback(playback)))
-            }
-            .Queue { queue } => {
-                cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Queue(queue)))
-            }
-            .Setup { setup } => {
-                cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Setup(setup)))
-            }
-            .Command { request, command, outcome } => {
-                app.background.complete(request.owner)
-                if request.owner == me {
-                    cmds.send(desktop.Msg.Player(desktop.player.Msg.Command { command, outcome }))
-                }
-            }
-            .Failed { problem } => {
-                cmds.send(desktop.Msg.Player(desktop.player.Msg.Failed(problem)))
-            }
-        }
+        route_answer(mut app, ServiceAnswer.Player(move ev), mut cmds)
     }
 
-    // Settings: the window-wide preferences.
     let settings_events = music.Settings.poll(PUMP_BATCH)
     if settings_events.len() == PUMP_BATCH { more = true }
     for ev in move settings_events {
-        match ev {
-            .Loaded { request, outcome } => {
-                app.background.complete(request.owner)
-                if request.owner == me {
-                    match outcome {
-                        .Ok(prefs) => app.preferences = prefs
-                        .Err(_) => {}
-                    }
-                }
-            }
-            .Saved { request, settings, outcome } => {
-                app.background.complete(request.owner)
-                let _ = outcome
-                if request.owner == me { app.preferences = settings }
-            }
-        }
+        route_answer(mut app, ServiceAnswer.Settings(move ev), mut cmds)
     }
 
-    // Library cache and artwork: drained so their bounded queues never fill; the pages that
-    // use them route their own answers once they exist.
     let cache_events = music.LibraryCache.poll(PUMP_BATCH)
     if cache_events.len() == PUMP_BATCH { more = true }
     for ev in move cache_events {
-        let req = match ev {
-            .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
-        }
-        app.background.complete(req.owner)
+        route_answer(mut app, ServiceAnswer.LibraryCache(move ev), mut cmds)
     }
+
     let artwork_events = music.ArtworkStore.poll(PUMP_BATCH)
     if artwork_events.len() == PUMP_BATCH { more = true }
     for ev in move artwork_events {
-        let req = match ev { .Ready { request, .. } => request }
-        app.background.complete(req.owner)
+        route_answer(mut app, ServiceAnswer.ArtworkStore(move ev), mut cmds)
     }
+
     let _ = music.Desktop.poll_events(PUMP_BATCH)
     more
+}
+
+/// Routes one answer by its owner: the shell owner reaches shell state and the chrome features,
+/// the current page owner and ownerless player snapshots reach the routed pages, and everything
+/// else is a late answer that is dropped. Only tagged answers complete tracked requests.
+priv fn route_answer(mut app: App, answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>) {
+    let page_owner = app.nav.owner
+    let me = app.background.shell_owner
+    match ServiceAnswer.request(answer) {
+        .Some(request) => {
+            app.background.complete(request)
+            if request.owner == me {
+                apply_shell_answer(mut app, answer.clone())
+                send_chrome(mut cmds, answer)
+            } else if request.owner == page_owner {
+                send_pages(mut cmds, PageMsg.Answer(answer.clone()))
+            } else {
+                let _ = answer
+            }
+        }
+        .None => match answer {
+            .Player(ev) => {
+                send_chrome(mut cmds, ServiceAnswer.Player(ev.clone()))
+                send_pages(mut cmds, PageMsg.Answer(ServiceAnswer.Player(ev.clone())))
+            }
+            .Account(ev) => match ev.outcome {
+                .Ok(session) => app.session = session.clone()
+                .Err(_) => {}
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn apply_shell_answer(mut app: App, answer: ServiceAnswer) {
+    match answer {
+        .Catalog(ev) => apply(mut app.sidebar, ev.clone())
+        .Account(ev) => match ev.outcome {
+            .Ok(session) => app.session = session.clone()
+            .Err(_) => {}
+        }
+        .Settings(ev) => match ev {
+            .Loaded { outcome, .. } => match outcome {
+                .Ok(prefs) => app.preferences = prefs.clone()
+                .Err(_) => {}
+            }
+            .Saved { settings, .. } => app.preferences = settings.clone()
+        }
+        _ => {}
+    }
+}
+
+priv fn send_chrome(mut cmds: ui.Cmds<desktop.Msg>, answer: ServiceAnswer) {
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.Service(answer.clone())))
+    cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Service(answer.clone())))
+    cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Service(answer.clone())))
+}
+
+priv fn send_pages(mut cmds: ui.Cmds<desktop.Msg>, page: PageMsg) {
+    cmds.send(desktop.Msg.Home(desktop.home.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Library(desktop.library.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Collection(desktop.collection.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Artist(desktop.artist.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Search(desktop.search.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Setup(desktop.setup.Msg.Page(page.clone())))
+    cmds.send(desktop.Msg.Settings(desktop.settings.Msg.Page(page.clone())))
 }

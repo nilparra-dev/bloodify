@@ -50,7 +50,6 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
-    Catalog(music.CatalogEvent)
     Scrolled(f32)
 }
 
@@ -175,8 +174,11 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 resize(mut state, ctx)
                 desktop.shell.Outcome.none()
             }
+            .Answer(answer) => match answer {
+                .Catalog(ev) => receive(mut state, move ev, ctx)
+                _ => desktop.shell.Outcome.none()
+            }
         }
-        .Catalog(ev) => receive(mut state, move ev, ctx)
         .Scrolled(dy) => {
             let _ = state.list.scroll_by(dy)
             let at = state.list.shown()

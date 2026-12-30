@@ -35,9 +35,9 @@ Product name, IDs and URLs live once in `packages/music/product.blood`.
 The six interface services are asynchronous without callbacks. A call submits work and returns a `RequestId` at once. The answer is queued inside the service and taken from `poll(max)`. Every request carries an `OwnerId`; a page visit allocates a new owner with `new_owner()` and passes it to each call.
 
 - **Cancellation:** `cancel(owner)` removes everything queued for that owner and tells the live layer to stop the work. `cancel_request(id)` does the same for one request. `Account` and `Catalog` also expose `cancel_request`.
-- **Late answers:** an answer carries the `RequestId` (and so the owner) it belongs to. The shell only forwards answers whose owner is the current page owner or the shell owner, so an answer that arrives after a page closed is dropped even if a live layer could not stop it in time. Each feature also keeps the owner it was opened with.
+- **Late answers:** an answer carries the `RequestId` (and so the owner) it belongs to. The shell wraps each drained answer in `ServiceAnswer` and routes it by owner: answers for the shell owner reach shell state and the chrome features, answers for the current page owner and ownerless player snapshots reach every routed page through `PageMsg.Answer`, and answers for retired or unknown owners are dropped after completing any tracked request. That drop makes a late answer harmless even if a live layer could not stop it in time. Each feature also keeps the owner it was opened with.
 - **Bounded queues:** the in-memory layers queue at most `MEMORY_QUEUE_LIMIT` (256) events and drop the oldest past that. `poll(max)` drains at most `max` events. Live layers are expected to keep the same bound.
-- **Ownerless events:** Soloist reports playback, queue and setup changes on its own. `PlayerEvent.Playback`, `.Queue`, `.Setup` and `.Failed` carry no owner and are always delivered. `.Command` answers carry the request and its owner.
+- **Ownerless events:** Soloist reports playback, queue and setup changes on its own. `PlayerEvent.Playback`, `.Queue`, `.Setup` and `.Failed` carry no owner and are delivered to the routed pages and the chrome features. `.Command` answers carry the request and its owner.
 - **Library check:** `Catalog.library_contains(owner, uris)` takes a batch of URIs and answers one `LibraryPresence { uri, present }` per URI in input order, saying whether a track is in liked songs, an album is saved or an artist is followed. `GET /me/library/contains`.
 
 ### Paging
@@ -75,9 +75,9 @@ Nothing in `on` or `draw` blocks. Service calls do work off the interface thread
 
 **The queues.** Each service has its own bounded queue. One pump call drains at most `PUMP_BATCH` (32) events per service. If a service fills its batch the pump sends itself another `.Pump` so a flood cannot starve input or block one turn.
 
-**Owners and lateness.** `Background` records six in-flight requests for the shell owner at startup, and each feature reports how many requests it submitted (`Outcome.requests`); the shell adds them to the in-flight table under the owner the feature was given. Only an event that carries a `RequestId` removes one entry for its owner; ownerless snapshots are forwarded but not counted. Navigating cancels the old owner at every service, removes its entries (`Background.forget`) and allocates a fresh owner before telling the routed pages they were entered. `poll_services` forwards a catalog answer to the collection page only when its owner is the current page owner, updates the sidebar when it is the shell owner, and drops anything else. That drop is what makes a late answer harmless.
+**Owners and lateness.** `Background` records six in-flight requests for the shell owner at startup, and each feature reports how many requests it submitted (`Outcome.requests`); the shell adds them to the in-flight table under the owner the feature was given. Only an answer that carries a `RequestId` removes one entry for its owner; ownerless snapshots are forwarded but not counted. Navigating cancels the old owner at every service, removes its entries (`Background.forget`) and allocates a fresh owner before telling the routed pages they were entered. `poll_services` routes each drained answer by owner without knowing which feature asked: shell-owner answers update shell state (sidebar playlists, session, preferences) and go to the chrome features, current page-owner answers and ownerless player snapshots go to the routed features, and retired or unknown owners are completed if tracked and dropped. That drop is what makes a late answer harmless.
 
-A feature never touches `Background` or the services' queues. It calls a service, returns `Outcome.requested(n)`, and the shell does the bookkeeping. Feature messages carry data or simple intents; service answers are converted to feature messages in `poll_services`.
+A feature never touches `Background` or the services' queues. It calls a service, returns `Outcome.requested(n)`, and the shell does the bookkeeping. Feature messages carry data or simple intents; service answers arrive as `PageMsg.Answer(ServiceAnswer)` on routed pages and `Msg.Service(ServiceAnswer)` on chrome features, and each feature decides which answers are its own. Adding a request and its answer needs no shell edit.
 
 ## The desktop app
 
@@ -101,13 +101,13 @@ pub fn draw(state: State, pal: design.Palette, screen: shell.Screen, mut v: ui.V
 pub fn on(mut state: State, move msg: Msg, ctx: shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> shell.Outcome
 ```
 
-- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) receive `Msg.Page(PageMsg)` with `Entered { owner, route }`, `Left` and `Resized`. A page ignores the routes that are not its own.
-- Chrome features (`player`, `queue`, `palette`) are drawn by the shell's own calls (`player.draw_bar`, `queue.draw_panel`, `palette.draw`) and get the long-lived shell owner in `Ctx.owner`.
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) receive `Msg.Page(PageMsg)` with `Entered { owner, route }`, `Left`, `Resized` and `Answer(ServiceAnswer)`. A page ignores the routes and answers that are not its own.
+- Chrome features (`player`, `queue`, `palette`) are drawn by the shell's own calls (`player.draw_bar`, `queue.draw_panel`, `palette.draw`), get the long-lived shell owner in `Ctx.owner`, and receive shell-owner answers and ownerless player snapshots through `Msg.Service(ServiceAnswer)`. `player` and `queue` read player snapshots; `palette` reads catalog search answers.
 - `Ctx` carries the request owner and window size. `Screen` carries window size for drawing. Palettes are passed as a read borrow.
 - Drawing reads state only. Anything that starts work runs in `on` and returns the number of requests in `Outcome`.
 - A feature reaches other features only through `desktop.Msg`. The player bar's Queue button sends `Msg.Queue(queue.Msg.Toggle)`; the shell routes it.
 
-Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist`, `search`, `settings`, `setup`, `palette` and `queue` keep only the state they will need. The player bar shows the demo song and sends play, pause, previous and next commands with an optimistic status change.
+Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist`, `search`, `settings`, `setup`, `palette` and `queue` keep only the state they will need. The player bar and queue panel read their snapshots from `ServiceAnswer`, and the player bar sends play, pause, previous and next commands with an optimistic status change.
 
 ### The demo playlist page
 

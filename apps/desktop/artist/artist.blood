@@ -37,6 +37,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             }
             .Left => {}
             .Resized => {}
+            .Answer(_) => {}
         }
         .Reload => {}
     }

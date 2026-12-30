@@ -44,8 +44,10 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
 ```
 
-- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) react to `Msg.Page`: `Entered { owner, route }`, `Left`, `Resized`. Ignore routes that are not yours.
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) react to `Msg.Page`: `Entered { owner, route }`, `Left`, `Resized` and `Answer(ServiceAnswer)`. Ignore routes and answers that are not yours.
+- Chrome features (`player`, `queue`, `palette`) add `Service(desktop.shell.ServiceAnswer)` to their `Msg` for shell-owner answers and ownerless player snapshots.
 - Start requests in `on`, never in `draw`. Return `Outcome.requested(n)` with the number of requests submitted. The shell records them and pumps their answers in the same turn.
+- Answers reach any feature without a shell edit: the shell routes each service answer by owner as `PageMsg.Answer` to the routed pages or `Msg.Service` to the chrome features, and the feature chooses the answers it owns. Keep its request ids and pending flags in its state.
 - Pass `ctx.owner` to every service call so leaving the page cancels its requests. Use `owner` from `Entered` for the current page.
 - Keep one state enum per page (`Loading`, `Ready`, `Empty`, `Failed { problem }`) instead of separate booleans.
 - Put new sentences in `text.blood` and new colours or sizes in `design.tokens`.

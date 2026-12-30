@@ -36,7 +36,42 @@ pub struct Screen {
     pub win_h: f32
 }
 
-/// Lifecycle notice the shell sends every routed page feature when the route or window changes.
+/// One answer from an interface service, wrapped so features can receive their own answers
+/// without the shell knowing which feature asked.
+@derive(Eq, Show)
+pub enum ServiceAnswer {
+    Catalog(music.CatalogEvent)
+    Account(music.AccountEvent)
+    Player(music.PlayerEvent)
+    Settings(music.SettingsEvent)
+    LibraryCache(music.LibraryCacheEvent)
+    ArtworkStore(music.ArtworkStoreEvent)
+}
+
+/// The request an answer belongs to, or `.None` for an unsolicited event. Only a tagged answer
+/// completes a tracked request.
+pub fn ServiceAnswer.request(answer: ServiceAnswer) -> Option<music.RequestId> {
+    match answer {
+        .Catalog(ev) => .Some(music.memory.catalog_event_request(ev))
+        .Account(ev) => ev.request
+        .Player(ev) => match ev {
+            .Command { request, .. } => .Some(request)
+            _ => .None
+        }
+        .Settings(ev) => .Some(match ev {
+            .Loaded { request, .. } | .Saved { request, .. } => request
+        })
+        .LibraryCache(ev) => .Some(match ev {
+            .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
+        })
+        .ArtworkStore(ev) => .Some(match ev {
+            .Ready { request, .. } => request
+        })
+    }
+}
+
+/// Lifecycle notice the shell sends every routed page feature when the route, window or
+/// answers change.
 @derive(Eq, Show)
 pub enum PageMsg {
     /// The page became the current route. `owner` is the owner its new requests use.
@@ -46,4 +81,7 @@ pub enum PageMsg {
     /// The window changed size. Lists lay themselves out again from `Ctx.window_w` and
     /// `Ctx.window_h`.
     Resized
+    /// An answer owned by the current page owner, or an ownerless player snapshot. Each page
+    /// keeps its own request ids and ignores answers that are not its own.
+    Answer(ServiceAnswer)
 }

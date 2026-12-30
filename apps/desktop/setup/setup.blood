@@ -12,7 +12,6 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Page(desktop.shell.PageMsg)
-    Setup(music.PlayerSetup)
     Reload
 }
 
@@ -31,8 +30,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     let _ = ctx
     let _ = cmds
     match msg {
-        .Page(_) => {}
-        .Setup(player) => state.player = player
+        .Page(page) => match page {
+            .Entered { .. } => {}
+            .Left => {}
+            .Resized => {}
+            .Answer(answer) => match answer {
+                .Player(.Setup { setup }) => state.player = setup
+                _ => {}
+            }
+        }
         .Reload => {}
     }
     desktop.shell.Outcome.none()

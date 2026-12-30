@@ -13,7 +13,7 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Toggle
-    Queue(music.Queue)
+    Service(desktop.shell.ServiceAnswer)
 }
 
 pub fn State.new() -> State {
@@ -53,7 +53,10 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     let _ = cmds
     match msg {
         .Toggle => state.open = !state.open
-        .Queue(queue) => state.queue = queue
+        .Service(answer) => match answer {
+            .Player(.Queue { queue }) => state.queue = queue
+            _ => {}
+        }
     }
     desktop.shell.Outcome.none()
 }
