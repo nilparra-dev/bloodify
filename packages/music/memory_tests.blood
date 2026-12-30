@@ -359,6 +359,11 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         assert abc_hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         let bytes = music.Hashing.random_bytes(32u64)
         assert bytes is .Ok(b) && b.len() == 32u64
+        // The in-memory provider does no public-key crypto, so no signature verifies.
+        let no_key: Vec<u8> = Vec.filled<u8>(65u64, 0u8)
+        let no_sig: Vec<u8> = Vec.filled<u8>(64u64, 0u8)
+        let verified = music.Hashing.verify_p256_sha256(no_key, std.bytes.of_str("abc"), no_sig)
+        assert verified is .Ok(ok) && !ok
 
         // Http answers Offline on the caller's sink.
         let owner = music.new_owner()

@@ -42,6 +42,27 @@ test "hashing matches SHA-256 vectors and random bytes are bounded" {
         }
         assert a_ok && b_ok
         assert music.Hashing.random_bytes(1_048_577u64) is .Err(p) && (p is .Unexpected { .. })
+
+        // ECDSA P-256 SHA-256: a valid signature verifies, while a flipped byte, a different
+        // message and a wrong signature length do not.
+        let public_key = std.enc.hex_decode_vec("04cc681ff359564fa5cab545d73dda0780471a0c94fbb4ff5eedb6695deaf78d277be7b6c5c8fab549d02c5adafd6ebcddbd975dee367e8c43b594953e8fd6aeee")?
+        let message = std.bytes.of_str("bloodify update manifest v1")
+        let signature = std.enc.hex_decode_vec("0c08506a060ecc1464816c79979367a62d11883c5bcea2513b0bd05b7571e0a91b2ff97f73ec8d1f5ffaa00e30ba6d7194fabafcaba2ae71823715692b7a6f08")?
+        let valid = music.Hashing.verify_p256_sha256(public_key, message, signature)
+        assert valid is .Ok(ok) && ok
+
+        let tampered = signature.clone()
+        tampered[0] = tampered[0] ^ 1u8
+        let flipped = music.Hashing.verify_p256_sha256(public_key, message, tampered)
+        assert flipped is .Ok(ok) && !ok
+
+        let other = std.bytes.of_str("bloodify update manifest v2")
+        let wrong_message = music.Hashing.verify_p256_sha256(public_key, other, signature)
+        assert wrong_message is .Ok(ok) && !ok
+
+        let short_sig = signature.slice(0u64, 63u64)
+        let wrong_length = music.Hashing.verify_p256_sha256(public_key, message, short_sig)
+        assert wrong_length is .Ok(ok) && !ok
     }
 }
 

@@ -444,12 +444,20 @@ pub service Secrets {
     fn delete(target: str) -> Result<(), Problem>;
 }
 
-/// SHA-256 and random bytes. Implemented by `windows_host` over Windows CNG.
+/// SHA-256, random bytes and signature verification. Implemented by `windows_host` over
+/// Windows CNG.
 pub service Hashing {
     /// SHA-256 digest of `data`.
     fn sha256(data: [u8]) -> [u8; 32];
     /// `count` cryptographically random bytes.
     fn random_bytes(count: u64) -> Result<Vec<u8>, Problem>;
+    /// Verifies an ECDSA signature over the NIST P-256 curve with SHA-256. `public_key` is an
+    /// uncompressed SEC1 point (65 bytes: `0x04 || X || Y`, each coordinate 32 bytes big-endian)
+    /// and `signature` is the 64-byte raw IEEE P1363 form `r || s` (each 32 bytes big-endian).
+    /// Answers `.Ok(true)` only when the signature verifies, `.Ok(false)` when the signature is
+    /// invalid or the key or signature has the wrong length or shape, and `.Err` only for a
+    /// provider failure. Never traps and never logs the key or signature.
+    fn verify_p256_sha256(public_key: [u8], message: [u8], signature: [u8]) -> Result<bool, Problem>;
 }
 
 /// Child processes. Implemented by `windows_host` over Win32 job objects.

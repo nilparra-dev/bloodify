@@ -1,11 +1,17 @@
-/// Live `Hashing`: SHA-256 and system-preferred random bytes through Windows CNG.
+/// Live `Hashing`: SHA-256, system-preferred random bytes and ECDSA P-256 signature verification
+/// through Windows CNG.
 namespace windows_host
 
 /// Most bytes one `random_bytes` call will allocate. Callers needing more loop.
 pub const RANDOM_MAX_BYTES: u64 = 1_048_576
+/// Size of an uncompressed P-256 public key in SEC1 form: `0x04 || X || Y`.
+pub const P256_PUBLIC_KEY_BYTES: u64 = 65
+/// Size of a raw IEEE P1363 P-256 signature: `r || s`.
+pub const P256_SIGNATURE_BYTES: u64 = 64
 
-/// SHA-256 and random bytes over Windows CNG. The C layer uses one-shot BCrypt calls with no
-/// shared state, so concurrent calls are safe.
+/// SHA-256, random bytes and P-256 signature verification over Windows CNG. The C layer uses
+/// one-shot BCrypt calls with no shared state, so concurrent calls are safe. Keys and signatures
+/// are never logged.
 pub layer Hashing.Cng: music.Hashing needs { NativeSys } {
     fn sha256(data: [u8]) -> [u8; 32] {
         let out: [u8; 32] = [0u8; 32]
@@ -28,5 +34,22 @@ pub layer Hashing.Cng: music.Hashing needs { NativeSys } {
             return .Err(music.Problem.Unexpected { detail: "Windows random generator failed ($rc)" })
         }
         .Ok(out)
+    }
+
+    fn verify_p256_sha256(public_key: [u8], message: [u8], signature: [u8]) -> Result<bool, music.Problem> {
+        if public_key.len() != P256_PUBLIC_KEY_BYTES || signature.len() != P256_SIGNATURE_BYTES {
+            return .Ok(false)
+        }
+        if public_key[0] != 0x04u8 {
+            return .Ok(false)
+        }
+        let rc = NativeSys.wh_verify_p256_sha256(public_key, message, signature)
+        if rc == 0u32 {
+            return .Ok(true)
+        }
+        if rc == 1u32 || rc == 3u32 {
+            return .Ok(false)
+        }
+        .Err(music.Problem.Unexpected { detail: "Windows signature verification failed ($rc)" })
     }
 }

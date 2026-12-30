@@ -6,6 +6,7 @@ pub shareable extern service NativeSys {
     // Hashing (CNG)
     fn wh_sha256(data: [u8], @ptr mut out: [u8]) -> u32 = "wh_sha256"
     fn wh_random_bytes(mut out: [u8]) -> u32 = "wh_random_bytes"
+    fn wh_verify_p256_sha256(public_key: [u8], message: [u8], signature: [u8]) -> u32 = "wh_verify_p256_sha256"
 
     // Credential Manager
     fn wh_secret_save(target: [u8], secret: [u8]) -> u32 = "wh_secret_save"

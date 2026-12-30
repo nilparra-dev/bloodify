@@ -14,6 +14,7 @@ Package {
         symbols: [
             "wh_sha256",
             "wh_random_bytes",
+            "wh_verify_p256_sha256",
             "wh_secret_save",
             "wh_secret_read",
             "wh_secret_delete",

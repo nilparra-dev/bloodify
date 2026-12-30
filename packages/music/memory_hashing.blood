@@ -1,6 +1,6 @@
-﻿/// In-memory `Hashing`: a real SHA-256 in plain Blood for tests and demo mode, and a fixed-seed
-/// stream for random bytes. Neither is for production cryptography; the live layer uses
-/// Windows CNG.
+﻿/// In-memory `Hashing`: a real SHA-256 in plain Blood for tests and demo mode, a fixed-seed
+/// stream for random bytes, and no public-key cryptography (signature verification always answers
+/// `false`). None of this is for production cryptography; the live layer uses Windows CNG.
 namespace music.memory
 
 pub layer Hashing.Memory: music.Hashing {
@@ -10,6 +10,14 @@ pub layer Hashing.Memory: music.Hashing {
 
     fn random_bytes(count: u64) -> Result<Vec<u8>, music.Problem> {
         .Ok(stream_bytes(count))
+    }
+
+    fn verify_p256_sha256(public_key: [u8], message: [u8], signature: [u8]) -> Result<bool, music.Problem> {
+        // The in-memory provider does no public-key crypto, so no signature verifies.
+        let _ = public_key
+        let _ = message
+        let _ = signature
+        .Ok(false)
     }
 }
 
