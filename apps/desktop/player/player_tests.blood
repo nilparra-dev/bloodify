@@ -196,12 +196,12 @@ test "unavailable actions disable controls and missing setup offers a way out" {
         let shell = ui.FakeShell {}
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
         let bar = ui.key("root").child("player_bar")
-        let prev = bar.child("center").child("transport").child("prev")
-        let play = bar.child("center").child("transport").child("play_pause")
-        let next = bar.child("center").child("transport").child("next")
+        let prev = bar.child("center").child("transport").child("prev").child("action")
+        let play = bar.child("center").child("transport").child("play_pause").child("action")
+        let next = bar.child("center").child("transport").child("next").child("action")
         let seek = bar.child("center").child("seek").child("action")
-        let shuffle = bar.child("right").child("extras").child("shuffle")
-        let repeat = bar.child("right").child("extras").child("repeat")
+        let shuffle = bar.child("right").child("extras").child("shuffle").child("action")
+        let repeat = bar.child("right").child("extras").child("repeat").child("action")
         let volume = bar.child("right").child("volume_row").child("volume").child("action")
         for id in [prev, play, next, seek, shuffle, repeat, volume] {
             let .Some(sem) = scene.a11y.node(id) else { assert false; return }
@@ -297,6 +297,11 @@ test "global shortcuts drive playback on the page and yield to a focused text fi
         assert music.Player.poll(16u64).is_empty()
 
         kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Right, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        assert music.Player.poll(16u64).is_empty()
+        let volume_before = kb_app.player.playback.volume
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Up, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        kb_scene.input_with(mut kb_app, ui.Input.Key { key: .Down, mods: ui.Mods { cmd: true } }, kb_draw, kb_on)
+        assert kb_app.player.playback.volume == volume_before
         assert music.Player.poll(16u64).is_empty()
 
         kb_scene.input_with(mut kb_app, ui.Input.Focus { id: ui.Id.none() }, kb_draw, kb_on)

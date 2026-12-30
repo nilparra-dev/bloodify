@@ -103,21 +103,48 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonSpec, 
     let (bg, fg, hover_bg, pressed_bg, focus_border) = button_colors(pal, spec.kind)
     let normal_border = if spec.kind is .Secondary { pal.border_strong } else { ui.Color.clear() }
     if spec.disabled {
-        let _ = move msg
-        let st = v.style(ui.Style {
-            font: text_font
-            bg: .Some(bg)
-            color: .Some(fg)
-            border_w: BORDER_W
-            border: .Some(normal_border)
-            radius: RADIUS_MD
-            pad: ui.Insets.xy(BUTTON_PAD_X, 0.0)
-            opacity: DISABLED_OPACITY
-        })
-        v.row(key, ui.Box { w, h: .Fixed { pt: h }, align: .Center, justify: .Center, gap: SPACE_2, style: st }, |mut v| {
-            v.describe(ui.DISABLED, "")
-            paint_button_content(mut v, label, spec.icon, fg, text_font)
-        })
+        match spec.icon {
+            .None => {
+                let st = v.style(ui.Style {
+                    font: text_font
+                    bg: .Some(bg)
+                    color: .Some(fg)
+                    border_w: BORDER_W
+                    border: .Some(normal_border)
+                    radius: RADIUS_MD
+                    pad: ui.Insets.xy(BUTTON_PAD_X, 0.0)
+                    opacity: DISABLED_OPACITY
+                })
+                v.button_box(key, label, w, .Fixed { pt: h }, st, move msg)
+                v.describe(ui.DISABLED, "")
+            }
+            .Some(kind) => {
+                let stack_st = v.style(ui.Style { opacity: DISABLED_OPACITY })
+                let action_st = v.style(ui.Style {
+                    font: text_font
+                    bg: .Some(bg)
+                    color: .Some(fg)
+                    border_w: BORDER_W
+                    border: .Some(normal_border)
+                    radius: RADIUS_MD
+                    pad: ui.Insets.xy(BUTTON_PAD_X, 0.0)
+                })
+                v.stack(key, ui.Box { w, h: .Fixed { pt: h }, style: stack_st }, |mut v| {
+                    v.button_box("action", "", .Fill, .Fill, action_st, move msg)
+                    v.describe_label(label)
+                    v.describe(ui.DISABLED, "")
+                    let overlay_st = v.style(ui.Style { pad: ui.Insets.xy(BUTTON_PAD_X, 0.0) })
+                    let content_w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+                    let content_justify: ui.Justify = if spec.fill { .Center } else { .Start }
+                    v.row("content", ui.Box { w: content_w, h: .Fill, align: .Center, justify: content_justify, gap: SPACE_2, style: overlay_st }, |mut v| {
+                        v.decorative()
+                        icon(mut v, "icon", kind, IconSpec { size: icon_size_for(spec.size), color: fg })
+                        let label_st = v.style(ui.Style { font: text_font, color: .Some(fg) })
+                        v.text("label", label, label_st)
+                    })
+                })
+            }
+        }
         return
     }
     let base_id = v.scope_id().child(key)
@@ -188,18 +215,22 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Icon, s
     let (bg, fg, hover_bg, pressed_bg, focus_border) = button_colors(pal, spec.kind)
     let normal_border = if spec.kind is .Secondary { pal.border_strong } else { ui.Color.clear() }
     if spec.disabled {
-        let _ = move msg
+        let stack_st = v.style(ui.Style { opacity: DISABLED_OPACITY })
         let st = v.style(ui.Style {
             bg: .Some(bg)
             border_w: BORDER_W
             border: .Some(normal_border)
             radius: RADIUS_MD
-            opacity: DISABLED_OPACITY
+            pad: ui.Insets.zero()
         })
-        v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: st }, |mut v| {
+        v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: stack_st }, |mut v| {
+            v.button_box("action", "", .Fill, .Fill, st, move msg)
             v.describe_label(label)
             v.describe(ui.DISABLED, "")
-            icon(mut v, "icon", kind, IconSpec { size: icon_px, color: fg })
+            v.row("overlay", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                v.decorative()
+                icon(mut v, "icon", kind, IconSpec { size: icon_px, color: fg })
+            })
         })
         return
     }
@@ -241,19 +272,29 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SwitchSpec, 
     let thumb_bg = if checked { on_accent() } else { pal.text }
     let thumb_x = if checked { SWITCH_W - SWITCH_THUMB - SWITCH_INSET } else { SWITCH_INSET }
     if disabled {
-        let _ = move msg
-        let st = v.style(ui.Style {
+        let action_id = v.scope_id().child(key).child("action")
+        let stack_st = v.style(ui.Style { opacity: DISABLED_OPACITY })
+        let action_st = v.style(ui.Style {
+            font: font(TYPE_BODY, WEIGHT_REGULAR)
+            text_align: .Some(ui.TextAlign.Left)
             bg: .Some(ui.Color.clear())
+            color: .Some(pal.text)
+            border_w: BORDER_W
+            border: .Some(ui.Color.clear())
             radius: RADIUS_MD
-            opacity: DISABLED_OPACITY
+            pad: ui.Insets { left: SPACE_3, top: 0.0, right: SWITCH_W + SPACE_3, bottom: 0.0 }
+            focus_for: action_id
         })
-        v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: SWITCH_ROW_H }, align: .Center, style: st }, |mut v| {
-            v.describe_label(label)
+        v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: SWITCH_ROW_H }, style: stack_st }, |mut v| {
+            v.button_box("action", label, .Fill, .Fill, action_st, move msg)
+            v.describe_switch(checked)
             v.describe(ui.DISABLED, "")
-            let label_st = v.style(ui.Style { font: font(TYPE_BODY, WEIGHT_REGULAR), color: .Some(pal.text) })
-            v.text("label", label, label_st)
-            v.space()
-            paint_switch_track(mut v, track_bg, thumb_bg, thumb_x, pal)
+            let overlay_st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SPACE_3, bottom: 0.0 } })
+            v.row("overlay", ui.Box { w: .Fill, h: .Fill, align: .Center, style: overlay_st }, |mut v| {
+                v.decorative()
+                v.space()
+                paint_switch_track(mut v, track_bg, thumb_bg, thumb_x, pal)
+            })
         })
         return
     }
@@ -338,6 +379,15 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, pa
     })
     let spec = ui.FieldSpec { w: .Fill, h: .Fixed { pt: FIELD_H }, font: .Some(field_font), style: st }
     v.field(key, label, value, spec, send)
+    v.on_input_masked(ui.InputMask.of(.Key), |move ev| -> ui.Reply<Msg> {
+        match ev.kind {
+            .Key { key, .. } => {
+                let vertical = key is ui.KeyIn.Up || key is ui.KeyIn.Down
+                if vertical && ev.mods.cmd { ui.Reply<Msg>.Take } else { ui.Reply<Msg>.Pass }
+            }
+            _ => ui.Reply<Msg>.Pass
+        }
+    })
 }
 
 /// Segmented control. Labels must be unique. The selected segment carries the selected flag;
@@ -447,11 +497,17 @@ priv fn draw_menu_item<Msg>(mut v: ui.View<Msg>, index: u64, item: MenuItem, pal
         pad: ui.Insets.xy(MENU_ITEM_PAD_X, 0.0)
     }
     if item.disabled {
-        let st = v.style(ui.Style { opacity: DISABLED_OPACITY, ..row_st_style })
-        v.row(item_label, ui.Box { w: .Fixed { pt: item_w }, h: .Fixed { pt: MENU_ITEM_H }, align: .Center, gap: SPACE_2, style: st }, |mut v| {
+        let stack_st = v.style(ui.Style { opacity: DISABLED_OPACITY })
+        let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: RADIUS_SM, ..row_st_style })
+        v.stack(item_label, ui.Box { w: .Fixed { pt: item_w }, h: .Fixed { pt: MENU_ITEM_H }, style: stack_st }, |mut v| {
+            v.button_box("action", "", .Fill, .Fill, st, on_pick(index))
             v.describe_label(item.label)
             v.describe(ui.DISABLED, "")
-            draw_menu_item_content(mut v, item, pal)
+            let overlay_st = v.style(ui.Style { pad: ui.Insets.xy(MENU_ITEM_PAD_X, 0.0) })
+            v.row("content", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: SPACE_2, style: overlay_st }, |mut v| {
+                v.decorative()
+                draw_menu_item_content(mut v, item, pal)
+            })
         })
         return
     }
@@ -529,6 +585,7 @@ pub fn dialog<Msg: std.Clone>(
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, on_close.clone())
                     if title.len() > 0u64 {
+                        v.describe_label(title)
                         let title_st = v.style(ui.Style { font: font(TYPE_TITLE, WEIGHT_BOLD), color: .Some(pal.text) })
                         v.text("title", title, title_st)
                         v.describe_heading()
@@ -605,6 +662,7 @@ pub fn toast<Msg: std.Clone>(
     v.row(key, ui.Box { w: .Hug, h: .Hug, max_w: TOAST_W, gap: SPACE_3, align: .Center, style: toast_st }, |mut v| {
         let message_st = v.style(ui.Style { font: font(TYPE_BODY, WEIGHT_REGULAR), color: .Some(pal.text) })
         v.text("message", message, message_st)
+        v.describe_live_polite()
         let action = move on_action
         if action is .Some(msg) {
             if action_label.len() > 0u64 {
@@ -665,6 +723,7 @@ pub fn empty_state<Msg>(mut v: ui.View<Msg>, key: str, spec: EmptyState, pal: Pa
         }
         let title_st = v.style(ui.Style { font: font_aligned(TYPE_HEADING, WEIGHT_BOLD, .Center), color: .Some(pal.text) })
         v.text_box("title", spec.title, .Fill, .Hug, title_st)
+        v.describe_heading()
         if spec.body.len() > 0u64 {
             let body_st = v.style(ui.Style { font: font_aligned(TYPE_BODY, WEIGHT_REGULAR, .Center), color: .Some(pal.text_muted) })
             v.text_box("body", spec.body, .Fill, .Hug, body_st)
@@ -695,6 +754,7 @@ pub fn error_state<Msg>(mut v: ui.View<Msg>, key: str, spec: ErrorState, pal: Pa
         icon(mut v, "icon", .Warning, IconSpec { size: STATE_ICON, color: pal.text_muted })
         let title_st = v.style(ui.Style { font: font_aligned(TYPE_HEADING, WEIGHT_BOLD, .Center), color: .Some(pal.text) })
         v.text_box("title", spec.title, .Fill, .Hug, title_st)
+        v.describe_heading()
         if spec.body.len() > 0u64 {
             let body_st = v.style(ui.Style { font: font_aligned(TYPE_BODY, WEIGHT_REGULAR, .Center), color: .Some(pal.text_muted) })
             v.text_box("body", spec.body, .Fill, .Hug, body_st)
