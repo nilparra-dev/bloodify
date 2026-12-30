@@ -134,11 +134,63 @@ pub fn State.new() -> State {
 
 // --- Messages ---
 
+/// Where focus should land for the current step, or `.None` when the step has no control yet.
+priv fn focus_key(state: State) -> Option<ui.Id> {
+    let setup_id = ui.key("root").child("window").child("stage").child("main").child("content_margin")
+        .child("content_panel").child("setup")
+    let col = setup_id.child("setup_scroll").child("setup_center").child("setup_column")
+    match state.phase {
+        .Failed { .. } => .Some(setup_id.child("setup_failed").child("retry_row").child("retry")),
+        .Loading => .None,
+        .Ready => match state.step {
+            .Intro => .Some(col.child("intro_card").child("actions").child("start")),
+            .Account => {
+                if is_signing_in(state) {
+                    if state.session is .SigningIn { .. } {
+                        .Some(col.child("signing_card").child("actions").child("reopen"))
+                    } else {
+                        .Some(col.child("signing_card").child("actions").child("cancel"))
+                    }
+                } else {
+                    .Some(col.child("account_card").child("client_field").child("client_id"))
+                }
+            }
+            .Player => match state.player {
+                .NotInstalled => .Some(col.child("player_card").child("actions").child("download").child("action")),
+                .NeedsKey => .Some(col.child("player_card").child("key_field").child("api_key")),
+                .BuildExpired => .Some(col.child("player_card").child("actions").child("update").child("action")),
+                .Failed { .. } => .Some(col.child("player_card").child("actions").child("retry")),
+                _ => .None,
+            },
+            .Pairing => match state.player {
+                .NeedsPairing { .. } => {
+                    if state.pairing_help {
+                        .Some(col.child("pairing_card").child("pairing_help").child("help_actions").child("retry"))
+                    } else {
+                        .Some(col.child("pairing_card").child("actions").child("dont_see"))
+                    }
+                }
+                _ => .None,
+            },
+            .Done => {
+                if state.save_error is .Some(_) {
+                    .Some(col.child("done_card").child("actions").child("retry_save"))
+                } else if state.navigating {
+                    .None
+                } else {
+                    .Some(col.child("done_card").child("actions").child("open_library"))
+                }
+            }
+        }
+    }
+}
+
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { music.Account, music.Player, music.Settings, music.Desktop } {
     let owner = ctx.owner
     let requests: u64 = 0u64
+    let before_focus = focus_key(state)
     match msg {
         .Page(page) => match page {
             .Entered { owner: page_owner, route } => {
@@ -317,6 +369,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 state.save_error = .None
                 state.navigating = state.step is .Done && state.player is .Ready
                 requests += save_prefs(mut state, owner)
+            }
+        }
+    }
+    if state.active {
+        let after_focus = focus_key(state)
+        if after_focus != before_focus {
+            match after_focus {
+                .Some(id) => cmds.focus(id),
+                .None => {}
             }
         }
     }
@@ -843,6 +904,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     v.col("setup", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.nav_setup(), title_style)
+            v.describe_heading()
         }
         match state.phase {
             .Loading => draw_loading(pal, mut v),
@@ -934,6 +996,7 @@ priv fn draw_card(mut v: ui.View<desktop.Msg>, key: str, pal: design.Palette, bo
 priv fn draw_title(mut v: ui.View<desktop.Msg>, key: str, text: str, pal: design.Palette) {
     let st = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
     v.text_box(key, text, .Fill, .Hug, st)
+    v.describe_heading()
 }
 
 priv fn draw_subtitle(mut v: ui.View<desktop.Msg>, key: str, text: str, pal: design.Palette) {
@@ -1030,14 +1093,12 @@ priv fn draw_account_waiting(state: State, pal: design.Palette, mut v: ui.View<d
         draw_account_notice(state, pal, mut v)
         if state.session is .SigningIn { .. } {
             draw_body(mut v, "body", desktop.text.setup_account_signing_body(), pal)
-            design.skeleton_lines(mut v, "signing_progress", 2u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
             v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
                 design.button(mut v, "reopen", desktop.text.setup_account_reopen(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.OpenSignInPage))
                 design.button(mut v, "cancel", desktop.text.setup_account_cancel(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
             })
         } else {
             draw_body(mut v, "body", desktop.text.setup_account_opening(), pal)
-            design.skeleton_lines(mut v, "signing_progress", 2u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
             v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
                 design.button(mut v, "cancel", desktop.text.setup_account_cancel(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
             })
@@ -1190,8 +1251,6 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
             draw_card(mut v, "player_card", pal, |mut v| {
                 draw_title(mut v, "title", desktop.text.setup_player_title(), pal)
                 draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
-                draw_subtitle(mut v, "preparing", desktop.text.setup_player_preparing(), pal)
-                design.skeleton_lines(mut v, "download_pending", 2u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
                 draw_player_notice(state, pal, mut v)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
                     design.button(mut v, "download", desktop.text.setup_player_download(), design.ButtonSpec { kind: .Primary, size: .Lg, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
@@ -1209,7 +1268,6 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
                     let pct = (frac * 100.0).to_u64()
                     draw_small(mut v, "percent", desktop.text.setup_player_download_percent(pct), pal)
                 } else {
-                    design.skeleton_lines(mut v, "download_unknown", 1u64, design.SKELETON_LINE_H, 0.0, pal)
                     draw_small(mut v, "unknown", desktop.text.setup_player_downloading_unknown(), pal)
                 }
                 draw_small(mut v, "download_note", desktop.text.setup_player_downloading_note(), pal)
@@ -1222,7 +1280,6 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
                 draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
                 draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(), pal)
                 draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(), pal)
-                design.skeleton_lines(mut v, "starting_lines", 2u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
                 draw_player_notice(state, pal, mut v)
             })
         }
@@ -1255,7 +1312,6 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
             draw_card(mut v, "player_card", pal, |mut v| {
                 draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
                 draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
-                design.skeleton_lines(mut v, "ready_lines", 1u64, design.SKELETON_LINE_H, 0.0, pal)
             })
         }
         .BuildExpired => {
@@ -1310,7 +1366,6 @@ priv fn draw_pairing(state: State, pal: design.Palette, mut v: ui.View<desktop.M
                 draw_title(mut v, "title", desktop.text.setup_pairing_title(), pal)
                 draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(), pal)
                 draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(), pal)
-                design.skeleton_lines(mut v, "starting_lines", 2u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
             })
         }
         _ => draw_player(state, pal, mut v),
@@ -1340,7 +1395,6 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
         })
         draw_body(mut v, "step_open", desktop.text.setup_pairing_step_open(), pal)
         draw_body(mut v, "step_connect", desktop.text.setup_pairing_step_connect(), pal)
-        draw_body(mut v, "step_pick", desktop.text.setup_pairing_step_pick(device_name), pal)
         draw_small(mut v, "auto", desktop.text.setup_pairing_auto(), pal)
         draw_player_notice(state, pal, mut v)
         if state.pairing_help {
@@ -1366,7 +1420,6 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
 
 priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "done_card", pal, |mut v| {
-        design.icon(mut v, "check", .Check, design.IconSpec { size: design.STATE_ICON, color: pal.accent_text })
         match state.save_error {
             .Some(_) => {
                 draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
@@ -1382,7 +1435,6 @@ priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>
                     draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
                     draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
                     draw_small(mut v, "saving", desktop.text.setup_saving(), pal)
-                    design.skeleton_lines(mut v, "saving_lines", 1u64, design.SKELETON_LINE_H, 0.0, pal)
                 } else {
                     draw_title(mut v, "title", desktop.text.setup_done_ready_title(), pal)
                     draw_body(mut v, "body", desktop.text.setup_done_ready_body(), pal)

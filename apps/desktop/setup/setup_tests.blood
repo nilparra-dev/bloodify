@@ -246,6 +246,74 @@ test "player failures and expired builds retry and lead back to the library" {
     }
 }
 
+priv fn scene_draw(s: desktop.setup.State, mut v: ui.View<desktop.Msg>) {
+    let pal = design.dark()
+    let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+    v.stack("root", ui.Box.fill(), |mut v| {
+        v.col("window", ui.Box.fill(), |mut v| {
+            v.stack("stage", ui.Box.fill(), |mut v| {
+                v.row("main", ui.Box.fill(), |mut v| {
+                    v.col("content_margin", ui.Box.fill(), |mut v| {
+                        v.col("content_panel", ui.Box.fill(), |mut v| {
+                            desktop.setup.draw(s, pal, screen, mut v)
+                        })
+                    })
+                })
+            })
+        })
+    })
+}
+
+priv fn scene_on(mut s: desktop.setup.State, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg>
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
+    match msg {
+        .Setup(m) => {
+            let ctx = desktop.shell.Ctx { owner: s.owner, window_w: 1120.0, window_h: 720.0 }
+            let _ = desktop.setup.on(mut s, move m, ctx, mut cmds)
+        }
+        _ => {}
+    }
+    cmds
+}
+
+test "step changes move focus to the next control and enter submits the client id" {
+    provide { music.memory.Demo } {
+        seed_fresh()
+        let owner = music.new_owner()
+        let state = desktop.setup.State.new()
+        let sent: Vec<desktop.Msg> = []
+        let _ = enter(mut state, owner, mut sent)
+        assert state.step is .Intro
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.setup.on(mut state, desktop.setup.Msg.ContinueIntro, test_ctx(owner), mut cmds)
+        let focus: Option<ui.Id> = .None
+        cmds.drain { move eff => match eff {
+            .Focus { key } => { focus = .Some(key) }
+            _ => ()
+        } }
+        let field = ui.key("root").child("window").child("stage").child("main").child("content_margin")
+            .child("content_panel").child("setup").child("setup_scroll").child("setup_center").child("setup_column")
+            .child("account_card").child("client_field").child("client_id")
+        assert focus == .Some(field)
+        let _ = pump(mut state, owner, mut sent)
+        assert state.step is .Account
+
+        // The Account step draws the client field at that id; Enter submits the pasted ID.
+        state.client_input = "0123456789abcdef0123456789abcdef"
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, scene_draw)
+        assert scene.a11y.speak(field).contains("Spotify client ID")
+        scene.input_with(mut state, ui.Input.Focus { id: field }, scene_draw, scene_on)
+        scene.input_with(mut state, ui.Input.Key { key: .Enter, mods: ui.Mods {} }, scene_draw, scene_on)
+        assert state.signing_pending
+        assert state.account_notice is .None
+        let _ = pump(mut state, owner, mut sent)
+        assert state.session is .Active { .. } || state.step is .Player || state.step is .Pairing || state.step is .Done
+    }
+}
+
 priv fn draws(state: desktop.setup.State) {
     let pal = design.dark()
     let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
