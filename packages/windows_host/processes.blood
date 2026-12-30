@@ -3,7 +3,7 @@
 /// worker threads; the native record table holds up to 16.
 namespace windows_host
 
-const PROCESS_WORKERS: u64 = 4u64
+const PROCESS_WORKERS: u64 = 2u64
 const PROCESS_QUEUE_CAP: u64 = 8u64
 const PROCESS_WORKER_STACK: u64 = 524_288u64
 const PROCESS_MAX_PROGRAM_BYTES: u64 = 32_768u64

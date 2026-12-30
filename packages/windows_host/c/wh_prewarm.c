@@ -9,6 +9,9 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 
+static ID3D12Device *volatile g_device = NULL;
+static HANDLE g_graphics_thread = NULL;
+
 typedef HRESULT(WINAPI *WhDWriteCreateFactory)(int type, REFIID iid, IUnknown **factory);
 
 /// IDWriteFactory, whose C++ header cannot be read from C.
@@ -24,9 +27,10 @@ static DWORD WINAPI prewarm_graphics(LPVOID param) {
                                                            &IID_IDXGIAdapter1, (void **)&adapter))) {
         DXGI_ADAPTER_DESC1 desc;
         if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u) {
-            // Kept until the process ends, so the device outlives the gap before the toolkit asks.
-            static ID3D12Device *device = NULL;
+            // Kept until `wh_prewarm_done`, so the device outlives the gap before the toolkit asks.
+            ID3D12Device *device = NULL;
             (void)D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&device);
+            g_device = device;
         }
         IDXGIAdapter1_Release(adapter);
     }
@@ -45,8 +49,18 @@ static DWORD WINAPI prewarm_fonts(LPVOID param) {
 }
 
 void wh_prewarm(void) {
-    HANDLE graphics = CreateThread(NULL, 0u, prewarm_graphics, NULL, 0u, NULL);
-    if (graphics != NULL) (void)CloseHandle(graphics);
+    g_graphics_thread = CreateThread(NULL, 0u, prewarm_graphics, NULL, 0u, NULL);
     HANDLE fonts = CreateThread(NULL, 0u, prewarm_fonts, NULL, 0u, NULL);
     if (fonts != NULL) (void)CloseHandle(fonts);
+}
+
+/// Lets the device go once the window has its own reference, so a window out of sight can give the
+/// graphics memory back. Call it from the thread that called `wh_prewarm`.
+void wh_prewarm_done(void) {
+    if (g_graphics_thread == NULL) return;
+    (void)WaitForSingleObject(g_graphics_thread, INFINITE);
+    (void)CloseHandle(g_graphics_thread);
+    g_graphics_thread = NULL;
+    if (g_device != NULL) ID3D12Device_Release(g_device);
+    g_device = NULL;
 }

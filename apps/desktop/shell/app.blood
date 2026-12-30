@@ -1227,6 +1227,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     ) {
         if !first_frame_done {
             first_frame_done = true
+            windows_host.prewarm_done()
             // Edges are drawn one physical pixel wide, so the next frame needs the real scale.
             if runner.window(ui.app.MAIN) is .Some(info) && info.scale > 0.0 {
                 state.placement.scale = info.scale

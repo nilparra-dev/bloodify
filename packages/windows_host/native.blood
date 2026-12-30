@@ -39,6 +39,7 @@ pub shareable extern service NativeSys {
     fn wh_proc_stop(id: u64) = "wh_proc_stop"
     fn wh_proc_kill(id: u64) = "wh_proc_kill"
     fn wh_proc_release(id: u64) = "wh_proc_release"
+    fn wh_proc_release_memory() = "wh_proc_release_memory"
 
     // Desktop, tray, media
     fn wh_desktop_system_prefers_dark() -> u32 = "wh_desktop_system_prefers_dark"
@@ -64,6 +65,7 @@ pub shareable extern service NativeSys {
     fn wh_desktop_input_state(mut presses: u32) -> u32 = "wh_desktop_input_state"
     fn wh_desktop_app_window() -> u64 = "wh_desktop_app_window"
     fn wh_prewarm() = "wh_prewarm"
+    fn wh_prewarm_done() = "wh_prewarm_done"
     fn wh_desktop_wake() = "wh_desktop_wake"
     fn wh_desktop_take_wake() -> u32 = "wh_desktop_take_wake"
     fn wh_desktop_window_out_of_sight(window: u64) -> u32 = "wh_desktop_window_out_of_sight"

@@ -554,6 +554,8 @@ typedef struct WinShell {
     bool              custom_headless;
     bool              prefer_warp;
     bool              hidden;
+    bool              redraw_on_show; // The device was rebuilt while minimized and has drawn nothing yet
+    uint64_t          away_since_ns; // First poll that found the window hidden or minimized (0 = in sight)
     bool              has_presented;
     bool              cloaked;
     bool              cloak_disabled_transitions;
@@ -1554,6 +1556,8 @@ static HICON win_create_hicon_from_rgba(const uint8_t *rgba, uint32_t sw, uint32
 }
 
 static void win_redraw_caption(WinShell *s);
+static void win_resume(WinShell *s);
+static void win_suspend_if_away(WinShell *s, uint64_t now);
 static void win_notify_caption_change(WinShell *s);
 
 static void win_set_active_state(WinShell *s, bool active, bool resync_dwm) {
@@ -1977,6 +1981,12 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return 0;
 
+        case WM_QUERYOPEN:
+            // Asked before a minimized window opens: rebuild the device now, so the window opens with
+            // its last frame and not with an empty one.
+            if (ui_gpu_is_suspended(s->gpu)) s->redraw_on_show = ui_gpu_recover_device_removed(s->gpu);
+            break;
+
         case WM_SHOWWINDOW:
             if (lp == 0) {
                 bool now_hidden = (wp == FALSE);
@@ -2323,6 +2333,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 };
                 dispatch_live_resize(s, ev);
             }
+            win_resume(s);
             return 0;
         }
 
@@ -3105,7 +3116,9 @@ static bool init_windowed_surface(WinShell *s) {
 #ifdef UI_WIN_TEST
     if (!g_test_force_no_dcomp)
 #endif
-    {
+    // Only panels and overlays show what is behind them. A standard window paints every pixel, so it
+    // skips the extra full-size target and pass that a translucent one needs.
+    if (s->is_panel || s->is_overlay) {
         try_dcomp = SUCCEEDED(DCompositionCreateDevice(NULL, &DCOMP_IID_Device, (void **)&dcomp_dev)) && dcomp_dev != NULL;
     }
 
@@ -4094,6 +4107,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     if (was_hidden && !s->has_presented) set_shell_cloaked(s, true);
     else if (s->cloaked && s->has_presented) set_shell_cloaked(s, false);
     HWND show_hwnd = s->hwnd;
+    if (!IsIconic(show_hwnd)) win_resume(s);
     if (non_act) {
         ShowWindow(show_hwnd, SW_SHOWNOACTIVATE);
         if (!win_shell_alive(s)) return 0uLL;
@@ -4305,6 +4319,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (ui_shell_core_is_closing(&s->core)) return 0uLL;
 
     uint64_t now = mono_ns();
+    win_suspend_if_away(s, now);
     AcquireSRWLockExclusive(&s->mu);
     bool empty = (s->head == s->tail) && !s->quit_pending;
     bool explicit_wake = s->wake_signaled;
@@ -5373,6 +5388,33 @@ static void win_redraw_caption(WinShell *s) {
     }
 }
 
+// How long the window stays out of sight before its graphics device is released.
+#define SUSPEND_AFTER_NS 3000000000uLL
+
+static bool win_out_of_sight(const WinShell *s) {
+    return !s->headless && s->hwnd && (s->hidden || IsIconic(s->hwnd));
+}
+
+// Releases the graphics device once the window has been out of sight for a while.
+static void win_suspend_if_away(WinShell *s, uint64_t now) {
+    if (!win_out_of_sight(s)) {
+        s->away_since_ns = 0uLL;
+        return;
+    }
+    if (s->away_since_ns == 0uLL) s->away_since_ns = now;
+    if (now - s->away_since_ns >= SUSPEND_AFTER_NS && !s->in_present && !tl_win_in_live_cb) (void)ui_gpu_suspend(s->gpu);
+}
+
+// Draws the last frame again as the window comes back, so it is not blank until the next one.
+static void win_resume(WinShell *s) {
+    s->away_since_ns = 0uLL;
+    if (!ui_gpu_is_suspended(s->gpu) && !s->redraw_on_show) return;
+    s->redraw_on_show = false;
+    win_redraw_caption(s);
+    (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
+    signal_wake(s);
+}
+
 static void win_notify_caption_change(WinShell *s) {
     if (!s || !s->unified_toolbar || ui_shell_core_is_closing(&s->core)) return;
     win_redraw_caption(s);
@@ -5479,6 +5521,11 @@ uint64_t blood_ui_present_frame(
     } else if (!offscreen_only && !want_caption) {
         s->cap_frame.valid = false;
     }
+    // Out of sight with the device released: the frame is kept above for the way back.
+    if (!offscreen_only && ui_gpu_is_suspended(s->gpu) && win_out_of_sight(s)) {
+        win_oob_filter_free(&oob_owned);
+        return 1uLL;
+    }
     s->in_present = true;
     uint64_t us = ui_gpu_render(
         s->gpu,
@@ -5522,10 +5569,8 @@ uint64_t blood_ui_present_frame(
             }
         }
         if (reveal_ready && s->cloaked && !s->hidden && s->hwnd) {
-            if (!s->uses_dcomp) {
-                (void)GdiFlush();
-                (void)DwmFlush();
-            }
+            // The frame is already presented, so one composition pass has it.
+            if (!s->uses_dcomp) (void)GdiFlush();
             (void)DwmFlush();
             set_shell_cloaked(s, false);
             if (s->pending_activate) {

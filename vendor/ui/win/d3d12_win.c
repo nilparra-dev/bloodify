@@ -45,13 +45,14 @@ static const GUID UI_IID_IDXGIFactory6 = {
     0xc1b6694fu, 0xff09u, 0x44a9u, { 0xb0u, 0x3cu, 0x77u, 0x90u, 0x0au, 0x0au, 0x1du, 0x17u }
 };
 
-#define RING_COUNT            3u
-#define SWAPCHAIN_BUFFERS     3u
+// One frame is queued at most, so one slot is drawn while the next is filled.
+#define RING_COUNT            2u
+#define SWAPCHAIN_BUFFERS     2u
 #define SWAPCHAIN_MAX_LATENCY 1u
 #define FRAME_LATENCY_WAIT_MS  100u
 #define FENCE_WAIT_TIMEOUT_MS  5000u
 #define MAX_QUADS          4096u
-#define MAX_GLYPHS         32768u
+#define MAX_GLYPHS         16384u
 #define MAX_CLIPS          16384u
 _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
 #define MAX_STROKES        4096u
@@ -387,6 +388,48 @@ static ID3D12PipelineState *make_pso(
     );
 }
 
+// Pipelines most windows never draw with: vibrancy panels, ClearType text and DirectComposition
+// targets. Each is built the first time a frame needs it.
+typedef enum UiLazyPso { UI_LAZY_VIBRANCY, UI_LAZY_GLYPH_CT, UI_LAZY_DCOMP } UiLazyPso;
+
+static ID3D12PipelineState *shared_lazy_pso(UiWinShared *s, UiLazyPso which) {
+    ID3D12PipelineState **slot = which == UI_LAZY_VIBRANCY ? &s->vibrancy_pso
+        : which == UI_LAZY_GLYPH_CT ? &s->glyph_ct_pso : &s->dcomp_pso;
+    if (*slot) return *slot;
+    ID3D12PipelineState *made = NULL;
+    if (which == UI_LAZY_VIBRANCY) {
+        made = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), UI_BLEND_VIBRANCY);
+    } else if (which == UI_LAZY_GLYPH_CT) {
+        made = make_pso(s->device, s->root_sig, ui_dxil_glyph_ct_vs, sizeof(ui_dxil_glyph_ct_vs), ui_dxil_glyph_ct_fs, sizeof(ui_dxil_glyph_ct_fs), UI_BLEND_CLEARTYPE);
+    } else {
+        made = make_pso_ex(
+            s->device, s->root_sig, ui_dxil_dcomp_vs, sizeof(ui_dxil_dcomp_vs), ui_dxil_dcomp_fs, sizeof(ui_dxil_dcomp_fs),
+            DXGI_FORMAT_B8G8R8A8_UNORM, UI_BLEND_NONE, true, NULL
+        );
+    }
+    // Another window may share this device and get here first.
+    if (made && InterlockedCompareExchangePointer((PVOID volatile *)slot, made, NULL) != NULL) COM_RELEASE(made);
+    return *slot;
+}
+
+// One pipeline to build on a pool thread; the driver compiles each on its own.
+typedef struct UiPsoJob {
+    UiWinShared *shared;
+    const uint8_t *vs, *ps;
+    size_t vs_len, ps_len;
+    ID3D12PipelineState **out;
+} UiPsoJob;
+
+static void run_pso_job(UiPsoJob *job) {
+    *job->out = make_pso(job->shared->device, job->shared->root_sig, job->vs, job->vs_len, job->ps, job->ps_len, UI_BLEND_PREMUL);
+}
+
+static void CALLBACK pso_work(PTP_CALLBACK_INSTANCE inst, PVOID ctx, PTP_WORK work) {
+    (void)inst;
+    (void)work;
+    run_pso_job((UiPsoJob *)ctx);
+}
+
 static bool shared_create_pipelines(UiWinShared *s) {
     D3D12_DESCRIPTOR_RANGE range_bufs = {
         .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -493,21 +536,28 @@ static bool shared_create_pipelines(UiWinShared *s) {
     COM_RELEASE(blob);
     if (FAILED(hr) || !s->root_sig) return false;
 
-    s->quad_pso     = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_quad_fs, sizeof(ui_dxil_quad_fs), UI_BLEND_PREMUL);
-    s->vibrancy_pso = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), UI_BLEND_VIBRANCY);
-    s->tri_pso      = make_pso(s->device, s->root_sig, ui_dxil_tri_vs, sizeof(ui_dxil_tri_vs), ui_dxil_tri_fs, sizeof(ui_dxil_tri_fs), UI_BLEND_PREMUL);
-    s->glyph_pso    = make_pso(s->device, s->root_sig, ui_dxil_glyph_vs, sizeof(ui_dxil_glyph_vs), ui_dxil_glyph_fs, sizeof(ui_dxil_glyph_fs), UI_BLEND_PREMUL);
-    s->glyph_ct_pso = make_pso(s->device, s->root_sig, ui_dxil_glyph_ct_vs, sizeof(ui_dxil_glyph_ct_vs), ui_dxil_glyph_ct_fs, sizeof(ui_dxil_glyph_ct_fs), UI_BLEND_CLEARTYPE);
-    s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), UI_BLEND_PREMUL);
-    s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), UI_BLEND_PREMUL);
-    s->dcomp_pso    = make_pso_ex(
-        s->device, s->root_sig,
-        ui_dxil_dcomp_vs, sizeof(ui_dxil_dcomp_vs),
-        ui_dxil_dcomp_fs, sizeof(ui_dxil_dcomp_fs),
-        DXGI_FORMAT_B8G8R8A8_UNORM, UI_BLEND_NONE, true, NULL
-    );
-    return s->quad_pso && s->vibrancy_pso && s->tri_pso && s->glyph_pso && s->glyph_ct_pso &&
-           s->stroke_pso && s->image_pso && s->dcomp_pso;
+#define UI_PSO_JOB(name, target) { s, ui_dxil_##name##_vs, ui_dxil_##name##_fs, sizeof(ui_dxil_##name##_vs), sizeof(ui_dxil_##name##_fs), &s->target }
+    UiPsoJob jobs[] = {
+        UI_PSO_JOB(quad, quad_pso),
+        UI_PSO_JOB(glyph, glyph_pso),
+        UI_PSO_JOB(image, image_pso),
+        UI_PSO_JOB(stroke, stroke_pso),
+        UI_PSO_JOB(tri, tri_pso),
+    };
+#undef UI_PSO_JOB
+    enum { JOB_COUNT = sizeof(jobs) / sizeof(jobs[0]) };
+    PTP_WORK work[JOB_COUNT] = { 0 };
+    for (uint32_t i = 1u; i < JOB_COUNT; i++) {
+        work[i] = CreateThreadpoolWork(pso_work, &jobs[i], NULL);
+        if (work[i]) SubmitThreadpoolWork(work[i]);
+    }
+    run_pso_job(&jobs[0]);
+    for (uint32_t i = 1u; i < JOB_COUNT; i++) {
+        if (!work[i]) { run_pso_job(&jobs[i]); continue; }
+        WaitForThreadpoolWorkCallbacks(work[i], FALSE);
+        CloseThreadpoolWork(work[i]);
+    }
+    return s->quad_pso && s->tri_pso && s->glyph_pso && s->stroke_pso && s->image_pso;
 }
 
 static bool env_is_one(const char *name) {
@@ -818,6 +868,12 @@ struct UiGpu {
     // Uploaded & external image slots.
     TexSlot                     images[MAX_IMAGES];
     uint64_t                    image_shadow_total;
+    // Builds the device and the per-window objects while the window's thread goes on with the rest
+    // of the start. gpu_join waits for it; nothing else may touch the graphics state before that.
+    HANDLE                      prep;
+    bool                        prep_ok;
+    bool                        prep_running;
+    bool                        suspended; // Device released by ui_gpu_suspend until the next frame
     TexSlot                     externals[UI_MAX_EXTERNAL];
 
     // Async texture upload command list, allocator ring, SRV pool, and deferred retire lists.
@@ -965,7 +1021,10 @@ static D3D12_CPU_DESCRIPTOR_HANDLE rtv_cpu(UiGpu *g, uint32_t slot) {
     return h;
 }
 
+static void gpu_join(UiGpu *g);
+
 uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token) {
+    gpu_join(g);
     if (!g || !g->fence || g->device_lost) return 0;
     if (!token) token = g->fence_next;
     return ID3D12Fence_GetCompletedValue(g->fence) < token ? token : 0;
@@ -2157,7 +2216,9 @@ static bool create_gpu_objects(UiGpu *g) {
     uint64_t dummy_sig = last_upload_fence(g);
     g->device_lost = prev_lost;
 
-    bool cfg_ok = configure_targets(g);
+    // The swap chain talks to the window, so only the window's own thread may create it; the first
+    // frame does.
+    bool cfg_ok = g->prep_running ? true : configure_targets(g);
     bool waited = wait_fence_value(g, dummy_sig);
     reap_retired(g);
     if (!waited) { g->device_lost = true; return false; }
@@ -2192,6 +2253,24 @@ static bool ensure_ct_atlas_gpu(UiGpu *g) {
     return true;
 }
 
+static DWORD WINAPI gpu_prepare(LPVOID param) {
+    UiGpu *g = param;
+    g->shared = shared_acquire(g->surf.prefer_warp);
+    g->prep_ok = g->shared && create_gpu_objects(g);
+    return 0u;
+}
+
+// Waits for gpu_prepare. A failure leaves the window on the path of a lost device, which releases
+// what was made and tries again.
+static void gpu_join(UiGpu *g) {
+    if (!g || !g->prep) return;
+    (void)WaitForSingleObject(g->prep, INFINITE);
+    CloseHandle(g->prep);
+    g->prep = NULL;
+    g->prep_running = false;
+    if (!g->prep_ok) g->device_lost = true;
+}
+
 UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
     UiGpu *g = calloc(1, sizeof(UiGpu));
     if (!g) return NULL;
@@ -2216,14 +2295,19 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
     g->imgs     = calloc(INITIAL_IMAGE_INSTS, sizeof(ImageInst));
     if (g->imgs) g->imgs_cap = INITIAL_IMAGE_INSTS;
     g->image_max_bytes = MAX_IMAGE_INST_BYTES;
+    if (surf && surf->kind == UI_WIN_SURFACE_HWND && g->fence_ev) {
+        g->prep_running = true;
+        g->prep = CreateThread(NULL, 0u, gpu_prepare, g, 0u, NULL);
+        if (!g->prep) g->prep_running = false;
+    }
     g->text     = ui_text_create(g->scale);
-    g->shared   = shared_acquire(g->surf.prefer_warp);
+    if (!g->prep) g->shared = shared_acquire(g->surf.prefer_warp);
 
-    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->imgs || !g->text || !g->shared) {
+    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->imgs || !g->text || (!g->prep && !g->shared)) {
         ui_gpu_destroy(g);
         return NULL;
     }
-    if (!create_gpu_objects(g)) {
+    if (!g->prep && !create_gpu_objects(g)) {
         ui_gpu_destroy(g);
         return NULL;
     }
@@ -2232,6 +2316,7 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
 
 void ui_gpu_destroy(UiGpu *g) {
     if (!g) return;
+    gpu_join(g);
     // Stop and join the async shader-reload worker before freeing any GPU objects or returning
     // to a shell that may subsequently destroy its HWND, wake event, or callback context.
     AcquireSRWLockExclusive(&g->pso_mu);
@@ -2295,6 +2380,7 @@ bool ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
         g->scale = scale;
         ui_text_set_scale(g->text, scale);
     }
+    if (g->prep) return true; // The first frame creates the targets at the size set here.
     if (g->device_lost) return false;
     return configure_targets(g);
 }
@@ -2336,6 +2422,7 @@ static void note_recover_failed(UiGpu *g) {
 
 bool ui_gpu_recover_device_removed(UiGpu *g) {
     if (!g) return false;
+    gpu_join(g);
     g->device_removed_count++;
     g->healthy_presents = 0u;
     UiWinShared *old_shared = g->shared;
@@ -2456,14 +2543,46 @@ bool ui_gpu_recover_device_removed(UiGpu *g) {
     // Keep recover_backoff_us armed until RECOVER_HEALTHY_PRESENTS consecutive frames present
     // and signal cleanly so persistent immediate device removal backs off instead of spinning.
     g->device_lost = false;
+    g->suspended = false;
     g->next_recover_us = 0uLL;
     g->healthy_presents = 0u;
     ui_text_mark_all_dirty(g->text);
     return true;
 }
 
+// Hands the device, its driver memory and every texture back while nobody can see the window.
+// Images stay in their CPU copies and the next frame rebuilds the rest, the same way it does after
+// a driver reset.
+bool ui_gpu_suspend(UiGpu *g) {
+    gpu_join(g);
+    if (!g || g->headless || g->suspended || g->device_lost || !g->shared) return false;
+    // An image without a CPU copy could not come back.
+    for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
+        if (g->images[i].tex && !g->images[i].shadow) return false;
+    }
+    for (uint32_t i = 0u; i < UI_MAX_EXTERNAL; i++) {
+        if (g->externals[i].tex) return false;
+    }
+    if (!release_gpu_objects(g, false, true)) return false;
+    AcquireSRWLockExclusive(&g->pso_mu);
+    UiWinShared *drop = g->shared;
+    g->shared = NULL;
+    ReleaseSRWLockExclusive(&g->pso_mu);
+    shared_release(drop, g->surf.prefer_warp);
+    g->last_frame.valid = false;
+    g->device_lost = true;
+    g->next_recover_us = 0uLL;
+    g->suspended = true;
+    return true;
+}
+
+bool ui_gpu_is_suspended(const UiGpu *g) {
+    return g && g->suspended;
+}
+
 static bool check_device_ok(UiGpu *g) {
     if (!g) return false;
+    gpu_join(g);
     bool need_recover = g->device_lost;
     if (!g->shared || !g->shared->device) {
         need_recover = true;
@@ -2908,6 +3027,7 @@ void ui_gpu_set_shader_ready_cb(UiGpu *g, void (*cb)(void *), void *ctx) {
 }
 
 bool ui_gpu_reload_shaders_async(UiGpu *g, const uint8_t *hlsl_src, uint64_t len) {
+    gpu_join(g);
     if (!g || !hlsl_src || len == 0uLL || len > MAX_SHADER_SRC_BYTES) return false;
     char *copy = malloc((size_t)len + 1u);
     if (!copy) return false;
@@ -2985,7 +3105,7 @@ static void draw_quads(
         bool is_vib = (g->quads[i].kind == 1u);
         uint32_t j = i + 1u;
         while (j < end && (g->quads[j].kind == 1u) == is_vib) j++;
-        ID3D12GraphicsCommandList_SetPipelineState(cmd, is_vib ? psos->pso[UI_PSO_VIBRANCY] : psos->pso[UI_PSO_QUAD]);
+        ID3D12GraphicsCommandList_SetPipelineState(cmd, is_vib ? (psos->pso[UI_PSO_VIBRANCY] ? psos->pso[UI_PSO_VIBRANCY] : shared_lazy_pso(g->shared, UI_LAZY_VIBRANCY)) : psos->pso[UI_PSO_QUAD]);
         set_draw_cb(cmd, i, clip_cnt, 0u, 0u);
         ID3D12GraphicsCommandList_DrawInstanced(cmd, 6u, j - i, 0u, i);
         i = j;
@@ -3018,7 +3138,8 @@ static void draw_glyphs(
         uint32_t j = i + 1u;
         while (j < end && glyph_ct_get(g->glyph_ct_bits, j) == is_ct) j++;
         ID3D12GraphicsCommandList_SetPipelineState(
-            cmd, is_ct ? psos->pso[UI_PSO_GLYPH_CT] : psos->pso[UI_PSO_GLYPH]
+            cmd, is_ct ? (psos->pso[UI_PSO_GLYPH_CT] ? psos->pso[UI_PSO_GLYPH_CT] : shared_lazy_pso(g->shared, UI_LAZY_GLYPH_CT))
+                  : psos->pso[UI_PSO_GLYPH]
         );
         set_draw_cb(cmd, i, clip_cnt, 0u, is_ct ? ct_params : 0u);
         ID3D12GraphicsCommandList_DrawInstanced(cmd, 6u, j - i, 0u, i);
@@ -4177,7 +4298,7 @@ uint64_t ui_gpu_render(
             g->target_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             barrier_transition(g->cmd, sc_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
             ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &sc_rtv, FALSE, NULL);
-            ID3D12GraphicsCommandList_SetPipelineState(g->cmd, g->shared->dcomp_pso);
+            ID3D12GraphicsCommandList_SetPipelineState(g->cmd, shared_lazy_pso(g->shared, UI_LAZY_DCOMP));
             ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(g->cmd, 4u, srv_gpu(g, SRV_SLOT_TARGET));
             ID3D12GraphicsCommandList_DrawInstanced(g->cmd, 3u, 1u, 0u, 0u);
         }
@@ -4338,11 +4459,13 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
     if (!g || !rgba || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) return 0u;
     uint64_t need = (uint64_t)w * (uint64_t)h * 4uLL;
     if (len < need) return 0u;
-    if (!check_device_ok(g)) return 0u;
+    // A suspended window takes the image into its CPU copy; the next frame uploads it.
+    bool asleep = g->suspended;
+    if (!asleep && !check_device_ok(g)) return 0u;
     uint32_t slot = 0u;
     if (image == 0u) {
         for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
-            if (!g->images[i].tex) { slot = i + 1u; break; }
+            if (!g->images[i].tex && !g->images[i].shadow) { slot = i + 1u; break; }
         }
         if (slot == 0u) return 0u;
     } else if (image <= MAX_IMAGES) {
@@ -4352,7 +4475,10 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
     }
 
     TexSlot *ts = &g->images[slot - 1u];
-    if (!upload_and_bind_slot(g, ts, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB))
+    if (asleep) {
+        ts->w = w;
+        ts->h = h;
+    } else if (!upload_and_bind_slot(g, ts, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB))
         return 0u;
     invalidate_last_frame_for_image(g, slot);
     if (ts->shadow) {
@@ -4371,10 +4497,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
             g->image_shadow_total += need;
         }
     }
+    if (asleep && !ts->shadow) return 0u;
     return slot;
 }
 
 void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+    gpu_join(g);
     if (!g || image == 0u || image > MAX_IMAGES) return;
     TexSlot *ts = &g->images[image - 1u];
     bool had = ts->tex != NULL || ts->srv_slot != 0u;
@@ -4408,6 +4536,7 @@ bool ui_gpu_upload_external_pixels(
 }
 
 bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
+    gpu_join(g);
     if (!g || slot == 0u || slot > UI_MAX_EXTERNAL) return false;
     TexSlot *ts = &g->externals[slot - 1u];
     bool had = ts->tex != NULL || ts->srv_slot != 0u;

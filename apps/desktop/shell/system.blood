@@ -31,8 +31,8 @@ pub const RESTING_PUMP_INTERVAL_MS: i64 = 1_000
 pub const START_RELEASE_NS: u64 = 10_000_000_000u64
 pub const HIDDEN_RELEASE_NS: u64 = 5_000_000_000u64
 
-/// Decides when [`windows_host.release_memory`] runs: once after the start and once each time the
-/// window goes out of sight. Never while someone is using it.
+/// Decides when [`windows_host.release_memory`] runs: once after the start, once each time the
+/// window goes out of sight and once after it comes back.
 pub struct MemoryRelease {
     due_ns: Option<u64>
     out_of_sight: bool = false
@@ -46,7 +46,7 @@ pub fn MemoryRelease.new(now_ns: u64) -> MemoryRelease {
 pub fn MemoryRelease.is_due(mut m: MemoryRelease, out_of_sight: bool, now_ns: u64) -> bool {
     if out_of_sight != m.out_of_sight {
         m.out_of_sight = out_of_sight
-        m.due_ns = if out_of_sight { .Some(now_ns + HIDDEN_RELEASE_NS) } else { .None }
+        m.due_ns = .Some(now_ns + (if out_of_sight { HIDDEN_RELEASE_NS } else { START_RELEASE_NS }))
     }
     let due = m.due_ns is .Some(at) && now_ns >= at
     if due { m.due_ns = .None }

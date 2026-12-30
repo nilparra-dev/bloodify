@@ -72,16 +72,23 @@ pub fn is_out_of_sight(handle: u64) -> bool needs { NativeSys } {
     NativeSys.wh_desktop_window_out_of_sight(handle) != 0u32
 }
 
-/// Gives Windows back the memory the app is not using, such as what only the start needed. What it
+/// Gives Windows back the memory the app and its child processes are not using, such as what only
+/// the start needed. What it
 /// still uses returns as it is touched.
 pub fn release_memory() needs { NativeSys } {
     NativeSys.wh_desktop_release_memory()
+    NativeSys.wh_proc_release_memory()
 }
 
 /// Starts loading the graphics driver and the font system on other threads. Call it first thing in
 /// a run that opens a window.
 pub fn prewarm() needs { NativeSys } {
     NativeSys.wh_prewarm()
+}
+
+/// Hands over what [[prewarm]] made. Call it after the first frame.
+pub fn prewarm_done() needs { NativeSys } {
+    NativeSys.wh_prewarm_done()
 }
 
 /// Draws text without ClearType, whose colour glyph buffers take about 50 MB of memory. Call it

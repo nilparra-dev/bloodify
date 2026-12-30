@@ -10,6 +10,7 @@ The repository root is the workspace. Blood 0.0.26 is pinned in `workspace.blood
 scripts\check.cmd        # blood check, lint, fixable-lint dry run, native tests
 scripts\build.cmd        # builds build\Bloodify.exe and prints its path
 scripts\dev.cmd          # builds, runs with --debug --timings and keeps the output in build\dev.log (owner only)
+scripts\compare.ps1      # Bloodify beside Spotify, spotifast and psst (owner only)
 scripts\measure.ps1      # start time, memory, processor use and wake-ups; -App Spotify compares (owner only)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
@@ -103,6 +104,8 @@ Types and services in `packages/music` are shared by every package and the tests
 - Resize the open window with `windows_host.place_window`, never with `ui.Window.set_logical_size`: the toolkit stretches the native window without telling the interface, which keeps drawing at the old size.
 - Draw edges `pal.hair` wide, one physical pixel at any scale. `BORDER_W` only reserves room in layouts.
 - The logo comes from `assets/logo/master.png`; `assets/make-icon.py` makes the icon and `logo.png` from it. The shell uploads it at the window's scale and pages read it from `Screen.logo`, drawing it with `design.logo`.
+- `ui`, `ui.app` and `ui.*` are our copies in `vendor/`, changed for start time and memory. `vendor/README.md` lists the changes; add yours there and keep each in its own commit.
+- The window releases the graphics card three seconds after it is minimized or hidden and rebuilds it as it comes back, so nothing may keep a Direct3D object of its own.
 - `main` calls `windows_host.prewarm()` before anything else that opens a window: it creates the Direct3D device and the DirectWrite factory on other threads, on the adapter the toolkit picks, so the toolkit finds them made.
 - Text is drawn without ClearType: `windows_host.use_plain_text()` runs before the window opens and saves about 50 MB. Set `BLOOD_UI_CLEARTYPE=1` to compare.
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
