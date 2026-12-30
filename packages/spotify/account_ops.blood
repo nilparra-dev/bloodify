@@ -1,0 +1,529 @@
+/// Account jobs: session loading, PKCE sign-in callback and sign-out.
+namespace spotify
+
+priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.sys.Clock } {
+    match move job {
+        .Catalog { ticket, job: cj } => {
+            let result = run_catalog_job(mut ctx, ticket, cj.clone())
+            match result {
+                .Value(value) => finish_catalog_ok(ctx.state, ticket, cj, value)
+                .Problem(p) => finish_catalog_problem(ctx.state, ticket, cj, p)
+                .Cancelled => ()
+            }
+        }
+        .Session { ticket, client_id } => run_session_job(mut ctx, ticket, client_id)
+        .SignIn { ticket, client_id, verifier, state_token, challenge } => start_sign_in(mut ctx, ticket, client_id, verifier, state_token, challenge)
+        .SignOut { ticket } => run_sign_out_job(mut ctx, ticket)
+    }
+}
+
+priv fn run_session_job(mut ctx: WorkerCtx, ticket: u64, client_id: str) -> () needs { std.sys.Clock } {
+    let cid = client_id.trim().clone()
+    std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.client_id = cid.clone() })
+    let signing = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
+        st.active_sign_in is .Some(_)
+    })
+    if signing {
+        let current = std.sync.Shared.with_mutex<CoreState, music.Session>(ctx.state, |mut st: CoreState| -> music.Session { st.session.clone() })
+        finish_account(ctx.state, ticket, .Ok(current))
+        return
+    }
+    let read = host_secret_read(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
+    let secret_opt: Option<str> = match read {
+        .None => return
+        .Some(r) => match r {
+            .Err(p) => {
+                finish_account(ctx.state, ticket, .Err(p))
+                return
+            }
+            .Ok(v) => v
+        }
+    }
+    let parsed: Option<StoredTokens> = match secret_opt {
+        .Some(secret) => {
+            let raw = bytes_of_str(secret)
+            parse_stored_tokens(raw.view_of())
+        }
+        .None => .None
+    }
+    let session = match parsed {
+        .Some(t) => {
+            let account_id = t.account_id.clone()
+            let display_name = t.display_name.clone()
+            store_tokens(ctx.state, move t)
+            music.Session.Active { account_id, display_name }
+        }
+        .None => {
+            store_tokens(ctx.state, empty_tokens())
+            if cid.len() == 0u64 { music.Session.NeedsClientId } else { music.Session.SignedOut }
+        }
+    }
+    set_session_state(ctx.state, session.clone())
+    finish_account(ctx.state, ticket, .Ok(session))
+}
+
+priv fn query_or_empty(query: str, key: str) -> str {
+    let got: Option<str> = try {
+        .Some(std.url.query_param(query, key)?)
+    } catch {
+        std.NotFound { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    got ?? ""
+}
+
+priv fn net_listen(addr: std.sys.SocketAddr, options: std.sys.ListenOptions) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let got: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(addr, options)
+    match got {
+        .Ok(fd) => .Some(fd)
+        .Err(_) => .None
+    }
+}
+
+priv fn net_local_port(fd: std.os.Fd) -> Option<u16> needs { std.sys.Net } {
+    let got: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(fd)
+    match got {
+        .Ok(p) => .Some(p)
+        .Err(_) => .None
+    }
+}
+
+priv fn net_set_nonblocking(fd: std.os.Fd, on: bool) -> bool needs { std.sys.Net } {
+    let got: Result<(), std.sys.IoError> = try std.sys.Net.set_nonblocking(fd, on)
+    match got {
+        .Ok(()) => true
+        .Err(_) => false
+    }
+}
+
+priv fn net_readable(fd: std.os.Fd) -> u64 needs { std.sys.Net } {
+    let got: Result<u64, std.sys.IoError> = try std.sys.Net.readable(fd)
+    match got {
+        .Ok(n) => n
+        .Err(_) => 0u64
+    }
+}
+
+priv fn net_accept(fd: std.os.Fd) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let got: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(fd)
+    match got {
+        .Ok(conn) => .Some(conn)
+        .Err(_) => .None
+    }
+}
+
+priv fn net_recv_upto(fd: std.os.Fd, mut data: std.bytes.Bytes, max: u64) -> u64 needs { std.sys.Net } {
+    let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut data, max)
+    match got {
+        .Ok(n) => n
+        .Err(_) => 0u64
+    }
+}
+
+priv fn net_send(fd: std.os.Fd, bytes: [u8]) -> () needs { std.sys.Net } {
+    let got: Result<(), std.sys.IoError> = try std.sys.Net.send(fd, bytes)
+    match got {
+        .Ok(()) => ()
+        .Err(_) => ()
+    }
+}
+
+priv fn net_shutdown_write(fd: std.os.Fd) -> () needs { std.sys.Net } {
+    let got: Result<(), std.sys.IoError> = try std.sys.Net.shutdown_write(fd)
+    match got {
+        .Ok(()) => ()
+        .Err(_) => ()
+    }
+}
+
+priv fn close_listener(mut ctx: WorkerCtx) needs { std.sys.Net } {
+    let old: Option<std.os.Fd> = ctx.listener
+    ctx.listener = .None
+    match move old {
+        .Some(fd) => std.sys.Net.close_quiet(move fd)
+        .None => ()
+    }
+    ctx.listener_ticket = 0u64
+}
+
+priv fn sign_in_fail(mut ctx: WorkerCtx, ticket: u64, problem: music.Problem) needs { std.sys.Net } {
+    close_listener(mut ctx)
+    let was_active = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
+        let same = match st.active_sign_in { .Some(t) => t == ticket, .None => false }
+        if same { st.active_sign_in = .None }
+        same
+    })
+    if was_active {
+        set_session_state(ctx.state, music.Session.SignedOut)
+        finish_account(ctx.state, ticket, .Err(problem.clone()))
+    }
+}
+
+priv fn start_sign_in(mut ctx: WorkerCtx, ticket: u64, client_id: str, verifier: str, state_token: str, challenge: str) needs { std.sys.Net, std.sys.Clock } {
+    // Replace any older pending sign-in.
+    let old_ticket = std.sync.Shared.with_mutex<CoreState, u64>(ctx.state, |mut st: CoreState| -> u64 {
+        let old = match st.active_sign_in { .Some(t) => t, .None => 0u64 }
+        st.active_sign_in = .None
+        old
+    })
+    close_listener(mut ctx)
+    if old_ticket != 0u64 && old_ticket != ticket {
+        finish_account(ctx.state, old_ticket, .Err(music.Problem.Unexpected { detail: "sign-in was replaced" }))
+    }
+    let opts = std.sys.ListenOptions {}
+    let fd_opt = net_listen(std.sys.SocketAddr.localhost(music.product.OAUTH_REDIRECT_PORT), opts)
+    let fd: std.os.Fd = match fd_opt {
+        .Some(socket) => socket
+        .None => match net_listen(std.sys.SocketAddr.localhost(0u16), opts) {
+            .Some(socket) => socket
+            .None => {
+                finish_account(ctx.state, ticket, .Err(music.Problem.Unexpected { detail: "could not open the sign-in callback port" }))
+                return
+            }
+        }
+    }
+    let port_opt = net_local_port(fd)
+    let port: u16 = match port_opt {
+        .Some(p) => p
+        .None => {
+            std.sys.Net.close_quiet(move fd)
+            finish_account(ctx.state, ticket, .Err(music.Problem.Unexpected { detail: "could not read the sign-in callback port" }))
+            return
+        }
+    }
+    if !net_set_nonblocking(fd, true) {
+        std.sys.Net.close_quiet(move fd)
+        finish_account(ctx.state, ticket, .Err(music.Problem.Unexpected { detail: "could not prepare the sign-in callback listener" }))
+        return
+    }
+    let redirect = redirect_uri_for_port(port)
+    let url = build_authorize_url(client_id.clone(), redirect.clone(), challenge, state_token.clone())
+    let opened = host_open_url(mut ctx, url.clone())
+    match opened {
+        .None => {
+            std.sys.Net.close_quiet(move fd)
+            return
+        }
+        .Some(r) => match r {
+            .Ok(()) => ()
+            .Err(p) => {
+                std.sys.Net.close_quiet(move fd)
+                finish_account(ctx.state, ticket, .Err(p))
+                return
+            }
+        }
+    }
+    let old_listener: Option<std.os.Fd> = ctx.listener
+    ctx.listener = .Some(fd)
+    match move old_listener {
+        .Some(old_fd) => std.sys.Net.close_quiet(move old_fd)
+        .None => ()
+    }
+    ctx.listener_ticket = ticket
+    ctx.deadline_ms = now_mono_ms().saturating_add(SIGN_IN_TIMEOUT_MS)
+    ctx.sign_in_state = state_token.clone()
+    ctx.sign_in_verifier = verifier.clone()
+    ctx.sign_in_redirect = redirect
+    ctx.sign_in_client_id = client_id.clone()
+    std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {
+        st.active_sign_in = .Some(ticket)
+        st.session = music.Session.SigningIn { url: url.clone() }
+    })
+    notify_account(ctx.state, ticket, .Ok(music.Session.SigningIn { url }))
+}
+
+priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, std.sys.Clock } {
+    let active_sign_in = std.sync.Shared.with_mutex<CoreState, u64>(ctx.state, |mut st: CoreState| -> u64 {
+        let old = match st.active_sign_in { .Some(t) => t, .None => 0u64 }
+        st.active_sign_in = .None
+        old
+    })
+    close_listener(mut ctx)
+    if active_sign_in != 0u64 && active_sign_in != ticket {
+        finish_account(ctx.state, active_sign_in, .Err(music.Problem.Unexpected { detail: "sign-in was cancelled" }))
+    }
+    store_tokens(ctx.state, empty_tokens())
+    set_session_state(ctx.state, music.Session.SignedOut)
+    let deleted = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
+    match deleted {
+        .None => ()
+        .Some(r) => match r {
+            .Ok(()) => finish_account(ctx.state, ticket, .Ok(music.Session.SignedOut))
+            .Err(p) => finish_account(ctx.state, ticket, .Err(p))
+        }
+    }
+}
+
+/// Reads the browser request, answers with a small page and acts on the callback.
+priv fn handle_callback_connection(mut ctx: WorkerCtx, move conn: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
+    let _ = net_set_nonblocking(conn, true)
+    let data = std.bytes.Bytes.new()
+    let text = ""
+    let loops = 0u64
+    while loops < 200u64 {
+        let n = net_recv_upto(conn, mut data, 4096u64)
+        if n > 0u64 {
+            let parsed_opt: Option<str> = try { .Some(data.to_str()?) } catch { std.Malformed { .. } => .None }
+            match parsed_opt {
+                .Some(parsed) => text = parsed
+                .None => ()
+            }
+            if text.contains("\r\n\r\n") || data.len() >= 16384u64 { break }
+        } else {
+            // Could be WouldBlock (still waiting) or EOF.
+            let ready = net_readable(conn)
+            if ready == 0u64 && data.len() > 0u64 { break }
+            sleep_ms(2u64)
+        }
+        loops += 1u64
+    }
+    let first_line: str = match text.split("\r\n").get_view(0u64) {
+        .Some(line) => line.to_owned()
+        .None => ""
+    }
+    let pieces = first_line.split(" ")
+    let target = if pieces.len() >= 2u64 { pieces[1].clone() } else { "" }
+    let path = ""
+    let query = ""
+    let qpos: Option<u64> = try { .Some(target.find("?")?) } catch { std.NotFound { .. } => .None }
+    match qpos {
+        .Some(at) => {
+            path = target[0u64..at].clone()
+            query = target[at + 1u64..target.len()].clone()
+        }
+        .None => { path = target.clone() }
+    }
+    let response = not_found_response()
+    let finalize = false
+    let final_problem: Option<music.Problem> = .None
+    let final_code = ""
+    if path == music.product.OAUTH_REDIRECT_PATH {
+        let state_value = query_or_empty(query, "state")
+        if state_value != ctx.sign_in_state {
+            response = callback_response(false)
+        } else {
+            let error_value = query_or_empty(query, "error")
+            let code_value = query_or_empty(query, "code")
+            if error_value.len() > 0u64 {
+                response = callback_response(false)
+                finalize = true
+                if error_value == "access_denied" {
+                    final_problem = .Some(music.Problem.Unexpected { detail: "sign-in was cancelled" })
+                } else {
+                    final_problem = .Some(music.Problem.Unexpected { detail: "sign-in was rejected" })
+                }
+            } else if code_value.len() == 0u64 {
+                response = callback_response(false)
+                finalize = true
+                final_problem = .Some(music.Problem.Unexpected { detail: "sign-in response had no code" })
+            } else {
+                response = callback_response(true)
+                finalize = true
+                final_code = code_value
+            }
+        }
+    }
+    let bytes = bytes_of_str(response)
+    net_send(conn, bytes.view_of())
+    net_shutdown_write(conn)
+    std.sys.Net.close_quiet(move conn)
+    if finalize {
+        match final_problem {
+            .Some(problem) => {
+                let ticket = ctx.listener_ticket
+                sign_in_fail(mut ctx, ticket, problem)
+            }
+            .None => {
+                let ticket = ctx.listener_ticket
+                complete_sign_in(mut ctx, ticket, final_code)
+            }
+        }
+    }
+}
+
+priv fn poll_sign_in(mut ctx: WorkerCtx) needs { std.sys.Net, std.sys.Clock } {
+    if ctx.listener is .None { return }
+    let ticket = ctx.listener_ticket
+    if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) {
+        close_listener(mut ctx)
+        std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {
+            let same = match st.active_sign_in { .Some(t) => t == ticket, .None => false }
+            if same {
+                st.active_sign_in = .None
+                st.session = music.Session.SignedOut
+            }
+        })
+        return
+    }
+    if now_mono_ms() >= ctx.deadline_ms {
+        sign_in_fail(mut ctx, ticket, music.Problem.Unexpected { detail: "sign-in timed out" })
+        return
+    }
+    let accepted: Option<std.os.Fd> = match ctx.listener {
+        .Some(fd) => net_accept(fd)
+        .None => .None
+    }
+    match accepted {
+        .Some(conn) => handle_callback_connection(mut ctx, move conn)
+        .None => ()
+    }
+}
+
+/// Refreshes the token pair from an authorization code, then reads `/me` for the session name.
+priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> StoredTokens needs { std.sys.Clock } fails { CallErr } {
+    let body = token_exchange_body(code, ctx.sign_in_redirect.clone(), ctx.sign_in_client_id.clone(), ctx.sign_in_verifier.clone())
+    let request = token_request(body)
+    let call = host_http(mut ctx, ticket, request)
+    let resp = match call {
+        .Response(r) => r
+        .Problem(p) => {
+            let mapped = transport_problem(p)
+            match mapped {
+                .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
+                _ => ()
+            }
+            fail CallErr.Problem(mapped)
+        }
+        .Cancelled => fail CallErr.Cancelled
+    }
+    if resp.status != 200u16 {
+        if resp.status == 400u16 && is_invalid_grant(resp.body.view_of()) {
+            fail CallErr.Problem(music.Problem.Unexpected { detail: "sign-in code was rejected" })
+        }
+        if resp.status == 429u16 {
+            let wait_ms = retry_after_ms(resp.headers.clone(), now_wall_ms())
+            set_gate(ctx.state, wait_ms)
+            fail CallErr.Problem(music.Problem.RateLimited { retry_after_ms: wait_ms })
+        }
+        fail CallErr.Problem(status_problem(resp.status, resp.headers.clone(), now_wall_ms()))
+    }
+    let grant = match parse_token_grant(resp.body.view_of()) {
+        .Ok(g) => g
+        .Err(p) => fail CallErr.Problem(p)
+    }
+    if grant.refresh_token.len() == 0u64 {
+        fail CallErr.Problem(music.Problem.Unexpected { detail: "token response missing refresh_token" })
+    }
+    let info_resp = get_me_with_token(mut ctx, ticket, grant.access_token.clone())?
+    let info = match parse_account_info(info_resp.body.view_of()) {
+        .Ok(i) => i
+        .Err(p) => fail CallErr.Problem(p)
+    }
+    let life_ms = if grant.expires_in_s > std.u64.MAX / 1000u64 { std.u64.MAX } else { grant.expires_in_s * 1000u64 }
+    let tokens = StoredTokens {
+        access_token: grant.access_token.clone()
+        refresh_token: grant.refresh_token.clone()
+        expires_at_ms: now_wall_ms().saturating_add(life_ms)
+        account_id: info.account_id
+        display_name: info.display_name
+    }
+    tokens
+}
+
+priv fn get_me_with_token(mut ctx: WorkerCtx, ticket: u64, token: str) -> music.HttpResponse needs { std.sys.Clock } fails { CallErr } {
+    let url = api_base("/me")
+    let request = json_request("GET", url, token, "")
+    let call = host_http(mut ctx, ticket, request)
+    let resp = match call {
+        .Response(r) => r
+        .Problem(p) => fail CallErr.Problem(transport_problem(p))
+        .Cancelled => fail CallErr.Cancelled
+    }
+    if resp.status >= 200u16 && resp.status < 300u16 { return resp }
+    let mapped = status_problem(resp.status, resp.headers.clone(), now_wall_ms())
+    match mapped {
+        .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
+        _ => ()
+    }
+    fail CallErr.Problem(mapped)
+}
+
+priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std.sys.Net, std.sys.Clock } {
+    close_listener(mut ctx)
+    let result: Result<StoredTokens, CallErr> = try exchange_sign_in_code(mut ctx, ticket, code)
+    match result {
+        .Ok(tokens) => {
+            let secret = encode_stored_tokens(tokens.clone())
+            let saved = host_secret_save(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret)
+            match saved {
+                .None => ()
+                .Some(r) => match r {
+                    .Err(p) => sign_in_fail(mut ctx, ticket, p)
+                    .Ok(()) => {
+                        let account_id = tokens.account_id.clone()
+                        let display_name = tokens.display_name.clone()
+                        store_tokens(ctx.state, move tokens)
+                        let session = music.Session.Active { account_id, display_name }
+                        set_session_state(ctx.state, session.clone())
+                        std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {
+                            let same = match st.active_sign_in { .Some(t) => t == ticket, .None => false }
+                            if same { st.active_sign_in = .None }
+                        })
+                        finish_account(ctx.state, ticket, .Ok(session))
+                    }
+                }
+            }
+        }
+        .Err(.Problem(p)) => sign_in_fail(mut ctx, ticket, p)
+        .Err(.Cancelled) => {
+            close_listener(mut ctx)
+        }
+    }
+}
+
+/// Worker entry: drains the job channel, polls an active callback listener, and exits when the
+/// layer drops and closes the job channel.
+pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) -> () needs { std.sys.Net, std.sys.Clock } {
+    let (jobs, host_sink, state) = args
+    let ctx = WorkerCtx {
+        state
+        host_sink
+        listener: .None
+        listener_ticket: 0u64
+        deadline_ms: 0u64
+        sign_in_state: ""
+        sign_in_verifier: ""
+        sign_in_redirect: ""
+        sign_in_client_id: ""
+    }
+    let running = true
+    while running {
+        if is_shutdown(ctx.state) { break }
+        let signing = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
+            st.active_sign_in is .Some(_)
+        })
+        if signing {
+            let got = jobs.recv_timeout(WORKER_POLL_NS)
+            match move got {
+                .Ok(job) => {
+                    let owned: Job = job.clone()
+                    handle_job(mut ctx, move owned)
+                }
+                .Err(.Timeout) => ()
+                .Err(.Closed) => break
+            }
+            poll_sign_in(mut ctx)
+        } else {
+            let got: std.Result<Job, std.sync.ChannelClosed> = try jobs.recv()
+            match move got {
+                .Ok(job) => {
+                    let owned: Job = job.clone()
+                    handle_job(mut ctx, move owned)
+                }
+                .Err(_) => break
+            }
+        }
+    }
+    drop_worker_ctx(move ctx)
+    std.sync.Channel.release(move jobs)
+}
+
+priv fn drop_worker_ctx(move ctx: WorkerCtx) needs { std.sys.Net } {
+    let WorkerCtx { state, host_sink, listener, .. } = move ctx
+    match move listener {
+        .Some(fd) => std.sys.Net.close_quiet(move fd)
+        .None => ()
+    }
+    std.sync.Sink.release(move host_sink)
+    std.sync.Shared.release_mutex(move state)
+}

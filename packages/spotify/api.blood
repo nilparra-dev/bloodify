@@ -1,0 +1,345 @@
+/// Spotify Web API request building, token refresh and authenticated HTTP calls.
+namespace spotify
+
+priv const API_TIMEOUT_MS: u64 = 15_000
+priv const API_MAX_BYTES: u64 = 1_048_576
+priv const TOKEN_MAX_BYTES: u64 = 65_536
+
+priv enum ApiResult {
+    Ok(music.HttpResponse)
+    Problem(music.Problem)
+    Cancelled
+}
+
+priv enum TokenResult {
+    Ok(str)
+    Problem(music.Problem)
+    Cancelled
+}
+
+@derive(std.Json)
+priv struct CreatePlaylistBody {
+    name: str
+}
+
+@derive(std.Json)
+priv struct RenamePlaylistBody {
+    name: str
+}
+
+@derive(std.Json)
+priv struct AddItemsBody {
+    uris: Vec<str>
+}
+
+@derive(std.Json)
+priv struct AddItemsAtBody {
+    uris: Vec<str>
+    position: u64
+}
+
+@derive(std.Json)
+priv struct RemoveEntry {
+    uri: str
+}
+
+@derive(std.Json)
+priv struct RemoveItemsBody {
+    items: Vec<RemoveEntry>
+}
+
+@derive(std.Json)
+priv struct MoveItemBody {
+    range_start: u64
+    insert_before: u64
+    range_length: u64
+}
+
+priv fn bytes_of_str(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+priv fn api_base(path: str) -> str {
+    "${music.product.SPOTIFY_API_BASE}${path}"
+}
+
+priv fn json_request(method: str, url: str, token: str, body: str) -> music.HttpRequest {
+    let headers: Vec<music.HttpHeader> = []
+    headers.push(music.HttpHeader { name: "Accept", value: "application/json" })
+    if token.len() > 0u64 {
+        headers.push(music.HttpHeader { name: "Authorization", value: "Bearer ${token}" })
+    }
+    let bytes: Vec<u8> = []
+    if body.len() > 0u64 {
+        headers.push(music.HttpHeader { name: "Content-Type", value: "application/json" })
+        bytes = bytes_of_str(body)
+    }
+    music.HttpRequest {
+        method: method.clone()
+        url: url.clone()
+        headers
+        body: bytes
+        timeout_ms: API_TIMEOUT_MS
+        max_bytes: API_MAX_BYTES
+    }
+}
+
+priv fn token_request(body: str) -> music.HttpRequest {
+    let headers: Vec<music.HttpHeader> = []
+    headers.push(music.HttpHeader { name: "Accept", value: "application/json" })
+    headers.push(music.HttpHeader { name: "Content-Type", value: "application/x-www-form-urlencoded" })
+    music.HttpRequest {
+        method: "POST"
+        url: music.product.SPOTIFY_TOKEN_URL.clone()
+        headers
+        body: bytes_of_str(body)
+        timeout_ms: API_TIMEOUT_MS
+        max_bytes: TOKEN_MAX_BYTES
+    }
+}
+
+priv fn snapshot_tokens(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> StoredTokens {
+    std.sync.Shared.with_mutex<CoreState, StoredTokens>(state, |mut st: CoreState| -> StoredTokens { st.tokens.clone() })
+}
+
+priv fn store_tokens(state: std.sync.Shared<std.sync.Mutex<CoreState>>, move tokens: StoredTokens) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        st.tokens = tokens.clone()
+        st.tokens_loaded = true
+    })
+}
+
+priv fn set_session_state(state: std.sync.Shared<std.sync.Mutex<CoreState>>, move session: music.Session) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        st.session = session.clone()
+    })
+}
+
+priv fn set_gate(state: std.sync.Shared<std.sync.Mutex<CoreState>>, retry_ms: u64) needs { std.sys.Clock } {
+    let now = now_mono_ms()
+    let until = now.saturating_add(retry_ms)
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        if until > st.gate_until_ms { st.gate_until_ms = until }
+    })
+}
+
+/// Waits for the rate-limit gate before starting another background request.
+priv fn wait_for_gate(mut ctx: WorkerCtx, ticket: u64) -> bool needs { std.sys.Clock } {
+    loop {
+        if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) { return false }
+        let now = now_mono_ms()
+        let wait_ms = std.sync.Shared.with_mutex<CoreState, u64>(ctx.state, |mut st: CoreState| -> u64 {
+            if st.gate_until_ms > now { st.gate_until_ms - now } else { 0u64 }
+        })
+        if wait_ms == 0u64 { return true }
+        let slice = if wait_ms > 25u64 { 25u64 } else { wait_ms }
+        sleep_ms(slice)
+    }
+}
+
+priv fn token_fresh(t: StoredTokens, now_ms: u64) -> bool {
+    if t.access_token.len() == 0u64 { return false }
+    if t.expires_at_ms <= now_ms { return false }
+    t.expires_at_ms - now_ms > REFRESH_SKEW_MS
+}
+
+/// Saves the current memory tokens to the credential store and waits for the result.
+priv fn persist_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+    let tokens = snapshot_tokens(ctx.state)
+    let secret = encode_stored_tokens(tokens)
+    let res = host_secret_save(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret)
+    match res {
+        .None => .Cancelled
+        .Some(.Ok(())) => .Ok("")
+        .Some(.Err(p)) => .Problem(p)
+    }
+}
+
+/// Deletes stored tokens after `invalid_grant`, marks the session expired and emits an
+/// unprompted account event so the shell can ask the user to sign in again.
+priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+    let empty = empty_tokens()
+    store_tokens(ctx.state, move empty)
+    set_session_state(ctx.state, music.Session.Expired)
+    emit_account(ctx.state, .None, .Ok(music.Session.Expired))
+    let _ = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
+    let _ = ticket
+    .Problem(music.Problem.SessionExpired)
+}
+
+/// Performs one refresh-token exchange. Keeps tokens on network, 429 and 5xx failures; clears
+/// them on `invalid_grant`.
+priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+    if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) { return .Cancelled }
+    let tokens = snapshot_tokens(ctx.state)
+    let client_id = std.sync.Shared.with_mutex<CoreState, str>(ctx.state, |mut st: CoreState| -> str { st.client_id.clone() })
+    if tokens.refresh_token.len() == 0u64 {
+        return .Problem(music.Problem.SessionExpired)
+    }
+    let body = token_refresh_body(tokens.refresh_token, client_id)
+    let request = token_request(body)
+    let call = host_http(mut ctx, ticket, request)
+    let response = match call {
+        .Response(resp) => resp
+        .Problem(p) => {
+            let mapped = transport_problem(p)
+            match mapped {
+                .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
+                _ => ()
+            }
+            return .Problem(mapped)
+        }
+        .Cancelled => return .Cancelled
+    }
+    if response.status == 200u16 {
+        let grant = match parse_token_grant(response.body.view_of()) {
+            .Ok(g) => g
+            .Err(p) => return .Problem(p)
+        }
+        let new_tokens = snapshot_tokens(ctx.state)
+        new_tokens.access_token = grant.access_token.clone()
+        if grant.refresh_token.len() > 0u64 {
+            new_tokens.refresh_token = grant.refresh_token.clone()
+        }
+        let now = now_wall_ms()
+        let life_ms = if grant.expires_in_s > std.u64.MAX / 1000u64 { std.u64.MAX } else { grant.expires_in_s * 1000u64 }
+        new_tokens.expires_at_ms = now.saturating_add(life_ms)
+        store_tokens(ctx.state, move new_tokens)
+        match persist_tokens(mut ctx, ticket) {
+            .Ok(_) => return .Ok("")
+            .Problem(p) => return .Problem(p)
+            .Cancelled => return .Cancelled
+        }
+    }
+    if response.status == 429u16 {
+        let wait_ms = retry_after_ms(response.headers.clone(), now_wall_ms())
+        set_gate(ctx.state, wait_ms)
+        return .Problem(music.Problem.RateLimited { retry_after_ms: wait_ms })
+    }
+    if response.status == 400u16 && is_invalid_grant(response.body.view_of()) {
+        return expire_session(mut ctx, ticket)
+    }
+    if response.status == 400u16 || response.status == 401u16 {
+        return .Problem(music.Problem.Unexpected { detail: "token request was rejected" })
+    }
+    if response.status >= 500u16 {
+        return .Problem(music.Problem.Unexpected { detail: "token request failed with HTTP ${response.status}" })
+    }
+    .Problem(music.Problem.Unexpected { detail: "token request returned HTTP ${response.status}" })
+}
+
+/// Shared refresh entry: a failed refresh fails every other queued catalog request with the
+/// same problem, so waiters share the outcome instead of each hitting the token endpoint.
+priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+    let res = refresh_tokens(mut ctx, ticket)
+    match res {
+        .Ok(t) => .Ok(t)
+        .Problem(p) => {
+            fail_other_catalog_pending(ctx.state, ticket, p.clone())
+            .Problem(p)
+        }
+        .Cancelled => .Cancelled
+    }
+}
+
+/// Returns a valid access token, refreshing proactively when it is expired or close to it.
+priv fn ensure_access_token(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+    let tokens = snapshot_tokens(ctx.state)
+    if token_fresh(tokens, now_wall_ms()) {
+        return .Ok(tokens.access_token.clone())
+    }
+    if tokens.refresh_token.len() == 0u64 {
+        if tokens.access_token.len() > 0u64 && tokens.expires_at_ms > now_wall_ms() {
+            return .Ok(tokens.access_token.clone())
+        }
+        return .Problem(music.Problem.SessionExpired)
+    }
+    match refresh_shared(mut ctx, ticket) {
+        .Ok(_) => {
+            let refreshed = snapshot_tokens(ctx.state)
+            if refreshed.access_token.len() == 0u64 {
+                .Problem(music.Problem.SessionExpired)
+            } else {
+                .Ok(refreshed.access_token.clone())
+            }
+        }
+        .Problem(p) => .Problem(p)
+        .Cancelled => .Cancelled
+    }
+}
+
+/// One authenticated API call. On 401 it refreshes once and retries once. Every other status is
+/// mapped through `Problem.from_http`; transport failures become `Offline`.
+priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str, content_type: str, needs_auth: bool) -> ApiResult needs { std.sys.Clock } {
+    let _ = content_type
+    let retried = false
+    loop {
+        let token = ""
+        if needs_auth {
+            match ensure_access_token(mut ctx, ticket) {
+                .Ok(t) => token = t
+                .Problem(p) => return .Problem(p)
+                .Cancelled => return .Cancelled
+            }
+        }
+        let request = if body.len() > 0u64 {
+            if needs_auth {
+                json_request(method, url, token, body)
+            } else {
+                token_request(body)
+            }
+        } else {
+            json_request(method, url, token, "")
+        }
+        let call = host_http(mut ctx, ticket, request)
+        let response = match call {
+            .Response(resp) => resp
+            .Problem(p) => {
+                let mapped = transport_problem(p)
+                match mapped {
+                    .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
+                    _ => ()
+                }
+                return .Problem(mapped)
+            }
+            .Cancelled => return .Cancelled
+        }
+        if response.status >= 200u16 && response.status < 300u16 {
+            return .Ok(response)
+        }
+        if response.status == 401u16 && needs_auth && !retried {
+            retried = true
+            match refresh_shared(mut ctx, ticket) {
+                .Ok(_) => continue
+                .Problem(p) => return .Problem(p)
+                .Cancelled => return .Cancelled
+            }
+        }
+        let mapped = status_problem(response.status, response.headers.clone(), now_wall_ms())
+        match mapped {
+            .RateLimited { retry_after_ms } => {
+                set_gate(ctx.state, retry_after_ms)
+                return .Problem(mapped)
+            }
+            _ => return .Problem(mapped)
+        }
+    }
+}
+
+priv fn api_get(mut ctx: WorkerCtx, ticket: u64, url: str) -> ApiResult needs { std.sys.Clock } {
+    api_send(mut ctx, ticket, "GET", url, "", "", true)
+}
+
+priv fn api_send_empty(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> ApiResult needs { std.sys.Clock } {
+    api_send(mut ctx, ticket, method, url, "", "", true)
+}
+
+priv fn api_send_json(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str) -> ApiResult needs { std.sys.Clock } {
+    api_send(mut ctx, ticket, method, url, body, "application/json", true)
+}
+
+/// Splits a successful response body for a parser; 204/empty bodies become `[]`.
+priv fn response_body(resp: music.HttpResponse) -> Vec<u8> {
+    if resp.body.len() == 0u64 { return [] }
+    resp.body.clone()
+}

@@ -1,0 +1,77 @@
+# spotify
+
+Live `music.Account` and `music.Catalog` over the Spotify Web API. It handles PKCE sign-in, token refresh, every Web API call in the plan, paging, duplicate joins and cancellation.
+
+## Providing the layers
+
+`spotify.Live` is a layer group containing `Core.Live`, `Account.Live` and `Catalog.Live`. The two public layers forward to one core instance, so Account and Catalog share tokens, refresh coordination, duplicate joins and cancellation.
+
+It needs the live layers for:
+
+- `music.Http`, `music.Secrets`, `music.Hashing` and `music.Desktop`
+- `std.sys.Net`, `std.sys.Clock` and `std.sys.Threads`
+
+In the desktop program, provide `spotify.Live` together with the live `windows_host` layers and the standard Net, Clock and Threads providers. Tests use the in-memory Music services plus the small fake `Http` layer in `spotify_tests.blood`.
+
+The package manifest leaves `caps` omitted so the workspace check passes while `apps/desktop/package.blood` does not grant `.Net`, `.Clock` and `.Scheduler` to `spotify`. Once desktop grants those capabilities, set `caps: [.Net, .Clock, .Scheduler]`.
+
+## Threading model
+
+Service calls run on the UI thread inside `on`. Every call returns a `RequestId` at once and only takes a short state lock and, where needed, pushes a job into the bounded job queue (256). It never waits for the network.
+
+The layer starts one dedicated OS worker thread with `std.sys.Thread.spawn`. The worker owns the job channel and processes one upstream request at a time (concurrency limit 1). It also polls an active sign-in callback listener on a 25 ms timeout slice. When the layer is dropped, `stop_runtime` sets the shutdown flag, closes the job queue, joins the worker, drains pending host operations and releases the shared state. The worker closes the callback socket on every exit path.
+
+Two bounded queues sit between the worker and `poll`:
+
+- The job queue (256) carries submitted work to the worker.
+- The host queue (128) carries calls the worker cannot make itself.
+
+Each service has its own bounded result queue (256, matching `music.memory.MEMORY_QUEUE_LIMIT`). `poll(max)` drains at most `max` answers for its service and also runs queued host calls.
+
+### Why host calls run in `poll`
+
+`music.Http`, `music.Secrets`, `music.Hashing` and `music.Desktop` are plain services, not `shareable` services. `Thread.spawn` refuses to let a worker call a non-shareable service, and a shareable wrapper cannot forward to one. So the worker does everything it can with shareable services (`std.sys.Net` and `std.sys.Clock`): waiting on HTTP event channels, parsing, state changes, timers, the loopback listener and JSON work.
+
+Calls that must touch `music.Http`, `music.Secrets`, `music.Hashing` or `music.Desktop` go through the host queue:
+
+- `Http.send` starts background work in WinHTTP and returns at once. The worker then blocks on that request's channel; only starting the call needs the host pump.
+- `Secrets.read`, `Secrets.save`, `Secrets.delete` and `Desktop.open_url` are short synchronous calls. They run in `poll` when the UI pumps.
+- `Account.sign_in` computes the random verifier, state and SHA-256 challenge before queueing the job, because those hashing calls are also non-shareable.
+
+This means the background pump must keep running while a request is outstanding. In particular, keep pumping after `Session.SigningIn { url }` is delivered until the sign-in finishes with `Active` or a `Problem`: the code exchange needs a host call to `Http.send`. With a single request completing at `SigningIn`, the shell's pump timer stops until the next request, so the live sign-in depends on the setup screen or shell keeping work pending. Marking `Http`, `Secrets`, `Hashing` and `Desktop` as `shareable` in `music` would remove this constraint and let the worker call them directly.
+
+## Sign-in
+
+- PKCE S256. Verifier and state come from `music.Hashing.random_bytes` (64 and 32 bytes, base64url without padding); the challenge is base64url(SHA-256(verifier)).
+- The authorize URL uses `music.product.SPOTIFY_AUTHORIZE_URL`, the trimmed client ID, `code_challenge_method=S256`, state, and the scopes in `OAUTH_SCOPES`. That scope string is exactly what the endpoints used here need: playlist read and modify (public and private), library read and modify, follow read and modify, and recently played. Public metadata endpoints need none.
+- The loopback listener binds `127.0.0.1`, first on port 8989 and otherwise on an ephemeral port. The redirect URI uses the chosen port and `music.product.OAUTH_REDIRECT_PATH`; `localhost` is never used.
+- The callback checks the path and state, answers with a small HTML page on success or failure, and closes the listener on success, cancel, sign-out and after five minutes.
+- The token exchange is form-encoded at `music.product.SPOTIFY_TOKEN_URL` with no client secret. Tokens are saved only through `music.Secrets` under `music.product.SPOTIFY_CREDENTIAL_TARGET`. The stored JSON also keeps the account id, display name and wall-clock expiry so a restart can restore the `Active` session. Tokens never appear in logs, errors, detail strings or files.
+- Session transitions are `SigningIn { url }`, then `Active { account_id, display_name }` or a `Problem`; `invalid_grant` on refresh clears stored tokens and emits an ownerless `Session.Expired`.
+
+## Tokens and errors
+
+- Access tokens refresh 60 seconds before expiry. A `401` refreshes once and retries once.
+- A rotated refresh token from a token response replaces the stored one. Network errors, `429` and `5xx` keep the tokens. `invalid_grant` deletes them and reports `Problem.SessionExpired`.
+- A failed refresh fails every other queued catalog request with the same problem rather than retrying once per request.
+- `403` maps to `Problem.NotAllowed`, `404` to `NotFound`, `429` to `RateLimited { retry_after_ms }`, and transport, TLS and timeout failures to `Offline`. Other statuses become `Unexpected` with the status only.
+- `Retry-After` accepts delay-seconds and an IMF-fixdate HTTP-date. A `429` sets a gate until the wait expires; queued and new background requests wait for the gate before starting.
+
+## Web API coverage
+
+| Area | Requests |
+|---|---|
+| Playlists | `GET /me/playlists`, `POST /me/playlists`, `GET /playlists/{id}`, `PUT /playlists/{id}` |
+| Playlist items | `GET`, `POST`, `PUT`, `DELETE /playlists/{id}/items` |
+| Library | `GET /me/tracks`, `GET /me/albums`, `GET /me/following`, `PUT /me/library`, `DELETE /me/library`, `GET /me/library/contains` |
+| Albums | `GET /albums/{id}`, `GET /albums/{id}/tracks` |
+| Artists | `GET /artists/{id}`, `GET /artists/{id}/albums` |
+| Search and profile | `GET /search`, `GET /me`, `GET /me/player/recently-played` |
+
+Each page size is clamped to the endpoint cap (playlists 50, library lists 50, playlist items 100, album tracks 50, artist albums 10, search 10 per kind, recently played 50, following 50). Search uses its own next cursor per kind. Cursor-based following and recently played pages walk from the previous cursor when the caller skips ahead. Library checks batch at most 40 URIs per request and return one result per input URI in order; playlist URIs always answer `false`.
+
+Parsers treat responses as untrusted: missing and null fields fall back to defaults, unknown album types become `Album`, episodes and invalid items are skipped, local tracks stay visible with a synthetic track URI and `playable = false`, restrictions or `is_playable = false` mark tracks unplayable, and malformed JSON becomes `Unexpected` without echoing the body.
+
+## Tests
+
+`spotify_tests.blood` has seven native tests: PKCE helpers and the authorize URL, token response parsing and rotation shape, defensive catalog parsing including local tracks and page caps, HTTP and transport problem mapping including both `Retry-After` forms, duplicate joins and cancellation with queued-answer dropping and the gate, and two live-layer tests over a scripted fake `Http` layer covering session restore/sign-out, duplicate page joining, proactive refresh, `403` mapping and `401` refresh-and-retry with a rotated refresh token. They use `std.sys.Clock.Fixed`, the in-memory Music layers and no network or sleeps.

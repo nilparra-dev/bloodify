@@ -1,0 +1,139 @@
+/// PKCE helpers, Spotify scopes and token endpoint form bodies.
+namespace spotify
+
+/// Scopes the Web API calls in this package need. Public metadata needs none; everything else
+/// is the smallest set that covers the library, playlist reads and edits, and recently played.
+pub const OAUTH_SCOPES: str = "playlist-read-private playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify user-read-recently-played"
+
+/// Base64url text without padding, using Spotify's PKCE alphabet.
+pub fn base64url(bytes: [u8]) -> str {
+    std.enc.base64_str(bytes, std.enc.Base64.UrlNoPad)
+}
+
+/// Code verifier for PKCE: 64 random bytes encoded as 86 base64url characters.
+pub fn verifier_from_entropy(entropy: [u8]) -> str {
+    base64url(entropy)
+}
+
+/// Opaque state value: 32 random bytes encoded as 43 base64url characters.
+pub fn state_from_entropy(entropy: [u8]) -> str {
+    base64url(entropy)
+}
+
+/// S256 code challenge from the SHA-256 digest of the verifier text.
+pub fn challenge_from_digest(digest: [u8; 32]) -> str {
+    base64url(digest)
+}
+
+/// Appends one RFC 3986 percent-encoded query pair to a URL.
+pub fn add_query(url: str, key: str, value: str) -> str {
+    let out = url.clone()
+    if out.contains("?") {
+        out.push("&")
+    } else {
+        out.push("?")
+    }
+    std.url.encode_component(mut out, key)
+    out.push("=")
+    std.url.encode_component(mut out, value)
+    out
+}
+
+/// Appends one form-encoded pair to an `application/x-www-form-urlencoded` body.
+pub fn form_pair(body: str, key: str, value: str) -> str {
+    let out = body.clone()
+    if out.len() > 0u64 {
+        out.push("&")
+    }
+    std.url.encode_form(mut out, key)
+    out.push("=")
+    std.url.encode_form(mut out, value)
+    out
+}
+
+/// The Spotify authorize URL for an authorization-code + PKCE sign-in.
+pub fn build_authorize_url(client_id: str, redirect_uri: str, challenge: str, state: str) -> str {
+    let url = music.product.SPOTIFY_AUTHORIZE_URL.clone()
+    url = add_query(url, "response_type", "code")
+    url = add_query(url, "client_id", client_id)
+    url = add_query(url, "redirect_uri", redirect_uri)
+    url = add_query(url, "scope", OAUTH_SCOPES)
+    url = add_query(url, "state", state)
+    url = add_query(url, "code_challenge_method", "S256")
+    url = add_query(url, "code_challenge", challenge)
+    url
+}
+
+/// The redirect URI for a loopback callback listener bound on `port`.
+pub fn redirect_uri_for_port(port: u16) -> str {
+    "http://127.0.0.1:${port}${music.product.OAUTH_REDIRECT_PATH}"
+}
+
+/// Form body for exchanging the authorization code.
+pub fn token_exchange_body(code: str, redirect_uri: str, client_id: str, verifier: str) -> str {
+    let body = ""
+    body = form_pair(body, "grant_type", "authorization_code")
+    body = form_pair(body, "code", code)
+    body = form_pair(body, "redirect_uri", redirect_uri)
+    body = form_pair(body, "client_id", client_id)
+    body = form_pair(body, "code_verifier", verifier)
+    body
+}
+
+/// Form body for refreshing an access token. Spotify rotates the refresh token on some
+/// responses; the caller stores the new one when the response carries it.
+pub fn token_refresh_body(refresh_token: str, client_id: str) -> str {
+    let body = ""
+    body = form_pair(body, "grant_type", "refresh_token")
+    body = form_pair(body, "refresh_token", refresh_token)
+    if client_id.len() > 0u64 {
+        body = form_pair(body, "client_id", client_id)
+    }
+    body
+}
+
+/// Persisted token record. Written only through `music.Secrets` under
+/// `music.product.SPOTIFY_CREDENTIAL_TARGET`.
+@derive(std.Json)
+pub struct StoredTokens {
+    pub access_token: str
+    pub refresh_token: str
+    pub expires_at_ms: u64
+    pub account_id: str
+    pub display_name: str
+}
+
+/// JSON for the credential store.
+pub fn encode_stored_tokens(t: StoredTokens) -> str {
+    std.json.encode(t)
+}
+
+/// Result of parsing a token endpoint response.
+pub struct TokenGrant {
+    pub access_token: str
+    pub refresh_token: str
+    pub expires_in_s: u64
+    pub scope: str
+}
+
+/// The HTML page served after the callback. `ok` picks the success or failure text.
+pub fn callback_page(ok: bool) -> str {
+    if ok {
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Bloodify</title></head><body style=\"font-family:sans-serif;padding:2rem\"><h1>Sign-in complete</h1><p>Bloodify is signed in. You can close this tab and return to the app.</p></body></html>"
+    } else {
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Bloodify</title></head><body style=\"font-family:sans-serif;padding:2rem\"><h1>Sign-in did not complete</h1><p>Return to Bloodify and try again.</p></body></html>"
+    }
+}
+
+/// Complete HTTP/1.1 response for the loopback callback page.
+pub fn callback_response(ok: bool) -> str {
+    let body = callback_page(ok)
+    let status = if ok { "200 OK" } else { "400 Bad Request" }
+    "HTTP/1.1 ${status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n${body}"
+}
+
+/// Complete HTTP/1.1 404 response for unrelated requests such as favicon fetches.
+pub fn not_found_response() -> str {
+    let body = "not found"
+    "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}"
+}

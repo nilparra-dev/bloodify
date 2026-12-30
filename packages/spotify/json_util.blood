@@ -1,0 +1,97 @@
+/// Defensive JSON readers over `std.json.Cursor`. Missing, null or wrongly typed fields fall
+/// back to defaults instead of failing the whole response.
+namespace spotify
+
+/// The value cursor for `key`, or `.None` when the key is absent, null or the JSON is damaged.
+priv fn j_key(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    let got: Option<std.json.Cursor> = try {
+        c.opt_field(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+/// The raw cursor for `key` even when its value is JSON null.
+priv fn j_present(c: std.json.Cursor, key: str) -> bool {
+    let got: Option<std.json.Cursor> = try {
+        c.get_field(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got.is_some()
+}
+
+priv fn j_str(c: std.json.Cursor, key: str) -> str {
+    let got: Option<str> = try {
+        c.opt_str(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got ?? ""
+}
+
+priv fn j_u64(c: std.json.Cursor, key: str, fallback: u64) -> u64 {
+    let got: Option<u64> = try {
+        c.opt_u64(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got ?? fallback
+}
+
+priv fn j_bool(c: std.json.Cursor, key: str, fallback: bool) -> bool {
+    let got: Option<bool> = try {
+        c.opt_bool(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got ?? fallback
+}
+
+priv fn j_cursor_str(c: std.json.Cursor) -> str {
+    let got: Option<str> = try {
+        .Some(c.as_str()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got ?? ""
+}
+
+priv fn j_cursor_u64(c: std.json.Cursor) -> Option<u64> {
+    let got: Option<u64> = try {
+        .Some(c.as_u64()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_cursor_bool(c: std.json.Cursor) -> Option<bool> {
+    let got: Option<bool> = try {
+        .Some(c.as_bool()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}
+
+priv fn j_is_null(c: std.json.Cursor) -> bool {
+    let got: bool = try {
+        c.as_null()?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    got
+}
+
+/// Next array element, or `.None` at the end or when the cursor is not an array.
+priv fn j_next(mut c: std.json.Cursor) -> Option<std.json.Cursor> {
+    let got: Option<std.json.Cursor> = try {
+        c.next_elem()?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    got
+}

@@ -1,0 +1,881 @@
+/// Defensive parsers from Spotify Web API JSON into `music` types.
+namespace spotify
+
+/// Limit caps of each paged endpoint, from its reference page. `limit == 0` falls back to the
+/// endpoint cap (or [[music.DEFAULT_PAGE_SIZE]] clamped to it).
+pub const PAGE_MAX_PLAYLISTS: u64 = 50
+pub const PAGE_MAX_SAVED: u64 = 50
+pub const PAGE_MAX_PLAYLIST_ITEMS: u64 = 100
+pub const PAGE_MAX_ALBUM_TRACKS: u64 = 50
+pub const PAGE_MAX_ARTIST_ALBUMS: u64 = 10
+pub const PAGE_MAX_FOLLOWING: u64 = 50
+pub const PAGE_MAX_RECENT: u64 = 50
+pub const SEARCH_OFFSET_LIMIT: u64 = 1000
+
+priv struct AccountInfo {
+    account_id: str
+    display_name: str
+}
+
+priv struct FollowedPage {
+    page: music.Page<music.Artist>
+    next_after: str
+}
+
+priv struct RecentPage {
+    page: music.Page<music.Track>
+    next_before: str
+}
+
+priv fn root_cursor(bytes: [u8]) -> Option<std.json.Cursor> {
+    let c = std.json.Cursor.new(bytes)
+    let good: bool = try {
+        let raw: [u8] = c.raw()?
+        let _ = raw
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    if good { .Some(c) } else { .None }
+}
+
+priv fn page_next(cursor: music.PageCursor, total: u64, fallback: u64, max_limit: u64) -> Option<music.PageCursor> {
+    let w = cursor.window(total, fallback, max_limit)
+    w.next(total)
+}
+
+/// Normalizes a cursor to the endpoint's allowed limit before building a request.
+priv fn clamp_cursor(cursor: music.PageCursor, fallback: u64, max_limit: u64) -> music.PageCursor {
+    let w = cursor.window(u64.MAX, fallback, max_limit)
+    music.PageCursor { offset: cursor.offset, limit: w.limit }
+}
+
+priv fn clamp_search_cursor(cursor: music.PageCursor) -> music.PageCursor {
+    let c = clamp_cursor(cursor, music.SEARCH_PAGE_SIZE, music.SEARCH_PAGE_SIZE)
+    let max_off = SEARCH_OFFSET_LIMIT - c.limit
+    let off = if c.offset > max_off { max_off } else { c.offset }
+    music.PageCursor { offset: off, limit: c.limit }
+}
+
+priv fn search_page_next(cursor: music.PageCursor, total: u64) -> Option<music.PageCursor> {
+    match page_next(cursor, total, music.SEARCH_PAGE_SIZE, music.SEARCH_PAGE_SIZE) {
+        .Some(next) => if next.offset + next.limit > SEARCH_OFFSET_LIMIT { .None } else { .Some(next) }
+        .None => .None
+    }
+}
+
+priv fn parse_uri_kind(c: std.json.Cursor, kind: music.UriKind) -> Option<music.Uri> {
+    let raw = j_str(c, "uri")
+    if raw.len() > 0u64 {
+        match music.Uri.parse(raw) {
+            .Some(u) => if u.kind() == kind { return .Some(u) } else { return .None }
+            .None => ()
+        }
+    }
+    let id = j_str(c, "id")
+    if id.len() == 0u64 { return .None }
+    music.Uri.from_parts(kind, id)
+}
+
+priv fn parse_artwork(c: std.json.Cursor) -> music.Artwork {
+    let out: Vec<music.ArtworkImage> = []
+    match j_key(c, "images") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(img) => {
+                        let url = j_str(img, "url")
+                        if url.len() > 0u64 {
+                            out.push(music.ArtworkImage {
+                                url
+                                width: j_u64(img, "width", 0u64)
+                                height: j_u64(img, "height", 0u64)
+                            })
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    music.Artwork { images: out }
+}
+
+priv fn parse_artists(c: std.json.Cursor) -> (str, Vec<music.Uri>) {
+    let names = ""
+    let uris: Vec<music.Uri> = []
+    match j_key(c, "artists") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(el) => {
+                        let name = j_str(el, "name")
+                        if name.len() > 0u64 {
+                            if names.len() > 0u64 { names.push(", ") }
+                            names.push(name)
+                        }
+                        match parse_uri_kind(el, .Artist) {
+                            .Some(u) => uris.push(u)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    (names, uris)
+}
+
+priv fn parse_track(el: std.json.Cursor, fallback_index: u64) -> Option<music.Track> {
+    let raw_uri = j_str(el, "uri")
+    let typ = j_str(el, "type")
+    if typ == "episode" || typ == "show" || raw_uri.starts_with("spotify:episode:") {
+        return .None
+    }
+    let entry_local = j_bool(el, "is_local", false) || raw_uri.starts_with("spotify:local:")
+    let parsed = parse_uri_kind(el, .Track)
+    let uri: music.Uri = match parsed {
+        .Some(u) => {
+            if entry_local {
+                music.Uri.trusted(.Track, "local${fallback_index}")
+            } else {
+                u
+            }
+        }
+        .None => {
+            if entry_local {
+                music.Uri.trusted(.Track, "local${fallback_index}")
+            } else {
+                return .None
+            }
+        }
+    }
+    let (artist_names, artist_uris) = parse_artists(el)
+    let album_name = ""
+    let album_uri: Option<music.Uri> = .None
+    let artwork = music.Artwork {}
+    match j_key(el, "album") {
+        .Some(alb) => {
+            album_name = j_str(alb, "name")
+            match parse_uri_kind(alb, .Album) {
+                .Some(u) => album_uri = .Some(u)
+                .None => ()
+            }
+            artwork = parse_artwork(alb)
+        }
+        .None => {
+            artwork = parse_artwork(el)
+        }
+    }
+    let restrictions = j_key(el, "restrictions").is_some()
+    let playable = !entry_local && !restrictions && j_bool(el, "is_playable", true)
+    .Some(music.Track {
+        uri
+        name: j_str(el, "name")
+        artist_names
+        artist_uris
+        album_name
+        album_uri
+        artwork
+        duration_ms: j_u64(el, "duration_ms", 0u64)
+        playable
+        explicit: j_bool(el, "explicit", false)
+        disc_number: j_u64(el, "disc_number", 1u64)
+        track_number: j_u64(el, "track_number", 0u64)
+    })
+}
+
+priv fn parse_release_year(text: str) -> u32 {
+    if text.len() < 4u64 { return 0u32 }
+    let head = text[0u64..4u64]
+    let n: u64 = std.num.parse_u64(head) ?? 0u64
+    if n > 9999u64 { 0u32 } else { n.to_u32() }
+}
+
+priv fn parse_album(el: std.json.Cursor, saved: bool) -> Option<music.Album> {
+    let raw_uri = j_str(el, "uri")
+    let typ = j_str(el, "type")
+    if typ == "track" || raw_uri.starts_with("spotify:track:") { return .None }
+    let uri = match parse_uri_kind(el, .Album) {
+        .Some(u) => u
+        .None => return .None
+    }
+    let (artist_names, artist_uris) = parse_artists(el)
+    let album_type = j_str(el, "album_type")
+    let kind = match album_type {
+        "single" => music.AlbumKind.Single
+        "compilation" => music.AlbumKind.Compilation
+        _ => music.AlbumKind.Album
+    }
+    .Some(music.Album {
+        uri
+        name: j_str(el, "name")
+        artist_names
+        artist_uris
+        artwork: parse_artwork(el)
+        release_year: parse_release_year(j_str(el, "release_date"))
+        kind
+        total_tracks: j_u64(el, "total_tracks", 0u64)
+        saved
+    })
+}
+
+priv fn parse_artist(el: std.json.Cursor, followed: bool) -> Option<music.Artist> {
+    let uri = match parse_uri_kind(el, .Artist) {
+        .Some(u) => u
+        .None => return .None
+    }
+    let followers = match j_key(el, "followers") {
+        .Some(f) => match j_cursor_u64(f) {
+            .Some(n) => n
+            .None => j_u64(f, "total", 0u64)
+        }
+        .None => 0u64
+    }
+    .Some(music.Artist {
+        uri
+        name: j_str(el, "name")
+        artwork: parse_artwork(el)
+        followers
+        followed
+    })
+}
+
+priv fn items_total(c: Option<std.json.Cursor>) -> u64 {
+    match c {
+        .Some(items) => j_u64(items, "total", 0u64)
+        .None => 0u64
+    }
+}
+
+priv fn parse_playlist_obj(el: std.json.Cursor, current_user_id: str, assume_available: bool, force_owned: bool) -> Option<music.Playlist> {
+    let uri = match parse_uri_kind(el, .Playlist) {
+        .Some(u) => u
+        .None => return .None
+    }
+    let items_cur = j_key(el, "items")
+    let tracks_cur = j_key(el, "tracks")
+    let contents_available = assume_available || items_cur.is_some() || tracks_cur.is_some()
+    let count = if items_cur.is_some() { items_total(items_cur) } else { items_total(tracks_cur) }
+    let owner_name = ""
+    let owner_id = ""
+    match j_key(el, "owner") {
+        .Some(owner) => {
+            owner_id = j_str(owner, "id")
+            owner_name = j_str(owner, "display_name")
+        }
+        .None => ()
+    }
+    if owner_name.len() == 0u64 { owner_name = owner_id.clone() }
+    let owned = force_owned || (owner_id.len() > 0u64 && current_user_id.len() > 0u64 && owner_id == current_user_id)
+    .Some(music.Playlist {
+        uri
+        name: j_str(el, "name")
+        description: j_str(el, "description")
+        owner_name
+        owner_id
+        owned
+        artwork: parse_artwork(el)
+        track_count: count
+        snapshot_id: j_str(el, "snapshot_id")
+        contents_available
+    })
+}
+
+priv fn parse_playlist_track_entry(el: std.json.Cursor, index: u64) -> Option<music.Track> {
+    let mut_is_local = j_bool(el, "is_local", false)
+    let inner: Option<std.json.Cursor> = match j_key(el, "item") {
+        .Some(c) => .Some(c)
+        .None => j_key(el, "track")
+    }
+    match inner {
+        .Some(t) => {
+            let parsed = parse_track(t, index)
+            match parsed {
+                .Some(track) => {
+                    if mut_is_local {
+                        // A local playlist entry is shown muted and never played.
+                        let mut_track = track
+                        mut_track.playable = false
+                        .Some(mut_track)
+                    } else {
+                        .Some(track)
+                    }
+                }
+                .None => .None
+            }
+        }
+        .None => {
+            let _ = mut_is_local
+            .None
+        }
+    }
+}
+
+/// Stored credential JSON. A damaged record becomes `.None`, which behaves like no tokens.
+priv fn parse_stored_tokens(bytes: [u8]) -> Option<StoredTokens> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .None
+    }
+    let access = j_str(c, "access_token")
+    let refresh = j_str(c, "refresh_token")
+    if access.len() == 0u64 && refresh.len() == 0u64 { return .None }
+    .Some(StoredTokens {
+        access_token: access
+        refresh_token: refresh
+        expires_at_ms: j_u64(c, "expires_at_ms", 0u64)
+        account_id: j_str(c, "account_id")
+        display_name: j_str(c, "display_name")
+    })
+}
+
+priv fn parse_token_grant(bytes: [u8]) -> Result<TokenGrant, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid token response" })
+    }
+    let access = j_str(c, "access_token")
+    if access.len() == 0u64 {
+        return .Err(music.Problem.Unexpected { detail: "token response missing access_token" })
+    }
+    .Ok(TokenGrant {
+        access_token: access
+        refresh_token: j_str(c, "refresh_token")
+        expires_in_s: j_u64(c, "expires_in", 3600u64)
+        scope: j_str(c, "scope")
+    })
+}
+
+priv fn parse_token_error(bytes: [u8]) -> str {
+    match root_cursor(bytes) {
+        .Some(c) => j_str(c, "error")
+        .None => ""
+    }
+}
+
+priv fn parse_account_info(bytes: [u8]) -> Result<AccountInfo, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid profile response" })
+    }
+    let mut_id = j_str(c, "account_id")
+    if mut_id.len() == 0u64 { mut_id = j_str(c, "id") }
+    let mut_name = j_str(c, "display_name")
+    if mut_name.len() == 0u64 { mut_name = mut_id.clone() }
+    .Ok(AccountInfo { account_id: mut_id, display_name: mut_name })
+}
+
+priv fn parse_playlists_page(bytes: [u8], cursor: music.PageCursor, current_user_id: str) -> Result<music.Page<music.Playlist>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Playlist> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(el) => {
+                        raw_count += 1u64
+                        match parse_playlist_obj(el, current_user_id, false, false) {
+                            .Some(p) => items.push(p)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_PLAYLISTS)
+    .Ok(music.Page<music.Playlist> { items, total, next })
+}
+
+priv fn parse_saved_tracks_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Track>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Track> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(entry) => {
+                        raw_count += 1u64
+                        let inner: Option<std.json.Cursor> = match j_key(entry, "track") {
+                            .Some(t) => .Some(t)
+                            .None => j_key(entry, "item")
+                        }
+                        match inner {
+                            .Some(t) => match parse_track(t, raw_count) {
+                                .Some(tr) => items.push(tr)
+                                .None => ()
+                            }
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_SAVED)
+    .Ok(music.Page<music.Track> { items, total, next })
+}
+
+priv fn parse_saved_albums_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Album>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Album> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(entry) => {
+                        raw_count += 1u64
+                        match j_key(entry, "album") {
+                            .Some(alb) => match parse_album(alb, true) {
+                                .Some(a) => items.push(a)
+                                .None => ()
+                            }
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_SAVED)
+    .Ok(music.Page<music.Album> { items, total, next })
+}
+
+priv fn parse_playlist_tracks_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Track>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Track> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(entry) => {
+                        raw_count += 1u64
+                        // New responses use item; old ones use track. Local items stay muted.
+                        match parse_playlist_track_entry(entry, raw_count) {
+                            .Some(t) => items.push(t)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_PLAYLIST_ITEMS)
+    .Ok(music.Page<music.Track> { items, total, next })
+}
+
+priv fn parse_album_tracks_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Track>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Track> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(el) => {
+                        raw_count += 1u64
+                        match parse_track(el, raw_count) {
+                            .Some(t) => items.push(t)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_ALBUM_TRACKS)
+    .Ok(music.Page<music.Track> { items, total, next })
+}
+
+priv fn parse_artist_albums_page(bytes: [u8], cursor: music.PageCursor) -> Result<music.Page<music.Album>, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Album> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(el) => {
+                        raw_count += 1u64
+                        match parse_album(el, false) {
+                            .Some(a) => items.push(a)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_ARTIST_ALBUMS)
+    .Ok(music.Page<music.Album> { items, total, next })
+}
+
+priv fn parse_followed_page(bytes: [u8], cursor: music.PageCursor) -> Result<FollowedPage, music.Problem> {
+    let root = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let c = match j_key(root, "artists") {
+        .Some(a) => a
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid artists response" })
+    }
+    let items: Vec<music.Artist> = []
+    let raw_count: u64 = 0
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(el) => {
+                        raw_count += 1u64
+                        match parse_artist(el, true) {
+                            .Some(a) => items.push(a)
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next_cursor = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_FOLLOWING)
+    let next_after = ""
+    match j_key(c, "cursors") {
+        .Some(cur) => next_after = j_str(cur, "after")
+        .None => ()
+    }
+    .Ok(FollowedPage {
+        page: music.Page<music.Artist> { items, total, next: next_cursor }
+        next_after
+    })
+}
+
+priv fn rfc3339_to_unix_ms(text: str) -> str {
+    let ts: std.time.Timestamp = try {
+        std.time.parse_rfc3339(text)?
+    } catch {
+        std.Malformed { .. } => return ""
+    }
+    let ms = ts.ns / 1_000_000i64
+    "${ms}"
+}
+
+priv fn parse_recent_page(bytes: [u8], cursor: music.PageCursor) -> Result<RecentPage, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let items: Vec<music.Track> = []
+    let raw_count: u64 = 0
+    let last_played = ""
+    match j_key(c, "items") {
+        .Some(bound) => {
+                let arr = bound
+            let more = true
+            while more {
+                let next = j_next(mut arr)
+                match next {
+                    .Some(entry) => {
+                        raw_count += 1u64
+                        let played = j_str(entry, "played_at")
+                        if played.len() > 0u64 {
+                            let ms = rfc3339_to_unix_ms(played)
+                            if ms.len() > 0u64 { last_played = ms }
+                        }
+                        match j_key(entry, "track") {
+                            .Some(t) => match parse_track(t, raw_count) {
+                                .Some(tr) => items.push(tr)
+                                .None => ()
+                            }
+                            .None => ()
+                        }
+                    }
+                    .None => more = false
+                }
+            }
+        }
+        .None => ()
+    }
+    let total = if j_present(c, "total") { j_u64(c, "total", 0u64) } else { cursor.offset + raw_count }
+    let next_cursor = page_next(cursor, total, music.DEFAULT_PAGE_SIZE, PAGE_MAX_RECENT)
+    let next_before = last_played
+    if next_before.len() == 0u64 {
+        match j_key(c, "cursors") {
+            .Some(cur) => next_before = j_str(cur, "before")
+            .None => ()
+        }
+    }
+    .Ok(RecentPage {
+        page: music.Page<music.Track> { items, total, next: next_cursor }
+        next_before
+    })
+}
+
+priv fn parse_playlist_detail(bytes: [u8], current_user_id: str) -> Result<music.Playlist, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    match parse_playlist_obj(c, current_user_id, false, false) {
+        .Some(p) => .Ok(p)
+        .None => .Err(music.Problem.Unexpected { detail: "invalid playlist response" })
+    }
+}
+
+priv fn parse_playlist_created(bytes: [u8], current_user_id: str) -> Result<music.Playlist, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    match parse_playlist_obj(c, current_user_id, true, true) {
+        .Some(p) => .Ok(p)
+        .None => .Err(music.Problem.Unexpected { detail: "invalid playlist response" })
+    }
+}
+
+priv fn parse_album_detail(bytes: [u8]) -> Result<music.Album, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    match parse_album(c, false) {
+        .Some(a) => .Ok(a)
+        .None => .Err(music.Problem.Unexpected { detail: "invalid album response" })
+    }
+}
+
+priv fn parse_artist_detail(bytes: [u8]) -> Result<music.Artist, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    match parse_artist(c, false) {
+        .Some(a) => .Ok(a)
+        .None => .Err(music.Problem.Unexpected { detail: "invalid artist response" })
+    }
+}
+
+priv fn parse_search(bytes: [u8], query: str, cursor: music.PageCursor) -> Result<music.SearchResults, music.Problem> {
+    let c = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let norm = clamp_search_cursor(cursor)
+    let tracks: Vec<music.Track> = []
+    let albums: Vec<music.Album> = []
+    let artists: Vec<music.Artist> = []
+    let playlists: Vec<music.Playlist> = []
+    let total_tracks = parse_search_tracks(c, mut tracks)
+    let total_albums = parse_search_albums(c, mut albums)
+    let total_artists = parse_search_artists(c, mut artists)
+    let total_playlists = parse_search_playlists(c, mut playlists)
+    .Ok(music.SearchResults {
+        query: query.clone()
+        tracks: music.Page<music.Track> { items: tracks, total: total_tracks, next: search_page_next(norm, total_tracks) }
+        albums: music.Page<music.Album> { items: albums, total: total_albums, next: search_page_next(norm, total_albums) }
+        artists: music.Page<music.Artist> { items: artists, total: total_artists, next: search_page_next(norm, total_artists) }
+        playlists: music.Page<music.Playlist> { items: playlists, total: total_playlists, next: search_page_next(norm, total_playlists) }
+    })
+}
+
+priv fn parse_search_tracks(c: std.json.Cursor, mut out: Vec<music.Track>) -> u64 {
+    let total = 0u64
+    match j_key(c, "tracks") {
+        .Some(page) => {
+            total = j_u64(page, "total", 0u64)
+            match j_key(page, "items") {
+                .Some(bound) => {
+                    let arr = bound
+                    let more = true
+                    while more {
+                        let next = j_next(mut arr)
+                        match next {
+                            .Some(el) => match parse_track(el, 1u64) {
+                                .Some(t) => out.push(t)
+                                .None => ()
+                            }
+                            .None => more = false
+                        }
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    total
+}
+
+priv fn parse_search_albums(c: std.json.Cursor, mut out: Vec<music.Album>) -> u64 {
+    let total = 0u64
+    match j_key(c, "albums") {
+        .Some(page) => {
+            total = j_u64(page, "total", 0u64)
+            match j_key(page, "items") {
+                .Some(bound) => {
+                let arr = bound
+                    let more = true
+                    while more {
+                        let next = j_next(mut arr)
+                        match next {
+                            .Some(el) => match parse_album(el, false) {
+                                .Some(a) => out.push(a)
+                                .None => ()
+                            }
+                            .None => more = false
+                        }
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    total
+}
+
+priv fn parse_search_artists(c: std.json.Cursor, mut out: Vec<music.Artist>) -> u64 {
+    let total = 0u64
+    match j_key(c, "artists") {
+        .Some(page) => {
+            total = j_u64(page, "total", 0u64)
+            match j_key(page, "items") {
+                .Some(bound) => {
+                let arr = bound
+                    let more = true
+                    while more {
+                        let next = j_next(mut arr)
+                        match next {
+                            .Some(el) => match parse_artist(el, false) {
+                                .Some(a) => out.push(a)
+                                .None => ()
+                            }
+                            .None => more = false
+                        }
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    total
+}
+
+priv fn parse_search_playlists(c: std.json.Cursor, mut out: Vec<music.Playlist>) -> u64 {
+    let total = 0u64
+    match j_key(c, "playlists") {
+        .Some(page) => {
+            total = j_u64(page, "total", 0u64)
+            match j_key(page, "items") {
+                .Some(bound) => {
+                let arr = bound
+                    let more = true
+                    while more {
+                        let next = j_next(mut arr)
+                        match next {
+                            .Some(el) => match parse_playlist_obj(el, "", false, false) {
+                                .Some(p) => out.push(p)
+                                .None => ()
+                            }
+                            .None => more = false
+                        }
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    total
+}
+
+priv fn parse_library_contains(bytes: [u8]) -> Result<Vec<bool>, music.Problem> {
+    let root = match root_cursor(bytes) {
+        .Some(c) => c
+        .None => return .Err(music.Problem.Unexpected { detail: "invalid JSON response" })
+    }
+    let out: Vec<bool> = []
+    let arr = root
+    let more = true
+    while more {
+        let next = j_next(mut arr)
+        match next {
+            .Some(el) => out.push(j_cursor_bool(el) ?? false)
+            .None => more = false
+        }
+    }
+    .Ok(out)
+}

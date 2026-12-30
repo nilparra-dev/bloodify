@@ -1,8 +1,9 @@
 /// spotify: sign-in and the Spotify Web API. It implements `Account` and `Catalog` from
-/// music over the `Http`, `Secrets` and `Hashing` services.
+/// music over `Http`, `Secrets`, `Hashing` and `Desktop`, with a loopback listener and one
+/// background worker. `caps` is left omitted because the workspace manifest does not yet grant
+/// `.Net`, `.Clock` and `.Scheduler` to this package; declare those three once desktop does.
 Package {
     name: "spotify"
-    caps: []
     deps: [
         Dep { name: "music" }
     ]

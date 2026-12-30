@@ -1,0 +1,148 @@
+/// Turns job outcomes into catalog events and hands them to the bounded result queues.
+namespace spotify
+
+pub fn catalog_failure(job: CatalogJob, request: music.RequestId, problem: music.Problem) -> music.CatalogEvent {
+    match job.clone() {
+        .Playlists { .. } => music.CatalogEvent.Playlists { request, outcome: .Err(problem.clone()) }
+        .LikedSongs { .. } => music.CatalogEvent.LikedSongs { request, outcome: .Err(problem.clone()) }
+        .SavedAlbums { .. } => music.CatalogEvent.SavedAlbums { request, outcome: .Err(problem.clone()) }
+        .FollowedArtists { .. } => music.CatalogEvent.FollowedArtists { request, outcome: .Err(problem.clone()) }
+        .RecentlyPlayed { .. } => music.CatalogEvent.RecentlyPlayed { request, outcome: .Err(problem.clone()) }
+        .Playlist { .. } => music.CatalogEvent.Playlist { request, outcome: .Err(problem.clone()) }
+        .PlaylistTracks { .. } => music.CatalogEvent.PlaylistTracks { request, outcome: .Err(problem.clone()) }
+        .Album { .. } => music.CatalogEvent.Album { request, outcome: .Err(problem.clone()) }
+        .AlbumTracks { .. } => music.CatalogEvent.AlbumTracks { request, outcome: .Err(problem.clone()) }
+        .Artist { .. } => music.CatalogEvent.Artist { request, outcome: .Err(problem.clone()) }
+        .ArtistAlbums { .. } => music.CatalogEvent.ArtistAlbums { request, outcome: .Err(problem.clone()) }
+        .Search { .. } => music.CatalogEvent.Search { request, outcome: .Err(problem.clone()) }
+        .SetTrackSaved { uri, saved } => music.CatalogEvent.TrackSaved { request, uri: uri.clone(), saved, outcome: .Err(problem.clone()) }
+        .SetAlbumSaved { uri, saved } => music.CatalogEvent.AlbumSaved { request, uri: uri.clone(), saved, outcome: .Err(problem.clone()) }
+        .SetArtistFollowed { uri, followed } => music.CatalogEvent.ArtistFollowed { request, uri: uri.clone(), followed, outcome: .Err(problem.clone()) }
+        .LibraryContains { .. } => music.CatalogEvent.LibraryContains { request, outcome: .Err(problem.clone()) }
+        .CreatePlaylist { .. } => music.CatalogEvent.PlaylistCreated { request, outcome: .Err(problem.clone()) }
+        .RenamePlaylist { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
+        .AddToPlaylist { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
+        .RemoveFromPlaylist { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
+        .MovePlaylistItem { uri, .. } => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Err(problem.clone()) }
+    }
+}
+
+pub fn catalog_success(job: CatalogJob, request: music.RequestId, value: CatalogValue) -> music.CatalogEvent {
+    match (job.clone(), value.clone()) {
+        (.Playlists { .. }, .Playlists(page)) => music.CatalogEvent.Playlists { request, outcome: .Ok(page.clone()) }
+        (.LikedSongs { .. }, .LikedSongs(page)) => music.CatalogEvent.LikedSongs { request, outcome: .Ok(page.clone()) }
+        (.SavedAlbums { .. }, .SavedAlbums(page)) => music.CatalogEvent.SavedAlbums { request, outcome: .Ok(page.clone()) }
+        (.FollowedArtists { .. }, .FollowedArtists(page)) => music.CatalogEvent.FollowedArtists { request, outcome: .Ok(page.clone()) }
+        (.RecentlyPlayed { .. }, .RecentlyPlayed(page)) => music.CatalogEvent.RecentlyPlayed { request, outcome: .Ok(page.clone()) }
+        (.Playlist { .. }, .Playlist(playlist)) => music.CatalogEvent.Playlist { request, outcome: .Ok(playlist.clone()) }
+        (.PlaylistTracks { .. }, .PlaylistTracks(page)) => music.CatalogEvent.PlaylistTracks { request, outcome: .Ok(page.clone()) }
+        (.Album { .. }, .Album(album)) => music.CatalogEvent.Album { request, outcome: .Ok(album.clone()) }
+        (.AlbumTracks { .. }, .AlbumTracks(page)) => music.CatalogEvent.AlbumTracks { request, outcome: .Ok(page.clone()) }
+        (.Artist { .. }, .Artist(artist)) => music.CatalogEvent.Artist { request, outcome: .Ok(artist.clone()) }
+        (.ArtistAlbums { .. }, .ArtistAlbums(page)) => music.CatalogEvent.ArtistAlbums { request, outcome: .Ok(page.clone()) }
+        (.Search { .. }, .Search(results)) => music.CatalogEvent.Search { request, outcome: .Ok(results.clone()) }
+        (.SetTrackSaved { uri, saved }, .Unit) => music.CatalogEvent.TrackSaved { request, uri: uri.clone(), saved, outcome: .Ok(()) }
+        (.SetAlbumSaved { uri, saved }, .Unit) => music.CatalogEvent.AlbumSaved { request, uri: uri.clone(), saved, outcome: .Ok(()) }
+        (.SetArtistFollowed { uri, followed }, .Unit) => music.CatalogEvent.ArtistFollowed { request, uri: uri.clone(), followed, outcome: .Ok(()) }
+        (.LibraryContains { .. }, .LibraryContains(presence)) => music.CatalogEvent.LibraryContains { request, outcome: .Ok(presence.clone()) }
+        (.CreatePlaylist { .. }, .PlaylistCreated(playlist)) => music.CatalogEvent.PlaylistCreated { request, outcome: .Ok(playlist.clone()) }
+        (.RenamePlaylist { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
+        (.AddToPlaylist { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
+        (.RemoveFromPlaylist { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
+        (.MovePlaylistItem { uri, .. }, .PlaylistChanged(playlist)) => music.CatalogEvent.PlaylistChanged { request, playlist: uri.clone(), outcome: .Ok(playlist.clone()) }
+        _ => music.CatalogEvent.LibraryContains { request, outcome: .Err(music.Problem.Unexpected { detail: "internal result mismatch" }) }
+    }
+}
+
+/// Takes the pending logical request and returns its live waiters, or an empty list when it was
+/// cancelled or already answered.
+priv fn take_waiters(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64) -> Vec<music.RequestId> {
+    std.sync.Shared.with_mutex<CoreState, Vec<music.RequestId>>(state, |mut st: CoreState| -> Vec<music.RequestId> {
+        match remove_pending(mut st, ticket) {
+            .Some(p) => p.waiters
+            .None => []
+        }
+    })
+}
+
+pub fn finish_catalog_ok(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64, job: CatalogJob, value: CatalogValue) {
+    let waiters = take_waiters(state, ticket)
+    for req in waiters {
+        let ev = catalog_success(job, req, value)
+        std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { push_catalog(mut st, ev.clone()) })
+    }
+}
+
+pub fn finish_catalog_problem(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64, job: CatalogJob, problem: music.Problem) {
+    let waiters = take_waiters(state, ticket)
+    for req in waiters {
+        let ev = catalog_failure(job, req, problem)
+        std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { push_catalog(mut st, ev.clone()) })
+    }
+}
+
+/// Fails every other queued catalog request with the same problem, so a failed token refresh is
+/// shared by everything waiting behind it instead of being retried per request.
+pub fn fail_other_catalog_pending(state: std.sync.Shared<std.sync.Mutex<CoreState>>, current_ticket: u64, problem: music.Problem) {
+    let removed: Vec<Pending> = std.sync.Shared.with_mutex<CoreState, Vec<Pending>>(state, |mut st: CoreState| -> Vec<Pending> {
+        let out: Vec<Pending> = []
+        let i: u64 = 0
+        while i < st.pending.len() {
+            let mut_remove = false
+            if st.pending[i].ticket != current_ticket {
+                match st.pending[i].kind {
+                    .Catalog(_) => mut_remove = true
+                    .Account => ()
+                }
+            }
+            if mut_remove {
+                match std.Vec.try_remove(mut st.pending, i) {
+                    .Some(p) => out.push(p)
+                    .None => ()
+                }
+            } else {
+                i += 1u64
+            }
+        }
+        out
+    })
+    for p in removed {
+        match p.kind {
+            .Catalog(job) => {
+                for req in p.waiters {
+                    let ev = catalog_failure(job, req, problem)
+                    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { push_catalog(mut st, ev.clone()) })
+                }
+            }
+            .Account => ()
+        }
+    }
+}
+
+pub fn emit_account(state: std.sync.Shared<std.sync.Mutex<CoreState>>, request: Option<music.RequestId>, outcome: Result<music.Session, music.Problem>) {
+    let ev = music.AccountEvent { request, outcome: outcome.clone() }
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { push_account(mut st, ev.clone()) })
+}
+
+/// Emits an account event for every waiter of `ticket` and removes the pending entry.
+pub fn finish_account(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64, outcome: Result<music.Session, music.Problem>) {
+    let waiters = take_waiters(state, ticket)
+    for req in waiters {
+        emit_account(state, .Some(req), outcome)
+    }
+}
+
+/// Emits a non-final account event (the first `SigningIn` answer) without removing the waiter.
+pub fn notify_account(state: std.sync.Shared<std.sync.Mutex<CoreState>>, ticket: u64, outcome: Result<music.Session, music.Problem>) {
+    let waiters: Vec<music.RequestId> = std.sync.Shared.with_mutex<CoreState, Vec<music.RequestId>>(state, |mut st: CoreState| -> Vec<music.RequestId> {
+        let out: Vec<music.RequestId> = []
+        match pending_index(st, ticket) {
+            .Some(ix) => for r in st.pending[ix].waiters { out.push(r) }
+            .None => ()
+        }
+        out
+    })
+    for req in waiters {
+        emit_account(state, .Some(req), outcome)
+    }
+}
