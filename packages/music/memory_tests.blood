@@ -392,6 +392,7 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         assert music.Desktop.open_url("https://example.invalid/") is .Ok(())
         assert music.Desktop.set_clipboard("https://open.spotify.com/track/abc") is .Ok(())
         assert music.Desktop.set_start_with_windows(true) is .Ok(())
+        assert music.Desktop.verify_authenticode("soloist.exe") is .Ok(status) && status is .Unsigned
         assert music.Desktop.poll_events(8u64).is_empty()
         let _ = music.ArtworkStore.get(owner, "https://images.bloodify.invalid/art/al001/64.jpg", 64u64)
         for ev in music.ArtworkStore.poll(8u64) {

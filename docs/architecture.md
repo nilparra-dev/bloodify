@@ -24,7 +24,7 @@ apps/desktop ──► spotify, soloist, storage, design ──► music
 
 `packages/music` has no I/O and no host access. Every type and service from the contracts lives there with `///` documentation:
 
-- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `LibraryPresence`, `ArtworkCacheInfo`, `ArtworkBitmap`, `MediaArtwork`) are in the same package.
+- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `LibraryPresence`, `ArtworkCacheInfo`, `ArtworkBitmap`, `MediaArtwork`, `AuthenticodeStatus`) are in the same package.
 - **Services the interface talks to:** `Account`, `Catalog`, `Player`, `Settings`, `LibraryCache`, `ArtworkStore`.
 - **System services:** `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`, `Desktop`.
 
@@ -62,7 +62,7 @@ Services fail with `Problem`, never with raw statuses or strings: `Offline`, `Ra
 
 ### System services
 
-`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to. `Desktop.update_media` takes a `MediaState` with title, artist, album, playback and button flags, and optional decoded RGBA8 artwork for the system media controls. `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry.
+`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to. `Desktop.update_media` takes a `MediaState` with title, artist, album, playback and button flags, and optional decoded RGBA8 artwork for the system media controls. `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry. `Desktop.verify_authenticode(path)` checks a file's Authenticode signature without launching it and answers `Valid`, `Unsigned` or `Invalid`; a missing file answers `Problem.NotFound`. Official Soloist Windows builds carry a valid signature from Spotify AB (verified 30 December 2026), so `product.SOLOIST_REQUIRES_SIGNATURE` is true and the installer must reject any download whose signature does not verify.
 
 ## Background work to messages
 

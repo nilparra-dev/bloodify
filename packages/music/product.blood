@@ -40,5 +40,9 @@ pub const SOLOIST_BIND_HOST: str = "127.0.0.1"
 pub const SOLOIST_DATA_DIR: str = "soloist"
 pub const SOLOIST_CACHE_DIR: str = "soloist-cache"
 
+/// Official Soloist Windows builds carry a valid Authenticode signature from Spotify AB,
+/// verified on 30 December 2026. The install must reject any download without a valid one.
+pub const SOLOIST_REQUIRES_SIGNATURE: bool = true
+
 /// The GitHub release feed the update check reads.
 pub const RELEASES_URL: str = "https://api.github.com/repos/nilparra-dev/bloodify/releases"

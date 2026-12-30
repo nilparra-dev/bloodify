@@ -1,6 +1,6 @@
 ﻿/// In-memory `Desktop`: records the last opened URL, clipboard text, start-with-Windows flag,
 /// tray and media state, and serves queued user events. No window, tray icon or media session
-/// exists.
+/// exists, and no real file is signed, so `verify_authenticode` always answers `Unsigned`.
 namespace music.memory
 
 priv struct DesktopMemory {
@@ -42,6 +42,12 @@ pub layer Desktop.Memory: music.Desktop {
         // The in-memory desktop has no system theme; it reports dark so demo mode opens in the
         // dark palette.
         true
+    }
+
+    fn verify_authenticode(path: str) -> Result<music.AuthenticodeStatus, music.Problem> {
+        // No real file is signed in memory.
+        let _ = path
+        .Ok(music.AuthenticodeStatus.Unsigned)
     }
 
     fn claim_single_instance(app_id: str) -> Result<bool, music.Problem> {

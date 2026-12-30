@@ -227,6 +227,19 @@ pub struct MediaState {
     pub artwork: Option<MediaArtwork> = .None
 }
 
+/// Result of checking the Authenticode signature of a file: `Valid` means a signature is present
+/// and trusted, `Unsigned` means no signature is present, and `Invalid` means a signature is
+/// present but invalid, untrusted, revoked or tampered with.
+@derive(Copy, Eq, Show)
+pub enum AuthenticodeStatus {
+    /// A signature is present and trusted.
+    Valid
+    /// No signature is present.
+    Unsigned
+    /// A signature is present but invalid, untrusted, revoked or tampered with.
+    Invalid
+}
+
 /// Things the desktop sends to the app: tray commands, media keys and second launches.
 @derive(Eq, Show)
 pub enum DesktopEvent {
@@ -472,6 +485,10 @@ pub service Desktop {
     /// True when Windows is set to use the dark app theme. `ThemeMode.FollowWindows` reads
     /// this to choose between the dark and light palettes.
     fn system_prefers_dark() -> bool;
+    /// Checks the Authenticode signature of the file at `path` without launching it. A missing
+    /// file answers `Problem.NotFound`. The status says whether the signature is valid, missing
+    /// or invalid.
+    fn verify_authenticode(path: str) -> Result<AuthenticodeStatus, Problem>;
     /// Takes the single-instance lock for `app_id`. Returns `false` when another instance holds
     /// it (after asking that instance to show its window); release with
     /// `release_single_instance`.
