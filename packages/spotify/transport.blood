@@ -1,0 +1,116 @@
+/// HTTP status, `Retry-After` and transport-failure mapping that never carries secret text.
+namespace spotify
+
+/// First value of header `name`, case-insensitive, or `""`.
+pub fn header_value(headers: Vec<music.HttpHeader>, name: str) -> str {
+    for h in headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) {
+            return h.value.trim().clone()
+        }
+    }
+    ""
+}
+
+priv fn is_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+priv fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2i64 { year - 1i64 } else { year }
+    let era = if y >= 0i64 { y } else { y - 399i64 } / 400i64
+    let yoe = y - era * 400i64
+    let mp = month + if month > 2i64 { -3i64 } else { 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + day - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+priv fn month_number(name: str) -> i64 {
+    match name {
+        "Jan" => 1i64
+        "Feb" => 2i64
+        "Mar" => 3i64
+        "Apr" => 4i64
+        "May" => 5i64
+        "Jun" => 6i64
+        "Jul" => 7i64
+        "Aug" => 8i64
+        "Sep" => 9i64
+        "Oct" => 10i64
+        "Nov" => 11i64
+        "Dec" => 12i64
+        _ => 0i64
+    }
+}
+
+/// Parses an IMF-fixdate (`Wed, 21 Oct 2015 07:28:00 GMT`) into milliseconds since the epoch.
+pub fn parse_http_date(text: str) -> Option<u64> {
+    let parts = text.trim().split(" ")
+    if parts.len() < 5u64 { return .None }
+    let day_txt = parts[1]
+    let month_txt = parts[2]
+    let year_txt = parts[3]
+    let time_txt = parts[4]
+    if !is_digits(day_txt) || !is_digits(year_txt) { return .None }
+    let month = month_number(month_txt)
+    if month == 0i64 { return .None }
+    let day: i64 = (std.num.parse_u64(day_txt) ?? 0u64).to_i64()
+    let year: i64 = (std.num.parse_u64(year_txt) ?? 0u64).to_i64()
+    if day < 1i64 || day > 31i64 || year < 1970i64 || year > 9999i64 { return .None }
+    let tparts = time_txt.split(":")
+    if tparts.len() != 3u64 { return .None }
+    if !is_digits(tparts[0]) || !is_digits(tparts[1]) || !is_digits(tparts[2]) { return .None }
+    let hour: i64 = (std.num.parse_u64(tparts[0]) ?? 25u64).to_i64()
+    let minute: i64 = (std.num.parse_u64(tparts[1]) ?? 61u64).to_i64()
+    let second: i64 = (std.num.parse_u64(tparts[2]) ?? 61u64).to_i64()
+    if hour > 23i64 || minute > 59i64 || second > 60i64 { return .None }
+    let days = days_from_civil(year, month, day)
+    let seconds = days * 86400i64 + hour * 3600i64 + minute * 60i64 + second
+    if seconds < 0i64 { return .Some(0u64) }
+    let ms = seconds.to_u64() * 1000u64
+    .Some(ms)
+}
+
+/// `Retry-After` as milliseconds to wait from `now_wall_ms`. Accepts delay-seconds and
+/// HTTP-date; missing or unreadable values wait nothing.
+pub fn retry_after_ms(headers: Vec<music.HttpHeader>, now_wall_ms: u64) -> u64 {
+    let value = header_value(headers, "retry-after")
+    if value.len() == 0u64 { return 0u64 }
+    if is_digits(value) {
+        let seconds: u64 = std.num.parse_u64(value) ?? 0u64
+        if seconds > std.u64.MAX / 1000u64 { return std.u64.MAX }
+        return seconds * 1000u64
+    }
+    match parse_http_date(value) {
+        .Some(target) => if target > now_wall_ms { target - now_wall_ms } else { 0u64 }
+        .None => 0u64
+    }
+}
+
+/// Maps a non-2xx API status to a `music.Problem`. 401, 403, 404 and 429 come from
+/// `Problem.from_http`; 5xx becomes `Unexpected` with the status only.
+pub fn status_problem(status: u16, headers: Vec<music.HttpHeader>, now_wall_ms: u64) -> music.Problem {
+    let retry = retry_after_ms(headers, now_wall_ms)
+    music.Problem.from_http(status, "request failed", retry)
+}
+
+/// Transport failures, TLS failures and timeouts become `Offline`; 429 stays `RateLimited` so
+/// background work pauses; a rejected session stays `SessionExpired`.
+pub fn transport_problem(p: music.Problem) -> music.Problem {
+    match p {
+        .RateLimited { .. } => p
+        .Offline { .. } => p
+        .SessionExpired => p
+        _ => .Offline { detail: "network request failed" }
+    }
+}
+
+/// True when a JSON error body carries `"error":"invalid_grant"`.
+pub fn is_invalid_grant(bytes: [u8]) -> bool {
+    parse_token_error(bytes) == "invalid_grant"
+}
