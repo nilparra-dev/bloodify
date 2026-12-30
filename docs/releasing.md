@@ -4,7 +4,7 @@ Bloodify releases are Windows installers published as GitHub Releases, with a si
 
 ## Current status
 
-Version 0.1.0 is prepared but has not been tagged or published. GitHub Actions is configured for CI and releases, but billing is blocked on this account, so neither workflow has run to completion. No signed release, code-signed installer, install on a clean PC or real rollback has been exercised. Treat the first release as a supervised test on a clean Windows 10 or 11 machine.
+Version 0.1.0 is prepared but has not been tagged or published. The repository is public, so CI runs on GitHub-hosted Windows runners. The release workflow has not run end to end. No signed release, code-signed installer, install on a clean PC or real rollback has been exercised. Treat the first release as a supervised test on a clean Windows 10 or 11 machine.
 
 ## Version
 
@@ -78,7 +78,7 @@ Workflow secrets:
 6. Replace the placeholder notes with the user-facing notes from `CHANGELOG.md`.
 7. Publish the release as a normal release, not a prerelease. Published non-prerelease releases become visible to the updater. Drafts and prereleases are ignored, so test releases must stay drafts or prereleases.
 
-## Publishing by hand while Actions is blocked
+## Publishing by hand
 
 These steps produce the same assets as the workflow. Run them in PowerShell 7 (`pwsh`) from the repository root on Windows with the release commit checked out, `scripts\check.cmd` passing, and the update signing key available outside the repository. PowerShell 7 provides the ECDSA PEM import and `ToHexString` calls used below.
 
@@ -147,7 +147,7 @@ The app trusts one embedded public key at a time. The private key must stay outs
 
 ## Limits
 
-- GitHub Actions billing is blocked on this account. `ci.yml` and `release.yml` are unverified until it is fixed.
+- `ci.yml` runs on GitHub-hosted Windows runners. `release.yml` is unverified until a signed release is cut.
 - No signed release has been published or installed through the in-app updater. The manifest, signature, staging, helper arguments, health rule and rollback rules are covered by headless tests only.
 - No code-signing certificate is configured, so Windows SmartScreen warnings are expected. The `WINDOWS_CODESIGN_PFX_*` secrets are unused until a certificate exists.
 - The update helper needs Windows PowerShell 5.1 or newer.

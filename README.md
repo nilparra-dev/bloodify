@@ -85,7 +85,7 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - Liked songs are kept in memory only and are not saved in the library cache.
 - Soloist install progress is indeterminate because the download does not report a total size.
 - The installer is unsigned, so Windows SmartScreen may warn you. There is no code-signing certificate yet.
-- GitHub Actions CI and release workflows are configured but blocked on this account until billing is fixed.
+- GitHub Actions CI runs on GitHub-hosted Windows runners. The release workflow has not run end to end yet.
 - Live sign-in, real Soloist playback, the tray and media keys, installing and uninstalling, and the signed update and rollback path need a real PC, browser and Spotify account. The automated tests use demo and in-memory layers only.
 
 ## Licence

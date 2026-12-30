@@ -91,6 +91,6 @@ The first release of Bloodify, a native Windows desktop player for Spotify Premi
 - Soloist is downloaded from Spotify, not bundled. Its builds expire 90 days after their build date, and the app refreshes them during the last 14 days or asks you to download a new one. Install progress is indeterminate.
 - Not included: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
 - Spotify shares up to 80 queue items, and the queue cannot change their order. Liked songs are kept in memory only.
-- The installer and app are unsigned, so Windows SmartScreen may warn you. GitHub Actions CI and release workflows are blocked on this account until billing is fixed.
+- The installer and app are unsigned, so Windows SmartScreen may warn you. CI runs on GitHub-hosted Windows runners; the release workflow has not been run end to end.
 
 Bloodify is not made or endorsed by Spotify.
