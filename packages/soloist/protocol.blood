@@ -120,6 +120,9 @@ priv fn FoldState.apply_playback_state(mut s: FoldState, root: std.json.DocNode,
     if root.get("options") is .Some(opts) {
         if opts.is_object() { s.apply_options(opts) }
     }
+    if root.get("audio_quality") is .Some(quality) {
+        if quality.is_object() { s.apply_audio_quality(quality) }
+    }
     if root.get("available_actions") is .Some(actions) {
         if actions.is_object() {
             let mapped: music.AvailableActions = music.AvailableActions {
@@ -258,6 +261,24 @@ priv fn FoldState.apply_options(mut s: FoldState, opts: std.json.DocNode) {
         .Some(text) => s.playback.repeat = parse_repeat(text),
         .None => {}
     }
+}
+
+/// Reads Soloist's `audio_quality` object: the tier name and the lossless source bit depth when
+/// it is a whole number from 1 to 32. Missing or unknown values leave the quality unknown.
+priv fn FoldState.apply_audio_quality(mut s: FoldState, node: std.json.DocNode) {
+    let tier = match opt_str(node, "tier") ?? "" {
+        "low" => music.AudioQualityTier.Low
+        "normal" => music.AudioQualityTier.Normal
+        "high" => music.AudioQualityTier.High
+        "very_high" => music.AudioQualityTier.VeryHigh
+        "lossless" => music.AudioQualityTier.Lossless
+        _ => music.AudioQualityTier.Unknown
+    }
+    let depth: u8 = match opt_u64(node, "source_bit_depth") {
+        .Some(n) => if n >= 1u64 && n <= 32u64 { n.to_u8() } else { 0u8 }
+        .None => 0u8
+    }
+    s.playback.audio_quality = music.AudioQuality { tier, source_bit_depth: depth }
 }
 
 pub fn parse_status(text: str) -> music.PlaybackStatus {

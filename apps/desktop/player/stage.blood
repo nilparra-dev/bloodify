@@ -134,6 +134,11 @@ priv fn draw_preview_text(state: State, track: music.Track, pal: design.Palette,
             if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
             v.describe_label(track.album_name)
         }
+        if state.playback.audio_quality.tier != .Unknown {
+            let quality = desktop.text.quality_line(state.playback.audio_quality)
+            design.fitted_text_box(mut v, "quality", quality, from_font, text_w, .Fill, from_st)
+            v.describe_label(quality)
+        }
     }
 }
 
@@ -187,6 +192,11 @@ priv fn draw_stage_text(state: State, track: music.Track, pal: design.Palette, t
             design.fitted_text_box(mut v, "album", track.album_name, album_font, text_w, .Hug, album_st)
             if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
             v.describe_label(track.album_name)
+        }
+        if state.playback.audio_quality.tier != .Unknown {
+            let quality = desktop.text.quality_line(state.playback.audio_quality)
+            design.fitted_text_box(mut v, "quality", quality, from_font, text_w, .Hug, from_st)
+            v.describe_label(quality)
         }
     }
 }

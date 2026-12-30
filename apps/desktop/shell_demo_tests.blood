@@ -459,6 +459,14 @@ test "media state maps playback, setup and artwork" {
     assert desktop.shell.media_artwork_url(sample_playback(true), music.PlayerSetup.Ready).ends_with("/320.jpg")
     assert desktop.shell.media_artwork_url(sample_playback(true), music.PlayerSetup.NeedsKey) == ""
 
+    // The reported stream quality reads as text, and a lower tier points at the device setting.
+    assert desktop.text.quality_line(music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }) == "Lossless · 24-bit"
+    assert desktop.text.quality_line(music.AudioQuality { tier: .VeryHigh }) == "Very high"
+    assert desktop.text.settings_quality_detail(music.PlayerSetup.Ready, music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }).contains("24-bit")
+    assert desktop.text.settings_quality_detail(music.PlayerSetup.Ready, music.AudioQuality { tier: .High }).contains("Spotify app")
+    assert desktop.text.settings_quality_detail(music.PlayerSetup.Starting, music.AudioQuality { tier: .Lossless }).contains("ready")
+    assert desktop.text.setup_pairing_step_pick("Bloodify").contains("Lossless")
+
     let bitmap = music.ArtworkBitmap { url: "https://example.invalid/art.jpg", width: 2u32, height: 1u32, pixels: Vec.filled<u8>(8u64, 1u8) }
     assert desktop.shell.media_artwork_from_bitmap(move bitmap) is .Some(_)
     let empty = music.ArtworkBitmap { url: "", width: 0u32, height: 1u32, pixels: [] }

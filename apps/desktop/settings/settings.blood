@@ -29,6 +29,7 @@ pub struct State {
     pub client_id_text: str
     pub client_id_error: bool
     pub player: music.PlayerSetup
+    pub quality: music.AudioQuality
     pub cache_info: Option<music.ArtworkCacheInfo>
     pub cache_loading: bool
     pub cache_failed: Option<music.Problem>
@@ -66,6 +67,7 @@ pub fn State.new() -> State {
         client_id_text: ""
         client_id_error: false
         player: .NotInstalled
+        quality: music.AudioQuality {}
         cache_info: .None
         cache_loading: false
         cache_failed: .None
@@ -185,6 +187,12 @@ priv fn draw_playback(state: State, pal: design.Palette, mut v: ui.View<desktop.
             }
             design.button(mut v, "open_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
         })
+        design.divider(mut v, "line", pal)
+        design.card_row(mut v, "quality", design.CardRowSpec {
+            icon: .Some(.Volume)
+            title: desktop.text.settings_quality()
+            detail: desktop.text.settings_quality_detail(state.player, state.quality)
+        }, pal, |mut _v| {})
     })
 }
 
@@ -379,8 +387,9 @@ priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outc
     state.session_pending = false
     let _ = music.Settings.load(owner)
     let _ = music.Player.setup(owner)
+    let _ = music.Player.playback(owner)
     let _ = music.ArtworkStore.cache_info(owner)
-    desktop.shell.Outcome.requested(3u64)
+    desktop.shell.Outcome.requested(4u64)
 }
 
 priv fn save(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Settings } {
@@ -455,6 +464,9 @@ priv fn receive(mut state: State, move answer: desktop.shell.ServiceAnswer, ctx:
             match ev {
                 .Setup { setup } => {
                     state.player = setup
+                }
+                .Playback { playback } => {
+                    state.quality = playback.audio_quality
                 }
                 .Failed { problem } => {
                     state.flash = .Error { problem }

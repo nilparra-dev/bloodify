@@ -218,6 +218,7 @@ test "in-memory account, player, settings, cache, secrets and host services answ
             match ev {
                 .Playback { playback } => {
                     assert playback.status == .Paused && playback.item is .Some(_)
+                    assert playback.audio_quality.tier == .Lossless && playback.audio_quality.source_bit_depth == 24u8
                     saw_playback = true
                 }
                 .Command { request, command, outcome } => {

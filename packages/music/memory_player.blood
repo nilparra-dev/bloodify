@@ -334,6 +334,7 @@ priv fn demo_player() -> PlayerMemory {
         repeat: .Off
         actions
         device_name: music.product.NAME.clone()
+        audio_quality: music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }
     }
     PlayerMemory { setup: .Ready, playback, queue }
 }
