@@ -327,6 +327,7 @@ priv fn draw_create_dialog(state: State, pal: design.Palette, caption: ui.StyleI
     })
 }
 
+@derive(Copy)
 priv struct ListStyles {
     title: ui.StyleId
     subtitle: ui.StyleId

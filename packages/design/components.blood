@@ -380,13 +380,11 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, pa
     let spec = ui.FieldSpec { w: .Fill, h: .Fixed { pt: FIELD_H }, font: .Some(field_font), style: st }
     v.field(key, label, value, spec, send)
     v.on_input_masked(ui.InputMask.of(.Key), |move ev| -> ui.Reply<Msg> {
-        match ev.kind {
-            .Key { key, .. } => {
-                let vertical = key is ui.KeyIn.Up || key is ui.KeyIn.Down
-                if vertical && ev.mods.cmd { ui.Reply<Msg>.Take } else { ui.Reply<Msg>.Pass }
-            }
-            _ => ui.Reply<Msg>.Pass
+        let vertical = match ev.kind {
+            .Key { key: .Up, .. } | .Key { key: .Down, .. } => true,
+            _ => false,
         }
+        if vertical && ev.mods.cmd { ui.Reply<Msg>.Take } else { ui.Reply<Msg>.Pass }
     })
 }
 
