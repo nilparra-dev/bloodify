@@ -24,11 +24,11 @@ apps/desktop ──► spotify, soloist, storage, design ──► music
 
 `packages/music` has no I/O and no host access. Every type and service from the contracts lives there with `///` documentation:
 
-- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `LibraryPresence`, `ArtworkBitmap`, `MediaArtwork`) are in the same package.
+- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `LibraryPresence`, `ArtworkCacheInfo`, `ArtworkBitmap`, `MediaArtwork`) are in the same package.
 - **Services the interface talks to:** `Account`, `Catalog`, `Player`, `Settings`, `LibraryCache`, `ArtworkStore`.
 - **System services:** `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`, `Desktop`.
 
-Product name, IDs and URLs live once in `packages/music/product.blood`.
+Product name, version, IDs and URLs live once in `packages/music/product.blood`.
 
 ### Requests, answers and ownership
 
@@ -39,6 +39,7 @@ The six interface services are asynchronous without callbacks. A call submits wo
 - **Bounded queues:** the in-memory layers queue at most `MEMORY_QUEUE_LIMIT` (256) events and drop the oldest past that. `poll(max)` drains at most `max` events. Live layers are expected to keep the same bound.
 - **Ownerless events:** Soloist reports playback, queue and setup changes on its own. `PlayerEvent.Playback`, `.Queue`, `.Setup` and `.Failed` carry no owner and are delivered to the routed pages and the chrome features. `.Command` answers carry the request and its owner.
 - **Library check:** `Catalog.library_contains(owner, uris)` takes a batch of URIs and answers one `LibraryPresence { uri, present }` per URI in input order, saying whether a track is in liked songs, an album is saved or an artist is followed. `GET /me/library/contains`.
+- **Artwork cache:** `ArtworkStore.cache_info(owner)` answers `ArtworkStoreEvent.CacheInfo` with bytes on disk, entries and the byte limit in force, and `ArtworkStore.clear_cache(owner)` deletes every cached file and answers `Cleared`. Both are tagged requests that obey `cancel(owner)` like `get`. `ARTWORK_DISK_LIMIT_BYTES` is 512 MiB, the default behind `Preferences.cache_limit_mb` = 512.
 
 ### Paging
 
@@ -57,10 +58,11 @@ Services fail with `Problem`, never with raw statuses or strings: `Offline`, `Ra
 - `Session` is an enum: `NeedsClientId`, `SignedOut`, `SigningIn { url }`, `Active { account_id, display_name }`, `Expired`. `Account.session` and `Account.sign_in` take the saved client ID, so `Account` never has to read `Settings`. The shell keeps the client ID in `Preferences` and passes it in.
 - `PlayerSetup` is an enum: `NotInstalled`, `Downloading { received_bytes, total_bytes }`, `NeedsKey`, `NeedsPairing { device_name }`, `Starting`, `Ready`, `BuildExpired`, `Failed { problem }`. `download_progress()` turns the byte counts into `0..=1`.
 - `Problem` and `PlayerSetup` are the two places failures become states a person can act on. Every failure has a `PlayerSetup` or `Problem` variant that says what is needed next.
+- `Preferences` stores the window placement (`window_x` and `window_y` as the top-left on the virtual desktop, `window_w`, `window_h` and `window_placed`, false until a position is saved). `Preferences.sanitized` clamps the width to 880..=16384 and the height to 560..=16384, and clears `window_placed` when the saved size was out of range or the position lies outside -32768..=32767 on either axis.
 
 ### System services
 
-`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to. `Desktop.update_media` takes a `MediaState` with title, artist, album, playback and button flags, and optional decoded RGBA8 artwork for the system media controls.
+`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to. `Desktop.update_media` takes a `MediaState` with title, artist, album, playback and button flags, and optional decoded RGBA8 artwork for the system media controls. `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry.
 
 ## Background work to messages
 
@@ -145,6 +147,6 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 | Playback position | Extrapolation from the last sync, pause and unknown sync time |
 | Catalog paging, library check and closed pages | The last page of 10,000, saved/followed presence, dropped answers after `cancel(owner)`, answers for another owner |
 | Catalog edits and search | Owned playlists only, unavailable playlist contents, accent-folded search capped at 10 |
-| In-memory services round trip | Account states, one tagged `Command` per player query and command, sanitized preferences, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
+| In-memory services round trip | Account states, one tagged `Command` per player query and command, sanitized preferences and window bounds, artwork cache info and clearing for a closed page, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
 | Demo playlist headless | Sidebar to playlist, wheel scrolling, pages ahead of the scroll, realized node count bounded |
 | Ownerless player snapshot | A snapshot while a request is pending is forwarded but does not complete it or stop the pump timer |

@@ -58,10 +58,13 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the future live layers, and demo mode and tests both use them.
 
-- Product name, IDs and URLs live only in `packages/music/product.blood`.
+- Product name, version, IDs and URLs live only in `packages/music/product.blood`. `VERSION` matches `apps/desktop/package.blood`.
 - Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
 - All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
 - `Catalog.library_contains` checks a batch of track, album and artist URIs against liked songs, saved albums and followed artists. `GET /me/library/contains`.
+- `ArtworkStore.cache_info` answers `CacheInfo` with disk bytes, entries and the byte limit (`ARTWORK_DISK_LIMIT_BYTES`, 512 MiB, matching the default `Preferences.cache_limit_mb` = 512). `ArtworkStore.clear_cache` deletes the cached files and answers `Cleared`. Both obey `cancel(owner)`.
+- `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry.
+- `Preferences` stores window placement in `window_x`, `window_y`, `window_w`, `window_h` and `window_placed`. `Preferences.sanitized` clamps the size to 880..=16384 by 560..=16384 and clears `window_placed` when the saved size was out of range or the position is absurd.
 - Routes are `Home`, `Library`, `Search`, `Playlist`, `Album`, `LikedSongs`, `Artist`, `Setup` and `Settings`. `draw_page` sends playlist, album and liked songs to `collection`; `collection` still opens only playlists and ignores the other two routes.
 - Every `Player` request is answered by exactly one `PlayerEvent.Command` tagged with its request id; snapshots are unsolicited, ownerless and never complete a request.
 
