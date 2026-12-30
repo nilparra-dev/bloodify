@@ -351,6 +351,9 @@ try {
   }
   if (-not $hasInstallerBackup -and -not $hasExeBackup) {
     Write-Result 'failed' 'no rollback copy is available'
+    Remove-File $PendingMarker
+    Remove-File $HealthyMarker
+    Remove-File $StagedInstaller
     Remove-File $ScriptPath
     exit 1
   }
@@ -445,6 +448,7 @@ try {
   Write-Result 'failed' 'update helper error'
   Remove-File $PendingMarker
   Remove-File $HealthyMarker
+  Remove-File $StagedInstaller
   Remove-File $ScriptPath
   $null = Launch-App $CurrentExe ''
   exit 1
