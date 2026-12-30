@@ -186,7 +186,7 @@ priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
         v.row("header_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP }, |mut v| {
             design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image, label: "" }, pal)
             v.col("text", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                v.text("name", artist.name, title_style)
+                v.text_box("name", artist.name, .Fill, .Hug, title_style)
                 v.describe_heading()
                 v.text("followers", desktop.text.library_meta_followers(artist.followers), meta_style)
                 v.row("follow_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
@@ -221,12 +221,17 @@ priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32
     let album = state.albums[raw]
     let art_url = artwork_url(album.artwork, 64u64)
     let image = state.art.image_for_url(art_url)
+    let row_id = v.scope_id().index(raw)
     let row_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
+        border_w: design.BORDER_W
+        border: .Some(ui.Color.clear())
+        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SPACE_2, 0.0)
+        focus_for: row_id
     })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
@@ -236,9 +241,10 @@ priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32
     let title = design.fit_text(mut v, album.name, title_font, text_w)
     let sub_text = desktop.text.artist_album_meta(album.kind, album.release_year)
     let sub = design.fit_text(mut v, sub_text, sub_font, text_w)
+    let label = "${album.name}, ${sub_text}"
     v.row_ix(raw, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
         v.on_click(desktop.Msg.Artist(Msg.OpenAlbum(raw)))
-        v.describe_label(album.name)
+        v.describe_label(label)
         design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
         v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
             v.text_box("title", title, .Fill, .Hug, title_st)

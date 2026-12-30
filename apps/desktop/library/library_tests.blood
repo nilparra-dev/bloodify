@@ -15,6 +15,56 @@ priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
     }
 }
 
+priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
+    desktop.shell.draw(ui.app.MAIN, s, mut v)
+}
+
+priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg>
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    desktop.shell.update(mut s, move msg, mut cmds)
+    cmds
+}
+
+test "create dialog focuses its field, blocks playback keys and returns focus on escape" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Library)))
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let trigger = ui.key("root").child("window").child("stage").child("main").child("content_margin")
+            .child("content_panel").child("library_root").child("library").child("header").child("new_playlist").child("action")
+
+        scene.input_with(mut app, ui.Input.Activate { id: trigger }, shell_draw, shell_on)
+        assert app.library.create_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let dialog_panel = ui.key("root").child("window").child("stage").child("main").child("content_margin")
+            .child("content_panel").child("library_root").child("library_create").child("center").child("middle").child("panel")
+        assert scene.a11y.speak(dialog_panel).contains(desktop.text.library_create_title())
+
+        // Opening puts keyboard focus in the name field, so typing lands there.
+        scene.input_with(mut app, ui.Input.Commit { text: "Road tripping" }, shell_draw, shell_on)
+        assert app.library.create_name == "Road tripping"
+
+        // Space and Ctrl+Up type or do nothing instead of changing playback.
+        let was_playing = app.player.playback.status
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == was_playing
+        assert app.library.create_name == "Road tripping "
+        let volume = app.player.playback.volume
+        scene.input_with(mut app, ui.Input.Key { key: .Up, mods: ui.Mods { cmd: true } }, shell_draw, shell_on)
+        assert app.player.playback.volume == volume
+
+        // Escape closes the dialog and returns focus to the New playlist button.
+        scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert !app.library.create_open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        scene.input_with(mut app, ui.Input.Key { key: .Enter, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.library.create_open
+    }
+}
+
 test "library loads its tabs, filters folded names, sorts and opens a new playlist" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()

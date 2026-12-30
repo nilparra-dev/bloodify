@@ -17,7 +17,6 @@ pub enum LoadState {
 pub enum Flash {
     None
     Saved
-    InvalidClientId
     CacheCleared
     Error { problem: music.Problem }
 }
@@ -87,6 +86,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.settings_title(), title_style)
+            v.describe_heading()
         }
         match state.status {
             .Loading => {
@@ -138,13 +138,13 @@ priv fn draw_flash(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
         .None => "",
         .Saved => desktop.text.settings_saved(),
         .CacheCleared => desktop.text.settings_cache_cleared(),
-        .InvalidClientId => desktop.text.settings_client_id_invalid(),
         .Error { problem } => desktop.text.problem_line(problem)
     }
     if line.len() == 0u64 { return }
     let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     v.row("flash", ui.Box { w: .Fill, h: .Hug }) { mut v =>
         v.text("text", line, st)
+        v.describe_live_polite()
     }
 }
 
@@ -152,6 +152,7 @@ priv fn section_title(mut v: ui.View<desktop.Msg>, pal: design.Palette, label: s
     let st = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
     v.row("section_title", ui.Box { w: .Fill, h: .Hug }) { mut v =>
         v.text("label", label, st)
+        v.describe_heading()
     }
 }
 
@@ -222,9 +223,13 @@ priv fn draw_client_id(state: State, pal: design.Palette, mut v: ui.View<desktop
     v.col("client_id", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
         section_title(mut v, pal, desktop.text.settings_client_id())
         design.text_field(mut v, "client_id_field", desktop.text.settings_client_id(), state.client_id_text, pal, false, |move text| desktop.Msg.Settings(desktop.settings.Msg.TypedClientId(text)))
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Settings(Msg.SaveClientId))
         body_text(mut v, pal, desktop.text.settings_client_id_hint())
         if state.client_id_error {
-            body_text(mut v, pal, desktop.text.settings_client_id_invalid())
+            let invalid_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
+            v.row("client_id_invalid", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text("text", desktop.text.settings_client_id_invalid(), invalid_st)
+            }
         }
         v.row("client_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
             design.button(mut v, "save_client_id", desktop.text.action_save(), design.ButtonSpec { kind: .Secondary, disabled: !can_save }, pal, desktop.Msg.Settings(Msg.SaveClientId))
@@ -330,7 +335,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let cid = music.normalize_client_id(state.client_id_text)
             if cid.len() == 0u64 {
                 state.client_id_error = true
-                state.flash = .InvalidClientId
+                state.flash = .None
                 return desktop.shell.Outcome.none()
             }
             state.client_id_error = false
@@ -341,7 +346,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let cid = music.normalize_client_id(state.client_id_text)
             if cid.len() == 0u64 {
                 state.client_id_error = true
-                state.flash = .InvalidClientId
+                state.flash = .None
                 return desktop.shell.Outcome.none()
             }
             let count: u64 = 0u64
@@ -402,7 +407,7 @@ priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outc
 priv fn save(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Settings } {
     state.saving = true
     state.flash = .None
-    let _ = music.Settings.save(owner, state.prefs.clone())
+    let _ = music.Settings.save(owner, state.prefs)
     desktop.shell.Outcome.requested(1u64)
 }
 

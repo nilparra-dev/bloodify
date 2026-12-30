@@ -58,15 +58,19 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
     })
     let title_style = v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })
     let section_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
-    let note_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_faint) })
+    let note_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let notice_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let inner_w = desktop.shell.QUEUE_PANEL_W - design.SPACE_5 * 2.0
     let row_text_w = inner_w - design.SONG_ROW_PAD_X * 2.0 - design.ARTWORK_ROW_SIZE - design.SONG_ROW_GAP
     let empty = state.queue.current is .None && state.queue.previous.is_empty() && state.queue.upcoming.is_empty()
+    if !desktop.shell.queue_beside(screen.win_w) {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, desktop.Msg.Queue(Msg.Toggle))
+    }
 
     v.col("queue_panel", ui.Box { w: .Fixed { pt: desktop.shell.QUEUE_PANEL_W }, h: .Fill, style: panel_style, gap: design.SPACE_3 }) { mut v =>
         v.row("queue_header", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center }) { mut v =>
             v.text("title", desktop.text.queue_title(), title_style)
+            v.describe_heading()
             v.space()
             design.icon_button(mut v, "close", desktop.text.close(), .Close, design.IconButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Queue(Msg.Toggle))
         }
@@ -82,6 +86,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                 match state.queue.current {
                     .Some(track) => {
                         v.text("heading_current", desktop.text.queue_now_playing(), section_style)
+                        v.describe_heading()
                         draw_row(state, pal, "row_current", track, state.playing, row_text_w, mut v)
                     }
                     .None => {}
@@ -89,6 +94,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                 let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
                 if prev_count > 0u64 {
                     v.text("heading_previous", desktop.text.queue_previous(), section_style)
+                    v.describe_heading()
                     for i in 0..prev_count {
                         draw_row(state, pal, "row_prev_${i}", state.queue.previous[i], false, row_text_w, mut v)
                     }
@@ -96,6 +102,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                 let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
                 if next_count > 0u64 {
                     v.text("heading_upcoming", desktop.text.queue_up_next(), section_style)
+                    v.describe_heading()
                     for i in 0..next_count {
                         draw_row(state, pal, "row_next_${i}", state.queue.upcoming[i], false, row_text_w, mut v)
                     }
@@ -129,6 +136,9 @@ priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track
         artist_w: if text_w > 0.0 { text_w } else { 0.0 }
     }
     design.song_row(mut v, key, spec, pal, .None)
+    // The rows are display-only, so name the row with the full title and artist.
+    let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+    v.describe_label(label)
 }
 
 priv fn art_for(state: State, track: music.Track) -> Option<ui.ImageId> {

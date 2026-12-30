@@ -76,7 +76,7 @@ Every control takes `mut v`, a `key` (stable across frames), a `pal: design.Pale
 - activate on Enter or Space when focused, and on click or accessibility `Activate`;
 - expose a role and name to screen readers (`Button`, `Switch`, `TextField`, `Dialog`, slider range and value).
 
-Disabled variants keep their size, draw at `DISABLED_OPACITY`, carry the `ui.DISABLED` flag and bind no routes. Text that the user reads comes from `apps/desktop/text.blood`. The design package stores no sentences.
+Disabled variants keep their size and their real control node and name (`Button`, `Switch`), so screen readers still hear what the control is. They draw at `DISABLED_OPACITY`, carry the `ui.DISABLED` flag and are inert: clicks, keys and accessibility activation do nothing. Text that the user reads comes from `apps/desktop/text.blood`. The design package stores no sentences.
 
 ### button
 
@@ -104,7 +104,7 @@ design.text_field(mut v, "client", "Client ID", s.client_id, pal, false, |move t
 design.text_field(mut v, "readonly", "Account", s.account_name, pal, true, |move text| .Typed(text))
 ```
 
-Single-line field bound to `value`. `label` is its accessible name. `send` receives each changed string. The disabled form renders the value as static text marked disabled and binds no editor.
+Single-line field bound to `value`. `label` is its accessible name. `send` receives each changed string. A focused field keeps Ctrl+Up and Ctrl+Down from reaching window shortcuts, so volume keys do not fire while the user is typing. The disabled form renders the value as static text marked disabled and binds no editor.
 
 ### switch
 
@@ -141,7 +141,7 @@ design.menu(
 )
 ```
 
-`MenuItem`: `label`, `shortcut` (visible hint only), `icon`, `disabled`. `placement` is `.Start` or `.End` for the top corner. The menu is a modal overlay with a transparent backdrop that closes on click. Escape closes it. Enabled rows are buttons and `on_pick` gets the row index. The caller owns the open flag and returns focus to the trigger on close. `on_close` is cloned, so `Msg` must be `std.Clone`.
+`MenuItem`: `label`, `shortcut` (visible hint only), `icon`, `disabled`. `placement` is `.Start` or `.End` for the top corner. The menu is a modal overlay with a transparent backdrop that closes on click. Escape closes it. Rows are buttons: enabled ones are focusable and `on_pick` gets the row index, disabled ones keep their name, `Button` role and `DISABLED` flag and ignore activation. The caller owns the open flag and returns focus to the trigger on close. `on_close` is cloned, so `Msg` must be `std.Clone`.
 
 ### dialog
 
@@ -156,7 +156,7 @@ design.dialog(mut v, "remove_dialog", s.confirm_open, "Remove playlist?", pal, .
 })
 ```
 
-Modal dialog over `pal.scrim` with the `Dialog` role. Closes on backdrop click and Escape, blocks input behind it, and draws a 420 pt panel with the title as a heading. `on_close` is cloned, so `Msg` must be `std.Clone`.
+Modal dialog over `pal.scrim` with the `Dialog` role and the title as its accessible name and heading. Closes on backdrop click and Escape, blocks input behind it, and draws a 420 pt panel. The caller focuses the first field or button when it opens and returns focus to the trigger when it closes; in the desktop app a page dialog inside the content panel also tells the player bar it is open so window shortcuts stay quiet. `on_close` is cloned, so `Msg` must be `std.Clone`.
 
 ### tooltip
 
@@ -179,7 +179,7 @@ design.toast(
 )
 ```
 
-Non-blocking overlay on `panel`. The action uses `accent_text` (safe on `panel`), the dismiss button is an icon button with `dismiss_label` as its name. `ToastSpec` holds the three strings. `on_action` and `on_dismiss` are optional. `Msg` must be `std.Clone`.
+Non-blocking overlay on `panel`. The message is a polite live region, the action uses `accent_text` (safe on `panel`), and the dismiss button is an icon button with `dismiss_label` as its name. `ToastSpec` holds the three strings. `on_action` and `on_dismiss` are optional. `Msg` must be `std.Clone`.
 
 ### scroll_area
 
@@ -213,7 +213,7 @@ design.empty_state(
 )
 ```
 
-`EmptyState`: `icon` (optional), `title`, `body`, `action_label`. Centered with a scrolling-free fill. The action button is primary and only drawn when `on_action` is `.Some` and the label is non-empty.
+`EmptyState`: `icon` (optional), `title`, `body`, `action_label`. Centered with a scrolling-free fill; the title is a heading for screen readers. The action button is primary and only drawn when `on_action` is `.Some` and the label is non-empty.
 
 ### error_state
 
@@ -227,7 +227,7 @@ design.error_state(
 )
 ```
 
-Neutral warning icon and text, with an optional secondary retry button. Red is reserved for playing and the main action, so errors never use it.
+Neutral warning icon and text, with an optional secondary retry button; the title is a heading for screen readers. Red is reserved for playing and the main action, so errors never use it.
 
 ### skeleton
 

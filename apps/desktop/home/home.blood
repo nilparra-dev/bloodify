@@ -78,6 +78,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     v.col("home", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.nav_home(), title_style)
+            v.describe_heading()
         }
         if state.recent_status is .Loading && state.playlists_status is .Loading {
             draw_skeleton(mut v, pal, inner_w)
@@ -135,6 +136,7 @@ priv fn draw_section_heading(mut v: ui.View<desktop.Msg>, pal: design.Palette, l
     let st = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_BOLD), color: .Some(pal.text) })
     v.row("heading", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
         v.text("label", label, st)
+        v.describe_heading()
     }
 }
 
@@ -177,6 +179,7 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
                     let track = state.recent[i].track.clone()
                     let image = state.recent[i].image
                     let playable = track.is_playable()
+                    let full = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
                     design.song_row(
                         mut v,
                         "recent_${i}",
@@ -193,6 +196,7 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
                         pal,
                         .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
                     )
+                    v.describe_label(full)
                 }
             }
         }
@@ -232,12 +236,6 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                 let card_w = if inner_w > gap_total + 4.0 * 96.0 { (inner_w - gap_total) / GRID_COLUMNS.to_f32() } else { 120.0 }
                 let art_w = card_w - design.SPACE_4
                 let art_size = if art_w > design.ARTWORK_HEADER_SIZE { design.ARTWORK_HEADER_SIZE } else { art_w }
-                let card_st = v.style(ui.Style {
-                    hover_bg: .Some(pal.hover)
-                    pressed_bg: .Some(pal.raised)
-                    radius: design.RADIUS_LG
-                    pad: ui.Insets.all(design.SPACE_2)
-                })
                 let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
                 let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
                 let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
@@ -252,8 +250,21 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                             let uri = state.playlists[j].playlist.uri.clone()
                             let name = state.playlists[j].playlist.name.clone()
                             let owner = state.playlists[j].playlist.owner_name.clone()
+                            let card_id = v.scope_id().child("playlist_card_${j}")
+                            let card_st = v.style(ui.Style {
+                                hover_bg: .Some(pal.hover)
+                                pressed_bg: .Some(pal.raised)
+                                border_w: design.BORDER_W
+                                border: .Some(ui.Color.clear())
+                                pressed_border: .Some(pal.focus)
+                                radius: design.RADIUS_LG
+                                pad: ui.Insets.all(design.SPACE_2)
+                                focus_for: card_id
+                            })
                             v.col("playlist_card_${j}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: card_st }) { mut v =>
                                 v.on_click(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+                                let card_label = if owner.len() > 0u64 { "${name}, ${owner}" } else { name.clone() }
+                                v.describe_label(card_label)
                                 design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: false, image, label: "" }, pal)
                                 let fitted = design.fit_text(mut v, name, name_font, label_w)
                                 v.text("name", fitted, name_st)
