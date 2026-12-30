@@ -91,7 +91,8 @@ through the service.
 
 `Logger.at(path, limit)` writes to any path; `Logger.app()` uses
 `%LOCALAPPDATA%\Bloodify\bloodify.log` with `LOG_LIMIT_BYTES` (256 KiB). `Logger.write(level,
-message)` appends one line (`<unix_ms> <LEVEL> <message>`) atomically, drops the oldest whole
+message)` appends one line (`2026-12-30 16:45:02.317 WARN <message>`, in local time) atomically and
+`Logger.write_all(entries)` several in one write. `last_line` reads the newest one. Writing drops the oldest whole
 lines when the file would pass the limit, and caps a single line so the file never exceeds the
 limit. Filesystem errors are ignored; logging never fails its caller.
 

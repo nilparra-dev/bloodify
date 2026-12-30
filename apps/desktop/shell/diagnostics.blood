@@ -1,0 +1,195 @@
+/// What the app writes to its log: every failure with its reason, the steps of sign-in and player
+/// setup, and the page being shown. Lines never name songs, playlists, searches or accounts.
+/// `--debug` adds successful answers and prints every line to the console as well.
+namespace desktop.shell
+
+/// Written last on a normal exit. A log that ends in anything else means the app was cut short.
+pub const CLOSED_LINE: str = "app closed"
+
+/// Lines collected during a turn. The launcher writes them after it, so features never touch disk.
+pub struct Diagnostics {
+    pub debug: bool = false
+    lines: Vec<storage.LogEntry> = []
+    last: str = ""
+    repeats: u64 = 0u64
+}
+
+/// Queues one line. The same line again is counted, not repeated, so a failing request that retries
+/// cannot push everything else out of the log.
+pub fn Diagnostics.add(mut d: Diagnostics, level: storage.LogLevel, move message: str) {
+    if message == d.last {
+        d.repeats += 1u64
+        return
+    }
+    d.close_repeats()
+    d.last = message.clone()
+    d.lines.push(storage.LogEntry { level, message })
+}
+
+priv fn Diagnostics.close_repeats(mut d: Diagnostics) {
+    if d.repeats > 0u64 {
+        d.lines.push(storage.LogEntry { level: .Info, message: "previous line repeated ${d.repeats} more times" })
+        d.repeats = 0u64
+    }
+}
+
+/// Takes the queued lines, leaving none.
+pub fn Diagnostics.take(mut d: Diagnostics) -> Vec<storage.LogEntry> {
+    std.mem.take(mut d.lines)
+}
+
+/// Queues the closing lines of a normal exit.
+pub fn Diagnostics.finish(mut d: Diagnostics) {
+    d.close_repeats()
+    d.add(.Info, CLOSED_LINE.clone())
+}
+
+/// Queues what an answer says about the services, given the player setup and session before it.
+pub fn Diagnostics.answer(mut d: Diagnostics, answer: ServiceAnswer, setup: music.PlayerSetup, session: music.Session) {
+    let (name, problem) = answer_result(answer)
+    match problem {
+        .Some(p) => d.add(.Warn, "${name} failed: ${problem_text(p)}")
+        .None => if d.debug { d.add(.Info, "${name} answered") }
+    }
+    match answer {
+        .Player(.Setup { setup: next }) => {
+            let text = setup_text(next)
+            if text != setup_text(setup) {
+                d.add(if next is .Failed { .. } { .Error } else { .Info }, "player setup: ${text}")
+            }
+        }
+        .Account(ev) => match ev.outcome {
+            .Ok(next) => {
+                let text = session_text(next)
+                if text != session_text(session) { d.add(.Info, "account: ${text}") }
+            }
+            .Err(_) => {}
+        }
+        _ => {}
+    }
+}
+
+/// A problem in one line: its kind and the service's own short reason.
+pub fn problem_text(p: music.Problem) -> str {
+    match p {
+        .Offline { detail } => "offline (${detail})"
+        .RateLimited { retry_after_ms } => "rate limited, retry in ${retry_after_ms} ms"
+        .NotAllowed { detail } => "not allowed (${detail})"
+        .SessionExpired => "session expired"
+        .NotFound { detail } => "not found (${detail})"
+        .Unexpected { detail } => "unexpected (${detail})"
+    }
+}
+
+priv fn setup_text(setup: music.PlayerSetup) -> str {
+    match setup {
+        .NotInstalled => "not installed"
+        .Downloading { .. } => "downloading"
+        .NeedsKey => "waiting for the API credential"
+        .NeedsPairing { .. } => "waiting for approval in Spotify"
+        .Starting => "starting"
+        .Ready => "ready"
+        .BuildExpired => "build expired"
+        .Failed { problem } => "failed, ${problem_text(problem)}"
+    }
+}
+
+priv fn session_text(session: music.Session) -> str {
+    match session {
+        .NeedsClientId => "no client ID"
+        .SignedOut => "signed out"
+        .SigningIn { .. } => "signing in"
+        .Active { .. } => "signed in"
+        .Expired => "session expired"
+    }
+}
+
+/// Name of a page without what it shows.
+pub fn route_text(route: Route) -> str {
+    match route {
+        .Home => "home"
+        .Library => "library"
+        .Search => "search"
+        .Playlist { .. } => "playlist"
+        .Album { .. } => "album"
+        .LikedSongs => "liked songs"
+        .Artist { .. } => "artist"
+        .Setup => "setup"
+        .Settings => "settings"
+    }
+}
+
+priv fn failure<T>(outcome: Result<T, music.Problem>) -> Option<music.Problem> {
+    match outcome {
+        .Ok(_) => .None
+        .Err(problem) => .Some(problem.clone())
+    }
+}
+
+priv fn answer_result(answer: ServiceAnswer) -> (str, Option<music.Problem>) {
+    match answer {
+        .Catalog(ev) => match ev {
+            .Playlists { outcome, .. } => ("playlists", failure(outcome))
+            .LikedSongs { outcome, .. } => ("liked songs", failure(outcome))
+            .SavedAlbums { outcome, .. } => ("saved albums", failure(outcome))
+            .FollowedArtists { outcome, .. } => ("followed artists", failure(outcome))
+            .RecentlyPlayed { outcome, .. } => ("recently played", failure(outcome))
+            .Playlist { outcome, .. } => ("playlist", failure(outcome))
+            .PlaylistTracks { outcome, .. } => ("playlist songs", failure(outcome))
+            .Album { outcome, .. } => ("album", failure(outcome))
+            .AlbumTracks { outcome, .. } => ("album songs", failure(outcome))
+            .Artist { outcome, .. } => ("artist", failure(outcome))
+            .ArtistAlbums { outcome, .. } => ("artist albums", failure(outcome))
+            .Search { outcome, .. } => ("search", failure(outcome))
+            .TrackSaved { outcome, .. } => ("save song", failure(outcome))
+            .AlbumSaved { outcome, .. } => ("save album", failure(outcome))
+            .ArtistFollowed { outcome, .. } => ("follow artist", failure(outcome))
+            .LibraryContains { outcome, .. } => ("library check", failure(outcome))
+            .PlaylistCreated { outcome, .. } => ("create playlist", failure(outcome))
+            .PlaylistChanged { outcome, .. } => ("change playlist", failure(outcome))
+        }
+        .Account(ev) => ("account", failure(ev.outcome))
+        .Player(ev) => match ev {
+            .Playback { .. } => ("player state", .None)
+            .Queue { .. } => ("player queue", .None)
+            .Setup { .. } => ("player setup", .None)
+            .Command { command, outcome, .. } => ("player ${command}", failure(outcome))
+            .Failed { problem } => ("player", .Some(problem.clone()))
+        }
+        .Settings(ev) => match ev {
+            .Loaded { outcome, .. } => ("load settings", failure(outcome))
+            .Saved { outcome, .. } => ("save settings", failure(outcome))
+        }
+        .LibraryCache(ev) => match ev {
+            .Loaded { outcome, .. } => ("load library cache", failure(outcome))
+            .Stored { outcome, .. } => ("store library cache", failure(outcome))
+            .Cleared { outcome, .. } => ("clear library cache", failure(outcome))
+        }
+        .ArtworkStore(ev) => match ev {
+            .Ready { outcome, .. } => ("cover", failure(outcome))
+            .CacheInfo { outcome, .. } => ("cover cache size", failure(outcome))
+            .Cleared { outcome, .. } => ("clear cover cache", failure(outcome))
+        }
+    }
+}
+
+/// Queues the first lines of a run. A log whose last line is not [[CLOSED_LINE]] comes from a run
+/// that crashed, was ended by Task Manager or lost power.
+pub fn Diagnostics.start(mut d: Diagnostics, live: bool, previous: Option<str>) {
+    if previous is .Some(line) && !line.ends_with(CLOSED_LINE) {
+        d.add(.Error, "the previous run did not close normally")
+    }
+    d.add(.Info, "app started, version ${music.product.VERSION}${if live { "" } else { ", demo" }}${if d.debug { ", debug" } else { "" }}")
+}
+
+/// Writes the queued lines: to the log file in live mode and to the console with `--debug`.
+priv fn flush_diagnostics(mut d: Diagnostics, live: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let lines = d.take()
+    if lines.is_empty() { return }
+    if d.debug {
+        for line in lines {
+            let _ = std.sys.Stdio.write_out("${line.level}: ${storage.redact(line.message)}\n") ?? ()
+        }
+    }
+    if live { storage.Logger.app().write_all(lines) }
+}

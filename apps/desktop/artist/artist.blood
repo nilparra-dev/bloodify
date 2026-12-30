@@ -192,7 +192,7 @@ priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
                 v.row("follow_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
                     let label = if state.followed { desktop.text.artist_unfollow() } else { desktop.text.artist_follow() }
                     let kind: design.ButtonKind = if state.followed { .Secondary } else { .Primary }
-                    design.button(mut v, "follow", label, design.ButtonSpec { kind: kind, size: .Sm, disabled: state.follow_pending }, pal, desktop.Msg.Artist(Msg.ToggleFollow))
+                    design.button(mut v, "follow", label, design.ButtonSpec { kind: kind, disabled: state.follow_pending }, pal, desktop.Msg.Artist(Msg.ToggleFollow))
                 })
             })
         })

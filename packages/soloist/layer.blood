@@ -15,8 +15,9 @@ pub const EVENT_LIMIT: u64 = 256u64
 /// Pending worker jobs before the layer refuses work as busy.
 pub const JOB_LIMIT: u64 = 256u64
 
-/// Largest accepted download body and extracted executable.
-pub const MAX_SOLOIST_BYTES: u64 = 128u64 * 1024u64 * 1024u64
+/// Largest accepted download body and extracted executable. `Archives.Zip` refuses a request above
+/// its own 64 MiB entry limit, so a larger value here makes every install fail.
+pub const MAX_SOLOIST_BYTES: u64 = 64u64 * 1024u64 * 1024u64
 
 /// Soloist's `-z` cache bound in MB. Matches `Preferences.cache_limit_mb`'s default.
 pub const CACHE_SIZE_MB: str = "512"
@@ -105,6 +106,8 @@ pub enum HostCall {
     Extract { archive_path: str, entry_name: str, max_bytes: u64 }
     VerifyAuthenticode { path: str }
     RandomBytes { count: u64 }
+    Announce { pid: u32 }
+    StopAnnouncing
 }
 
 /// The result of one [[HostCall]]. Variants match the call the worker made.
@@ -115,6 +118,7 @@ pub enum HostReply {
     Extracted { outcome: Result<Vec<u8>, music.Problem> }
     Signature { outcome: Result<music.AuthenticodeStatus, music.Problem> }
     Random { outcome: Result<Vec<u8>, music.Problem> }
+    Announced { outcome: Result<bool, music.Problem> }
     Done
 }
 
@@ -263,7 +267,7 @@ pub fn release_host_call(move call: HostCall) {
     match call {
         .HttpSend { request: _, sink } => std.sync.Sink.release(move sink),
         .ProcessStart { spec: _, sink } => std.sync.Sink.release(move sink),
-        .HttpCancel { .. } | .ProcessWriteStdin { .. } | .ProcessCloseStdin { .. } | .ProcessStop { .. } | .Extract { .. } | .VerifyAuthenticode { .. } | .RandomBytes { .. } => {}
+        .HttpCancel { .. } | .ProcessWriteStdin { .. } | .ProcessCloseStdin { .. } | .ProcessStop { .. } | .Extract { .. } | .VerifyAuthenticode { .. } | .RandomBytes { .. } | .Announce { .. } | .StopAnnouncing => {}
     }
 }
 
@@ -333,6 +337,14 @@ pub fn execute_host_call(move call: HostCall) -> HostReply
         .RandomBytes { count } => {
             let outcome = music.Hashing.random_bytes(count)
             .Random { outcome }
+        },
+        .Announce { pid } => {
+            let outcome = music.Desktop.announce_player(pid)
+            .Announced { outcome }
+        },
+        .StopAnnouncing => {
+            music.Desktop.stop_announcing()
+            .Done
         }
     }
 }

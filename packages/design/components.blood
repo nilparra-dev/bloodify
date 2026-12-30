@@ -114,11 +114,11 @@ priv fn surface<Msg>(mut v: ui.View<Msg>, pal: Palette, kind: ButtonKind, id: ui
             let base = ui.Color.over_srgb(pal.accent, black, hover + (PRESSED_ALPHA - hover) * held)
             Surface {
                 fill: base
-                sheen: .Some(ui.Gradient { from: ui.Color.over_srgb(base, white, SHEEN_ALPHA), to: base, vertical: true })
+                sheen: .Some(ui.Gradient { from: ui.Color.over_srgb(base, white, SHEEN_ALPHA), to: ui.Color.over_srgb(base, black, SHADE_ALPHA), vertical: true })
                 ink: white
                 hover: base
                 pressed: base
-                border: ui.Color.over_srgb(base, white, SHEEN_ALPHA)
+                border: ui.Color.over_srgb(base, white, ACCENT_EDGE_ALPHA)
                 shadow: pal.shadow
             }
         }
@@ -329,7 +329,7 @@ priv fn paint_switch_track<Msg>(mut v: ui.View<Msg>, checked: bool, press: f32, 
     let fill = ui.Color.over_srgb(pal.track, pal.accent, t)
     let track_st = v.style(ui.Style {
         corners: .Capsule
-        gradient: .Some(ui.Gradient { from: fill, to: ui.Color.over_srgb(fill, on_accent(), SHEEN_ALPHA * 0.5), vertical: true })
+        gradient: .Some(ui.Gradient { from: fill, to: ui.Color.over_srgb(fill, on_accent(), SHEEN_ALPHA * 0.75), vertical: true })
         border_w: pal.hair
         border: .Some(ui.Color.over_srgb(pal.border_strong, pal.accent, t))
         focus_for

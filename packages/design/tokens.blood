@@ -403,8 +403,11 @@ pub const PRESSED_ALPHA: f32 = 0.22
 /// How far a hover or press shifts a raised button towards the text ink.
 pub const RAISED_HOVER: f32 = 0.05
 pub const RAISED_PRESSED: f32 = 0.11
-/// Light at the top edge of an accent surface, fading to nothing at the bottom.
-pub const SHEEN_ALPHA: f32 = 0.16
+/// An accent surface runs from this much white at the top to this much black at the bottom, with
+/// the plain accent halfway, behind the label. Its edge is a little lighter than its middle.
+pub const SHEEN_ALPHA: f32 = 0.11
+pub const SHADE_ALPHA: f32 = 0.16
+pub const ACCENT_EDGE_ALPHA: f32 = 0.14
 
 /// Button heights and horizontal padding by size.
 pub const BUTTON_H_XS: f32 = 24.0 * TEXT_SCALE

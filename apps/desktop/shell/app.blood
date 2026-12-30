@@ -62,6 +62,8 @@ pub struct App {
     pub setup: desktop.setup.State
     pub settings: desktop.settings.State
     pub updates: desktop.updates.State
+    /// Lines for the log, written by the launcher after each turn.
+    pub diagnostics: Diagnostics
 }
 
 /// Builds the initial state for `--demo` and headless tests and starts the window-wide
@@ -120,6 +122,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         setup: desktop.setup.State.new()
         settings: desktop.settings.State.new()
         updates: desktop.updates.State.new()
+        diagnostics: Diagnostics {}
     }
     let owner = app.background.shell_owner
     // the cache and preferences are what the first frame needs. In demo mode the player answers
@@ -403,6 +406,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             }
         }
         .Resumed => {
+            s.diagnostics.add(.Info, "the clock jumped, probably after sleep; asking every service again")
             resume_sync(mut s, mut cmds)
         }
         .OpenPalette => {
@@ -698,6 +702,7 @@ priv fn notify_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 
 priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    s.diagnostics.add(.Info, "page: ${route_text(s.nav.current)}")
     let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let route = s.nav.current.clone()
     let entered = PageMsg.Entered { owner: ctx.owner, route }
@@ -739,7 +744,8 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
     let queue_side = s.queue.open && queue_beside(s.window_w)
     // Pages size their columns from the window width, so take off what the queue uses.
     let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h, logo: s.logo }
-    let notice = current_notice(s)
+    // The guide explains the same problems itself, so a banner there repeats it and moves the page.
+    let notice: Option<NoticeKind> = if s.nav.current is .Setup { .None } else { current_notice(s) }
     let root_style = v.style(ui.Style { bg: .Some(pal.backdrop) })
     let panel_style = v.style(ui.Style { bg: .Some(pal.panel), border_w: pal.hair, border: .Some(pal.border), radius: design.RADIUS_XL, clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
@@ -1042,10 +1048,19 @@ pub fn FrameLog.finish(mut log: FrameLog) needs { std.sys.Stdio } {
     log.samples.clear()
 }
 
-/// Runs the desktop window until it closes or quits, without `--timings`.
+/// What the command line asks for besides the mode.
+@derive(Copy, Eq, Show)
+pub struct LaunchOptions {
+    /// `--timings`: print startup steps and slow frames.
+    pub timings: bool = false
+    /// `--debug`: log successful answers too and print the log to the console.
+    pub debug: bool = false
+}
+
+/// Runs the desktop window until it closes or quits, without command line options.
 pub fn launch(live: bool) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
-    launch_with_timings(live, false, std.perf.now_ns())
+    launch_with(live, LaunchOptions {}, std.perf.now_ns())
 }
 
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
@@ -1065,8 +1080,9 @@ pub fn launch(live: bool) -> u8
 ///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
 ///    uploads wait until the window is visible again. While visible, geometry is read on the
 ///    first turn, on resize, on the geometry timer and on pump ticks.
-pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
+pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
+    let timings = options.timings
     let claimed = false
     if live {
         match music.Desktop.claim_single_instance(music.product.NAME) {
@@ -1084,6 +1100,9 @@ pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
     if timings { print_timing("fonts", elapsed_ms(fonts_started, std.perf.now_ns())) }
     let state_started = std.perf.now_ns()
     let state = if live { App.new_live() } else { App.new() }
+    state.diagnostics.debug = options.debug
+    state.diagnostics.start(live, if live { storage.Logger.app().last_line() } else { .None })
+    flush_diagnostics(mut state.diagnostics, live)
     let tray_ch = std.sync.Channel.new<music.DesktopEvent>(TRAY_EVENT_QUEUE)
     defer std.sync.Channel.release(move tray_ch)
     let tray_generation: u64 = 0u64
@@ -1291,9 +1310,12 @@ pub fn launch_with_timings(live: bool, timings: bool, started_ns: u64) -> u8
             )
         }
         last_wall_ns = now_wall_ns
+        flush_diagnostics(mut state.diagnostics, live)
     }
 
     timing.finish()
+    state.diagnostics.finish()
+    flush_diagnostics(mut state.diagnostics, live)
     if state.placement.visible && observe_window(runner) is .Some(geometry) {
         if !geometry_matches_prefs(state.preferences, geometry) {
             state.preferences.window_x = geometry.x

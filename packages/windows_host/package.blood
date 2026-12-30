@@ -43,6 +43,10 @@ Package {
             "wh_proc_release",
             "wh_desktop_system_prefers_dark",
             "wh_desktop_open_url",
+            "wh_desktop_open_spotify",
+            "wh_desktop_spotify_installed",
+            "wh_announce_start",
+            "wh_announce_stop",
             "wh_desktop_set_clipboard",
             "wh_desktop_set_startup",
             "wh_desktop_verify_authenticode",
@@ -66,7 +70,8 @@ Package {
                 "c/wh_http.c",
                 "c/wh_process.c",
                 "c/wh_desktop.c",
-                "c/wh_media.c"
+                "c/wh_media.c",
+                "c/wh_announce.c"
             ]
             include_dirs: ["c"]
             c_flags: [
@@ -84,6 +89,9 @@ Package {
             ]
             libs: [
                 "winhttp",
+                "ws2_32",
+                "iphlpapi",
+                "dnsapi",
                 "bcrypt",
                 "crypt32",
                 "wintrust",

@@ -86,7 +86,10 @@ and loopback HTTP.
   the archive (absolute paths, drive colons, backslashes, `.`/`..` segments, NUL) are refused;
   the selected entry must be a regular file (Unix symlink/device modes and DOS directory flags
   are refused).
-- **Desktop.** `open_url` accepts `https://` only and calls `ShellExecuteW`. `system_prefers_dark`
+- **Desktop.** `open_url` accepts `https://` only and calls `ShellExecuteW`. `open_spotify` opens the
+  fixed `spotify:` link and answers `NotFound` when no app registered it. `announce_player` finds the
+  port a process serves to the network and registers `_spotify-connect._tcp` with Windows DNS-SD
+  under the computer's name, only on PCs with more than eight IPv4 addresses. `system_prefers_dark`
   reads `AppsUseLightTheme`. `verify_authenticode` uses `WinVerifyTrust` with no UI and full
   chain revocation (`Valid`, `Unsigned`, `Invalid`; a missing file is `NotFound`) and never
   executes the file. `set_clipboard` writes `CF_UNICODETEXT`; `set_start_with_windows` writes or

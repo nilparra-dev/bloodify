@@ -9,7 +9,7 @@
 - In the player bar, shuffle and repeat sit beside play, the elapsed and total times sit at each end of the seek bar, and volume is at the right edge. The device name shows only when music plays somewhere other than Bloodify.
 - Song lists put the number before the cover, keep every row the same height and start on the same line as the page title. Album pages leave out the repeated cover.
 - Your Library fits its filter, tabs and sorting in two lines. Settings puts each button beside the text it belongs to.
-- Buttons have a hairline edge, a short shadow and, on the red ones, light at the top. They sink when pressed and spring back. Grey buttons have a clearer edge and change colour again while held, red ones darken, larger buttons have more room around the text, and disabled ones look disabled in the dark theme. Switches and the selected tab slide, slider thumbs grow while held, and dialogs and the command palette rise into place.
+- Buttons have a hairline edge, a short shadow and, on the red ones, light at the top. They sink when pressed and spring back. Grey buttons have a clearer edge and change colour again while held, red ones run from a lighter top to a darker bottom and darken, buttons with text beside each other are the same height, larger buttons have more room around the text, and disabled ones look disabled in the dark theme. Switches and the selected tab slide, slider thumbs grow while held, and dialogs and the command palette rise into place.
 - Settings groups its options in cards with icons. Every page has a header with a line under it.
 - Tabs and the theme setting share one selector: a light track with the choice on a dark plate, sized to its labels.
 - Search fields are a filled box with a magnifier and no edge until you type in them. A button or `Esc` empties them.
@@ -20,8 +20,18 @@
 - Bloodify has a new logo: a bone-coloured B with blood running down it. It is the app icon, and it shows on the welcome screen and in Settings.
 - The icon beside the clock is Bloodify's own instead of the Windows default.
 
+- You can approve the player from a phone, so Spotify does not have to be installed on it. Before, phones could not find PCs with many network adapters, such as those of VPNs and virtual machines.
+- Bloodify keeps a log of failures and their reasons in `%LOCALAPPDATA%\Bloodify\bloodify.log`. It never names songs, playlists, searches or accounts.
+
 ### Fixed
 
+- Soloist installs. Every install stopped after the download, because the app asked for a larger file limit than its own unzip step accepts.
+- Pasting a client ID no longer opens the browser by itself. Sign-in starts when you select **Sign in with Spotify**.
+- If Soloist does not start, the guide lets you paste a different API key. Before, a mistyped key left you stuck.
+- The setup guide tells a failed install from a rejected key and shows the reason.
+- The last setup step uses Spotify on this PC, with a button that opens it and a picture of the icon to click. Before, it gave steps for a phone that did not match what Spotify shows.
+- The last setup step no longer shows "Something went wrong" on arrival or stays on "Starting Soloist".
+- Setup steps stay still in windows at least 700 points tall instead of moving under the touchpad.
 - Inter and OpenMono now load wherever the app is started from. Before, they loaded only from the repository folder, and an installed copy fell back to Segoe UI and Consolas.
 - The update helper receives the path of the running app instead of an empty one.
 - Clicking a button, slider or field no longer draws a blue or white outline around it. The outline shows only when moving with Tab.

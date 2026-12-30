@@ -9,6 +9,9 @@ const COLUMN_W: f32 = 560.0
 /// Progress indicator segments: connect account, turn on playback, choose device.
 const STEP_COUNT: u64 = 3u64
 
+/// Every step fits without scrolling from this window height up. Below it the page scrolls.
+pub const STATIC_MIN_H: f32 = 700.0
+
 /// Where the page is while it loads preferences, session and player setup.
 @derive(Eq, Show)
 pub enum Phase {
@@ -66,7 +69,12 @@ pub struct State {
     pub key_input: str
     pub key_missing: bool
     pub player_notice: Option<music.Problem>
-    pub pairing_help: bool
+    /// The last failure came from downloading or installing Soloist, before any key was used.
+    pub install_failed: bool
+    /// The pairing step shows the phone's instructions instead of this PC's.
+    pub pairing_phone: bool
+    /// Why Spotify did not open on this PC from the pairing step.
+    pub spotify_problem: Option<music.Problem>
     pub navigating: bool
     pub save_request: Option<music.RequestId>
     pub save_error: Option<music.Problem>
@@ -84,8 +92,6 @@ pub enum Msg {
     CopyRedirect
     ClientIdChanged(str)
     SubmitClientId
-    TryAgainSignIn
-    ChangeClientId
     UseOwnRegistration
     UseSharedClientId
     OpenSignInPage
@@ -95,8 +101,8 @@ pub enum Msg {
     OpenKeyPage
     RetryPlayer
     InstallPlayer
-    ShowPairingHelp
-    RetryPairing
+    OpenSpotify
+    PairWithPhone(bool)
     NotNow
     OpenLibrary
     SetUpAgain
@@ -123,7 +129,9 @@ pub fn State.new() -> State {
         key_input: ""
         key_missing: false
         player_notice: .None
-        pairing_help: false
+        install_failed: false
+        pairing_phone: false
+        spotify_problem: .None
         navigating: false
         save_request: .None
         save_error: .None
@@ -164,10 +172,10 @@ priv fn focus_key(state: State) -> Option<ui.Id> {
             },
             .Pairing => match state.player {
                 .NeedsPairing { .. } => {
-                    if state.pairing_help {
-                        .Some(col.child("pairing_card").child("pairing_help").child("help_actions").child("retry"))
+                    if state.pairing_phone {
+                        .Some(col.child("pairing_card").child("actions").child("switch"))
                     } else {
-                        .Some(col.child("pairing_card").child("actions").child("dont_see"))
+                        .Some(col.child("pairing_card").child("step_open").child("open_spotify"))
                     }
                 }
                 _ => .None,
@@ -258,18 +266,10 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             }
         }
         .ClientIdChanged(text) => {
-            requests += on_client_changed(mut state, owner, move text)
+            on_client_changed(mut state, move text)
         }
         .SubmitClientId => {
             requests += on_submit_client(mut state, owner)
-        }
-        .TryAgainSignIn => {
-            requests += on_try_again_sign_in(mut state, owner)
-        }
-        .ChangeClientId => {
-            if state.step is .Account {
-                state.account_notice = .None
-            }
         }
         .UseOwnRegistration => {
             if state.step is .Account && !is_signing_in(state) {
@@ -330,13 +330,19 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .InstallPlayer => {
             requests += on_install_player(mut state, owner)
         }
-        .ShowPairingHelp => {
-            if state.step is .Pairing {
-                state.pairing_help = true
+        .OpenSpotify => {
+            if state.active && state.step is .Pairing {
+                state.spotify_problem = match music.Desktop.open_spotify() {
+                    .Ok(()) => .None
+                    .Err(problem) => .Some(problem)
+                }
             }
         }
-        .RetryPairing => {
-            requests += on_retry_pairing(mut state, owner)
+        .PairWithPhone(phone) => {
+            if state.step is .Pairing {
+                state.pairing_phone = phone
+                state.spotify_problem = .None
+            }
         }
         .NotNow => {
             if state.active {
@@ -358,7 +364,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 state.key_input = ""
                 state.key_missing = false
                 state.player_notice = .None
-                state.pairing_help = false
+                state.pairing_phone = false
                 state.navigating = false
                 state.save_error = .None
                 state.save_request = .None
@@ -406,7 +412,8 @@ priv fn reset_state(mut state: State) {
     state.key_input = ""
     state.key_missing = false
     state.player_notice = .None
-    state.pairing_help = false
+    state.install_failed = false
+    state.pairing_phone = false
     state.navigating = false
     state.save_request = .None
     state.save_error = .None
@@ -443,7 +450,7 @@ priv fn ensure_install(mut state: State, owner: music.OwnerId) -> u64 needs { mu
 // --- Receiving answers ---
 
 priv fn receive_answer(mut state: State, move answer: desktop.shell.ServiceAnswer, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Account, music.Player, music.Settings } {
+    needs { music.Account, music.Player, music.Settings, music.Desktop } {
     if !state.active { return 0u64 }
     match answer {
         .Settings(ev) => receive_settings(mut state, move ev, owner, mut cmds),
@@ -503,7 +510,7 @@ priv fn receive_settings(mut state: State, move ev: music.SettingsEvent, owner: 
 }
 
 priv fn receive_account(mut state: State, move ev: music.AccountEvent, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match ev.request {
         .Some(request) => if request.owner != owner || request.owner != state.owner { return 0u64 }
         .None => {}
@@ -535,7 +542,7 @@ priv fn receive_account(mut state: State, move ev: music.AccountEvent, owner: mu
 }
 
 priv fn apply_session(mut state: State, move session: music.Session, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match session {
         .SigningIn { .. } => {
             state.session = session
@@ -586,9 +593,10 @@ priv fn apply_session(mut state: State, move session: music.Session, owner: musi
 }
 
 priv fn receive_player(mut state: State, move ev: music.PlayerEvent, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match move ev {
         .Setup { setup } => {
+            state.install_failed = setup is .Failed { .. } && (state.player is .Downloading { .. } || state.install_failed)
             state.player = setup
             state.loaded_player = true
             state.player_notice = .None
@@ -615,6 +623,7 @@ priv fn receive_player(mut state: State, move ev: music.PlayerEvent, owner: musi
                         let busy = state.player is .Starting || state.player is .Downloading { .. }
                         let activation = command is .Activate
                         if busy && !activation {
+                            state.install_failed = state.player is .Downloading { .. }
                             state.player = .Failed { problem }
                         }
                     }
@@ -632,7 +641,7 @@ priv fn receive_player(mut state: State, move ev: music.PlayerEvent, owner: musi
 }
 
 priv fn finish_loading(mut state: State, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let _ = cmds
     if !(state.phase is .Loading) { return 0u64 }
     if !(state.loaded_prefs && state.loaded_session && state.loaded_player) { return 0u64 }
@@ -641,7 +650,7 @@ priv fn finish_loading(mut state: State, owner: music.OwnerId, mut cmds: ui.Cmds
 }
 
 priv fn choose_resume_step(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     if state.session is .Active { .. } {
         match state.player {
             .Ready => {
@@ -680,7 +689,7 @@ priv fn choose_resume_step(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn after_account_connected(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     match state.player {
         .Ready => complete_setup(mut state, owner),
         .NeedsPairing { .. } => enter_pairing(mut state, owner),
@@ -689,7 +698,7 @@ priv fn after_account_connected(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn sync_player_step(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     if state.navigating { return 0u64 }
     match state.player {
         .Ready => {
@@ -724,11 +733,11 @@ priv fn sync_player_step(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn enter_player(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let requests: u64 = 0u64
     if !(state.step is .Player) {
         state.step = .Player
-        state.pairing_help = false
+        state.pairing_phone = false
         if !(state.prefs.setup_step is .Player) {
             state.prefs.setup_step = .Player
             requests += save_prefs(mut state, owner)
@@ -743,18 +752,17 @@ priv fn enter_player(mut state: State, owner: music.OwnerId) -> u64
 }
 
 priv fn enter_pairing(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Player, music.Settings } {
+    needs { music.Player, music.Settings, music.Desktop } {
     let requests: u64 = 0u64
     if !(state.step is .Pairing) {
         state.step = .Pairing
-        state.pairing_help = false
+        // Nobody has to install Spotify on the PC for this: the phone does the same job.
+        state.pairing_phone = !music.Desktop.spotify_installed()
         state.player_notice = .None
         if !(state.prefs.setup_step is .Pairing) {
             state.prefs.setup_step = .Pairing
             requests += save_prefs(mut state, owner)
         }
-        let _ = music.Player.activate(owner)
-        requests += 1u64
     }
     requests
 }
@@ -762,7 +770,7 @@ priv fn enter_pairing(mut state: State, owner: music.OwnerId) -> u64
 priv fn complete_setup(mut state: State, owner: music.OwnerId) -> u64
     needs { music.Settings } {
     state.step = .Done
-    state.pairing_help = false
+    state.pairing_phone = false
     state.save_error = .None
     state.prefs.setup_done = true
     state.prefs.setup_step = .Done
@@ -772,20 +780,15 @@ priv fn complete_setup(mut state: State, owner: music.OwnerId) -> u64
 
 // --- Account actions ---
 
-priv fn on_client_changed(mut state: State, owner: music.OwnerId, move text: str) -> u64
-    needs { music.Account, music.Settings } {
-    if !state.active || !(state.step is .Account) || is_signing_in(state) { return 0u64 }
+/// Keeps what was typed. Sign-in opens the browser, so only the button or Enter starts it.
+priv fn on_client_changed(mut state: State, move text: str) {
+    if !state.active || !(state.step is .Account) || is_signing_in(state) { return }
     let trimmed = text.trim()
     state.client_input = text.clone()
     state.account_notice = .None
-    if trimmed.len() == 0u64 { return 0u64 }
-    if music.valid_client_id(trimmed) {
-        return start_sign_in(mut state, owner, trimmed)
-    }
-    if looks_like_client_error(trimmed) {
+    if trimmed.len() > 0u64 && !music.valid_client_id(trimmed) && looks_like_client_error(trimmed) {
         state.account_notice = .Some(.Format)
     }
-    0u64
 }
 
 priv fn looks_like_client_error(s: str) -> bool {
@@ -815,27 +818,6 @@ priv fn on_submit_client(mut state: State, owner: music.OwnerId) -> u64
     start_sign_in(mut state, owner, trimmed)
 }
 
-priv fn on_try_again_sign_in(mut state: State, owner: music.OwnerId) -> u64
-    needs { music.Account, music.Settings } {
-    if !state.active || state.step != .Account || is_signing_in(state) { return 0u64 }
-    let trimmed = state.client_input.trim().clone()
-    if trimmed.len() == 0u64 || !music.valid_client_id(trimmed) {
-        let saved = state.prefs.client_id.trim().clone()
-        if music.valid_client_id(saved) {
-            trimmed = saved
-        }
-    }
-    if trimmed.len() == 0u64 {
-        state.account_notice = .Some(.Missing)
-        return 0u64
-    }
-    if !music.valid_client_id(trimmed) {
-        state.account_notice = .Some(.Format)
-        return 0u64
-    }
-    start_sign_in(mut state, owner, trimmed)
-}
-
 priv fn start_sign_in(mut state: State, owner: music.OwnerId, id: str) -> u64
     needs { music.Account, music.Settings } {
     state.signing_pending = true
@@ -854,7 +836,10 @@ priv fn start_sign_in(mut state: State, owner: music.OwnerId, id: str) -> u64
 
 priv fn on_submit_key(mut state: State, owner: music.OwnerId) -> u64 needs { music.Player } {
     if !state.active || !(state.step is .Player) { return 0u64 }
-    if !(state.player is .NeedsKey) { return 0u64 }
+    // Soloist saves any key and only rejects a wrong one when it starts, so a failed start takes
+    // a new key too.
+    let takes_key = state.player is .NeedsKey || (state.player is .Failed { .. } && !state.install_failed)
+    if !takes_key { return 0u64 }
     let trimmed = state.key_input.trim().clone()
     if trimmed.len() == 0u64 {
         state.key_missing = true
@@ -888,21 +873,10 @@ priv fn on_install_player(mut state: State, owner: music.OwnerId) -> u64 needs {
     1u64
 }
 
-priv fn on_retry_pairing(mut state: State, owner: music.OwnerId) -> u64 needs { music.Player } {
-    if !state.active || !(state.step is .Pairing) { return 0u64 }
-    if !(state.player is .NeedsPairing { .. }) { return 0u64 }
-    state.pairing_help = false
-    state.player_notice = .None
-    state.player = .Starting
-    let _ = music.Player.retry(owner)
-    1u64
-}
-
 // --- Drawing ---
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = screen
     let title_style = desktop.shell.title_style(mut v, pal)
     v.col("setup", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
@@ -920,7 +894,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 }
                 design.error_state(mut v, "setup_failed", spec, pal, .Some(desktop.Msg.Setup(Msg.Reload)))
             }
-            .Ready => draw_ready(state, pal, screen.logo, mut v),
+            .Ready => draw_ready(state, pal, screen, mut v),
         }
     }
 }
@@ -935,24 +909,32 @@ priv fn draw_loading(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     })
 }
 
-priv fn draw_ready(state: State, pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
-    design.scroll_area(mut v, "setup_scroll", 0.0, |mut v| {
-        v.row("setup_center", ui.Box {
-            w: .Fill
-            h: .Hug
-            justify: .Center
-            pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: design.SPACE_8 }
-        }, |mut v| {
-            v.col("setup_column", ui.Box { w: .Fill, max_w: COLUMN_W, h: .Hug, gap: design.SPACE_4 }, |mut v| {
-                draw_step_progress(state.step, pal, mut v)
-                match state.step {
-                    .Intro => draw_intro(pal, logo, mut v),
-                    .Account => draw_account(state, pal, mut v),
-                    .Player => draw_player(state, pal, mut v),
-                    .Pairing => draw_pairing(state, pal, mut v),
-                    .Done => draw_done(state, pal, mut v),
-                }
-            })
+/// A scroll area bounces under a touchpad even when everything fits, so the step only sits in one
+/// when the window is too short to show it whole.
+priv fn draw_ready(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    if screen.win_h >= STATIC_MIN_H {
+        v.col("setup_scroll", ui.Box { w: .Fill, h: .Fill }, |mut v| { draw_step(state, pal, screen.logo, mut v) })
+    } else {
+        design.scroll_area(mut v, "setup_scroll", 0.0, |mut v| { draw_step(state, pal, screen.logo, mut v) })
+    }
+}
+
+priv fn draw_step(state: State, pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
+    v.row("setup_center", ui.Box {
+        w: .Fill
+        h: .Hug
+        justify: .Center
+        pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: design.SPACE_4 }
+    }, |mut v| {
+        v.col("setup_column", ui.Box { w: .Fill, max_w: COLUMN_W, h: .Hug, gap: design.SPACE_4 }, |mut v| {
+            draw_step_progress(state.step, pal, mut v)
+            match state.step {
+                .Intro => draw_intro(pal, logo, mut v),
+                .Account => draw_account(state, pal, mut v),
+                .Player => draw_player(state, pal, mut v),
+                .Pairing => draw_pairing(state, pal, mut v),
+                .Done => draw_done(state, pal, mut v),
+            }
         })
     })
 }
@@ -1067,7 +1049,7 @@ priv fn draw_progress_bar(mut v: ui.View<desktop.Msg>, key: str, frac: f32, pal:
 
 priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "intro_card", pal, |mut v| {
-        design.logo(mut v, "logo", design.LOGO_LG, logo, pal)
+        design.logo(mut v, "logo", design.LOGO_SM, logo, pal)
         draw_title(mut v, "title", desktop.text.setup_intro_title(), pal)
         draw_body(mut v, "intro", desktop.text.setup_intro_body(), pal)
         draw_small(mut v, "needs_label", desktop.text.setup_intro_needs_label(), pal)
@@ -1077,7 +1059,7 @@ priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View
             draw_need(mut v, "app", desktop.text.setup_intro_need_app(), pal)
         })
         v.row("actions", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-            design.button(mut v, "start", desktop.text.setup_intro_continue(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.ContinueIntro))
+            design.button(mut v, "start", desktop.text.setup_intro_continue(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.ContinueIntro))
         })
     })
 }
@@ -1113,43 +1095,47 @@ priv fn draw_account_waiting(state: State, pal: design.Palette, mut v: ui.View<d
 
 priv fn draw_account_form(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "account_card", pal, |mut v| {
-        if state.path is .OwnRegistration {
-            draw_title(mut v, "title", desktop.text.setup_account_title(), pal)
-            draw_body(mut v, "intro", desktop.text.setup_account_intro(), pal)
+        let own = state.path is .OwnRegistration
+        let title = if own { desktop.text.setup_account_title() } else { desktop.text.setup_account_shared_title() }
+        let intro = if own { desktop.text.setup_account_intro() } else { desktop.text.setup_account_shared_intro() }
+        draw_title(mut v, "title", title, pal)
+        // A problem takes the introduction's place, so the form keeps its size.
+        if has_account_banner(state) {
+            draw_account_notice(state, pal, mut v)
         } else {
-            draw_title(mut v, "title", desktop.text.setup_account_shared_title(), pal)
-            draw_body(mut v, "intro", desktop.text.setup_account_shared_intro(), pal)
+            draw_body(mut v, "intro", intro, pal)
         }
-        draw_account_notice(state, pal, mut v)
-        if state.path is .OwnRegistration {
-            draw_body(mut v, "dashboard_step", desktop.text.setup_account_dashboard_step(), pal)
-            v.row("dashboard_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-                design.button(mut v, "dashboard", desktop.text.setup_account_open_dashboard(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.OpenDashboard))
-            })
-            draw_body(mut v, "redirect_step", desktop.text.setup_account_redirect_step(), pal)
-            draw_redirect_row(pal, mut v)
+        if own {
+            draw_step_action(mut v, "dashboard_step", desktop.text.setup_account_dashboard_step(), "dashboard", desktop.text.setup_account_open_dashboard(), .Secondary, pal, desktop.Msg.Setup(Msg.OpenDashboard))
             if state.clipboard_error {
                 draw_field_error(mut v, "copy_error", desktop.text.setup_account_copy_failed(), pal)
-            } else if state.copied {
-                draw_small(mut v, "copied", desktop.text.setup_account_copied(), pal)
+            } else {
+                draw_body(mut v, "redirect_step", desktop.text.setup_account_redirect_step(), pal)
             }
-            draw_small(mut v, "redirect_hint", desktop.text.setup_account_redirect_hint(), pal)
+            draw_redirect_row(state.copied, pal, mut v)
             draw_body(mut v, "client_step", desktop.text.setup_account_client_step(), pal)
         }
         draw_client_field(state, pal, mut v)
-        draw_small(mut v, "client_hint", desktop.text.setup_account_client_hint(), pal)
         v.row("account_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            design.button(mut v, "sign_in", desktop.text.setup_account_sign_in(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.SubmitClientId))
-            if state.path is .OwnRegistration {
-                design.button(mut v, "shared", desktop.text.setup_account_shared_link(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.UseSharedClientId))
+            design.button(mut v, "sign_in", desktop.text.setup_account_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitClientId))
+            if own {
+                design.button(mut v, "shared", desktop.text.setup_account_shared_link(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseSharedClientId))
             } else {
-                design.button(mut v, "own", desktop.text.setup_account_own_registration(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.UseOwnRegistration))
+                design.button(mut v, "own", desktop.text.setup_account_own_registration(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseOwnRegistration))
             }
         })
     })
 }
 
-priv fn draw_redirect_row(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+/// A numbered instruction with the button that carries it out on the same line.
+priv fn draw_step_action(mut v: ui.View<desktop.Msg>, key: str, text: str, button_key: str, label: str, kind: design.ButtonKind, pal: design.Palette, move msg: desktop.Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
+        draw_body(mut v, "text", text, pal)
+        design.button(mut v, button_key, label, design.ButtonSpec { kind }, pal, move msg)
+    })
+}
+
+priv fn draw_redirect_row(copied: bool, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let box_st = v.style(ui.Style {
         bg: .Some(pal.panel)
         border_w: pal.hair
@@ -1158,12 +1144,13 @@ priv fn draw_redirect_row(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
         pad: ui.Insets.xy(design.SPACE_3, 0.0)
     })
     let url_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text) })
-    let copy_icon: Option<design.Icon> = .Some(.Copy)
+    let copy_icon: Option<design.Icon> = .Some(if copied { .Check } else { .Copy })
+    let copy_label = if copied { desktop.text.setup_account_copied() } else { desktop.text.setup_account_copy() }
     v.row("redirect_row", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, align: .Center }, |mut v| {
         v.row("address", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, style: box_st }, |mut v| {
             v.text_box("url", music.product.OAUTH_REDIRECT_URI, .Fill, .Hug, url_st)
         })
-        design.button(mut v, "copy", desktop.text.setup_account_copy(), design.ButtonSpec { kind: .Secondary, size: .Md, icon: copy_icon }, pal, desktop.Msg.Setup(Msg.CopyRedirect))
+        design.button(mut v, "copy", copy_label, design.ButtonSpec { kind: .Secondary, icon: copy_icon }, pal, desktop.Msg.Setup(Msg.CopyRedirect))
     })
 }
 
@@ -1174,7 +1161,10 @@ priv fn draw_client_field(state: State, pal: design.Palette, mut v: ui.View<desk
         match state.account_notice {
             .Some(.Missing) => draw_field_error(mut v, "client_missing", desktop.text.setup_account_client_missing(), pal)
             .Some(.Format) => draw_field_error(mut v, "client_format", desktop.text.setup_account_client_format(), pal)
-            _ => {}
+            _ => {
+                let ready = music.valid_client_id(state.client_input.trim())
+                draw_small(mut v, "client_hint", if ready { desktop.text.setup_account_client_ready() } else { desktop.text.setup_account_client_hint() }, pal)
+            }
         }
     })
 }
@@ -1202,50 +1192,23 @@ priv fn account_problem_text(problem: music.Problem, path: AccountPath) -> str {
     }
 }
 
-priv fn draw_account_notice(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+/// True when the account step shows a banner. Missing and Format sit under the field instead.
+priv fn has_account_banner(state: State) -> bool {
     match state.account_notice {
-        .None => {}
-        .Some(.Missing) => {}
-        .Some(.Format) => {}
-        .Some(.Cancelled) => {
-            v.col("notice_cancelled", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                draw_banner(mut v, "banner", desktop.text.setup_account_cancelled(), pal)
-                v.row("notice_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, desktop.Msg.Setup(Msg.TryAgainSignIn))
-                })
-            })
-        }
-        .Some(.Expired) => {
-            v.col("notice_expired", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                draw_banner(mut v, "banner", desktop.text.setup_account_expired(), pal)
-                v.row("notice_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, desktop.Msg.Setup(Msg.TryAgainSignIn))
-                })
-            })
-        }
-        .Some(.OpenFailed) => {
-            draw_banner(mut v, "notice_open", desktop.text.setup_account_open_failed(), pal)
-        }
-        .Some(.Problem { problem }) => {
-            let text = account_problem_text(problem, state.path)
-            v.col("notice_problem", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                draw_banner(mut v, "banner", text, pal)
-                v.row("notice_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, align: .Center }, |mut v| {
-                    if problem is .NotAllowed { .. } {
-                        if state.path is .SharedClientId {
-                            design.button(mut v, "own", desktop.text.setup_account_own_registration(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, desktop.Msg.Setup(Msg.UseOwnRegistration))
-                        } else {
-                            design.button(mut v, "shared", desktop.text.setup_account_shared_link(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, desktop.Msg.Setup(Msg.UseSharedClientId))
-                        }
-                        design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Setup(Msg.TryAgainSignIn))
-                    } else {
-                        design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Secondary, size: .Sm }, pal, desktop.Msg.Setup(Msg.TryAgainSignIn))
-                        design.button(mut v, "change", desktop.text.setup_account_change_client(), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Setup(Msg.ChangeClientId))
-                    }
-                })
-            })
-        }
+        .None | .Some(.Missing) | .Some(.Format) => false
+        _ => true
     }
+}
+
+priv fn draw_account_notice(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let text = match state.account_notice {
+        .None | .Some(.Missing) | .Some(.Format) => return
+        .Some(.Cancelled) => desktop.text.setup_account_cancelled()
+        .Some(.Expired) => desktop.text.setup_account_expired()
+        .Some(.OpenFailed) => desktop.text.setup_account_open_failed()
+        .Some(.Problem { problem }) => account_problem_text(problem, state.path)
+    }
+    draw_banner(mut v, "notice", text, pal)
 }
 
 // --- Player ---
@@ -1258,7 +1221,7 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
                 draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
                 draw_player_notice(state, pal, mut v)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "download", desktop.text.setup_player_download(), design.ButtonSpec { kind: .Primary, size: .Lg, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
+                    design.button(mut v, "download", desktop.text.setup_player_download(), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
                 })
             })
         }
@@ -1292,22 +1255,12 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
             draw_card(mut v, "player_card", pal, |mut v| {
                 draw_title(mut v, "title", desktop.text.setup_player_key_title(), pal)
                 draw_body(mut v, "body", desktop.text.setup_player_key_body(), pal)
-                v.row("key_page_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-                    design.button(mut v, "key_page", desktop.text.setup_player_open_key_page(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.OpenKeyPage))
-                })
                 draw_player_notice(state, pal, mut v)
-                v.col("key_field", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                    design.text_field(mut v, "api_key", desktop.text.setup_player_key_label(), state.key_input, pal, false, |move text| desktop.Msg.Setup(Msg.KeyChanged(text)))
-                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Setup(Msg.SubmitKey))
-                    if state.key_missing {
-                        draw_field_error(mut v, "key_missing", desktop.text.setup_player_key_missing(), pal)
-                    }
-                })
+                draw_key_steps(state, pal, mut v)
                 draw_small(mut v, "key_hint", desktop.text.setup_player_key_hint(), pal)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "save_key", desktop.text.setup_player_key_save(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.SubmitKey))
+                    design.button(mut v, "save_key", desktop.text.setup_player_key_save(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
                 })
-                draw_small(mut v, "premium_note", desktop.text.setup_player_premium_note(), pal)
             })
         }
         .NeedsPairing { .. } => {
@@ -1326,27 +1279,70 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
                 draw_small(mut v, "premium_note", desktop.text.setup_player_premium_note(), pal)
                 draw_player_notice(state, pal, mut v)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "update", desktop.text.setup_player_update(), design.ButtonSpec { kind: .Primary, size: .Lg, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
-                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+                    design.button(mut v, "update", desktop.text.setup_player_update(), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
+                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
                 })
             })
         }
         .Failed { problem } => {
-            draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_failed_title(), pal)
-                draw_banner(mut v, "failed", desktop.text.setup_player_failed_body(problem), pal)
-                draw_small(mut v, "premium_note", desktop.text.setup_player_premium_note(), pal)
-                v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
-                    if !(problem is .Offline { .. }) && !(problem is .RateLimited { .. }) {
-                        design.button(mut v, "key_page", desktop.text.setup_player_open_key_page(), design.ButtonSpec { kind: .Secondary, size: .Md }, pal, desktop.Msg.Setup(Msg.OpenKeyPage))
-                    }
-                })
-                v.row("leave_row", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-                    design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Setup(Msg.NotNow))
-                })
-            })
+            if state.install_failed {
+                draw_install_failed(problem, pal, mut v)
+            } else {
+                draw_start_failed(state, problem, pal, mut v)
+            }
         }
+    }
+}
+
+/// The two key steps: create it on Spotify's page, then paste it here.
+priv fn draw_key_steps(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    draw_step_action(mut v, "key_step_create", desktop.text.setup_player_key_step_create(), "key_page", desktop.text.setup_player_open_key_page(), .Secondary, pal, desktop.Msg.Setup(Msg.OpenKeyPage))
+    draw_body(mut v, "key_step_paste", desktop.text.setup_player_key_step_paste(), pal)
+    v.col("key_field", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
+        design.text_field(mut v, "api_key", desktop.text.setup_player_key_label(), state.key_input, pal, false, |move text| desktop.Msg.Setup(Msg.KeyChanged(text)))
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Setup(Msg.SubmitKey))
+        if state.key_missing {
+            draw_field_error(mut v, "key_missing", desktop.text.setup_player_key_missing(), pal)
+        }
+    })
+}
+
+/// The download or install failed. No key is involved yet, so the only action is trying again.
+priv fn draw_install_failed(problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    draw_card(mut v, "player_card", pal, |mut v| {
+        draw_title(mut v, "title", desktop.text.setup_player_install_failed_title(), pal)
+        draw_banner(mut v, "failed", desktop.text.setup_player_install_failed_body(problem), pal)
+        draw_problem_detail(problem, pal, mut v)
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
+            design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
+        })
+    })
+}
+
+/// Soloist is installed but did not start: try again, or replace a key it may have rejected.
+priv fn draw_start_failed(state: State, problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    draw_card(mut v, "player_card", pal, |mut v| {
+        draw_title(mut v, "title", desktop.text.setup_player_failed_title(), pal)
+        draw_banner(mut v, "failed", desktop.text.setup_player_failed_body(problem), pal)
+        draw_problem_detail(problem, pal, mut v)
+        draw_key_steps(state, pal, mut v)
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
+            design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+            design.button(mut v, "save_key", desktop.text.setup_player_key_save(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
+        })
+    })
+}
+
+/// The service's own short reason, so a report can name what failed. It never carries secrets.
+priv fn draw_problem_detail(problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let detail = match problem {
+        .Offline { detail } | .NotAllowed { detail } | .NotFound { detail } | .Unexpected { detail } => detail.clone()
+        .RateLimited { .. } | .SessionExpired => ""
+    }
+    if detail.len() > 0u64 {
+        draw_small(mut v, "detail", desktop.text.setup_player_failed_detail(detail), pal)
     }
 }
 
@@ -1382,42 +1378,46 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
         .NeedsPairing { device_name } => device_name.clone()
         _ => music.product.NAME.clone()
     }
-    let name = device_name.clone()
+    let pick = desktop.text.setup_pairing_step_pick(device_name)
     draw_card(mut v, "pairing_card", pal, |mut v| {
         draw_title(mut v, "title", desktop.text.setup_pairing_title(), pal)
-        draw_body(mut v, "body", desktop.text.setup_pairing_body(), pal)
-        let device_box = v.style(ui.Style {
-            bg: .Some(pal.panel)
-            border_w: pal.hair
-            border: .Some(pal.border_strong)
-            radius: design.RADIUS_MD
-            pad: ui.Insets.all(design.SPACE_3)
-        })
-        let name_st = v.style(ui.Style { font: design.font(design.TYPE_HEADING, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
-        v.col("device", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, style: device_box }, |mut v| {
-            draw_small(mut v, "device_label", desktop.text.setup_pairing_device_label(), pal)
-            v.text_box("device_name", name, .Fill, .Hug, name_st)
-        })
-        draw_body(mut v, "step_open", desktop.text.setup_pairing_step_open(), pal)
-        draw_body(mut v, "step_connect", desktop.text.setup_pairing_step_connect(), pal)
-        draw_small(mut v, "auto", desktop.text.setup_pairing_auto(), pal)
-        draw_player_notice(state, pal, mut v)
-        if state.pairing_help {
-            v.col("pairing_help", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-                draw_subtitle(mut v, "help_title", desktop.text.setup_pairing_help_title(), pal)
-                draw_body(mut v, "help_body", desktop.text.setup_pairing_help_body(), pal)
-                v.row("help_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }, |mut v| {
-                    design.button(mut v, "retry", desktop.text.setup_pairing_retry(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.RetryPairing))
-                })
-            })
+        draw_body(mut v, "why", desktop.text.setup_pairing_why(), pal)
+        if state.pairing_phone {
+            draw_body(mut v, "step_open", desktop.text.setup_pairing_phone_open(), pal)
+            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_phone_devices(), .Devices, pal)
+        } else {
+            draw_step_action(mut v, "step_open", desktop.text.setup_pairing_pc_open(), "open_spotify", desktop.text.setup_pairing_open_spotify(), .Primary, pal, desktop.Msg.Setup(Msg.OpenSpotify))
+            draw_spotify_problem(state, pal, mut v)
+            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_pc_devices(), .Devices, pal)
         }
+        draw_body(mut v, "step_pick", pick, pal)
+        draw_small(mut v, "waiting", if state.pairing_phone { desktop.text.setup_pairing_phone_note() } else { desktop.text.setup_pairing_waiting() }, pal)
+        draw_player_notice(state, pal, mut v)
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            if !state.pairing_help {
-                design.button(mut v, "dont_see", desktop.text.setup_pairing_help_button(), design.ButtonSpec { kind: .Secondary, size: .Lg }, pal, desktop.Msg.Setup(Msg.ShowPairingHelp))
-            }
-            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.NotNow))
+            let label = if state.pairing_phone { desktop.text.setup_pairing_use_pc() } else { desktop.text.setup_pairing_use_phone() }
+            design.button(mut v, "switch", label, design.ButtonSpec {}, pal, desktop.Msg.Setup(Msg.PairWithPhone(!state.pairing_phone)))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
         })
-        draw_small(mut v, "not_now_hint", desktop.text.setup_pairing_not_now_hint(), pal)
+    })
+}
+
+/// Shown under "Open Spotify" when the app is missing or did not start.
+priv fn draw_spotify_problem(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    match state.spotify_problem {
+        .None => {}
+        .Some(.NotFound { .. }) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_no_spotify(), pal)
+        .Some(_) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_open_failed(), pal)
+    }
+}
+
+/// A numbered instruction with the icon to look for in Spotify, drawn on a plate at the end.
+priv fn draw_step_icon(mut v: ui.View<desktop.Msg>, key: str, text: str, icon: design.Icon, pal: design.Palette) {
+    let plate_st = v.style(ui.Style { bg: .Some(pal.raised), border_w: pal.hair, border: .Some(pal.border_strong), radius: design.RADIUS_MD })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
+        draw_body(mut v, "text", text, pal)
+        v.row("plate", ui.Box { w: .Fixed { pt: design.ICON_BUTTON_LG }, h: .Fixed { pt: design.ICON_BUTTON_LG }, align: .Center, justify: .Center, style: plate_st }, |mut v| {
+            design.icon(mut v, "icon", icon, design.IconSpec { size: design.ICON_LG, color: pal.text })
+        })
     })
 }
 
@@ -1431,8 +1431,8 @@ priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>
                 draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
                 draw_banner(mut v, "save_failed", desktop.text.setup_save_failed(), pal)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "retry_save", desktop.text.setup_save_retry(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.RetrySave))
-                    design.button(mut v, "open_anyway", desktop.text.setup_open_library_anyway(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
+                    design.button(mut v, "retry_save", desktop.text.setup_save_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetrySave))
+                    design.button(mut v, "open_anyway", desktop.text.setup_open_library_anyway(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
                 })
             }
             .None => {
@@ -1444,8 +1444,8 @@ priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>
                     draw_title(mut v, "title", desktop.text.setup_done_ready_title(), pal)
                     draw_body(mut v, "body", desktop.text.setup_done_ready_body(), pal)
                     v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                        design.button(mut v, "open_library", desktop.text.setup_open_library(), design.ButtonSpec { kind: .Primary, size: .Lg }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
-                        design.button(mut v, "again", desktop.text.setup_again(), design.ButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Setup(Msg.SetUpAgain))
+                        design.button(mut v, "open_library", desktop.text.setup_open_library(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
+                        design.button(mut v, "again", desktop.text.setup_again(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.SetUpAgain))
                     })
                 }
             }

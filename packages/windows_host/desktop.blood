@@ -65,6 +65,26 @@ pub layer Desktop.Windows: music.Desktop needs { NativeSys } {
         }
     }
 
+    fn open_spotify() -> Result<(), music.Problem> {
+        match NativeSys.wh_desktop_open_spotify() {
+            0u32 => .Ok(())
+            1u32 => .Err(music.Problem.NotFound { detail: "the Spotify app is not installed" })
+            _ => .Err(music.Problem.Unexpected { detail: "could not open the Spotify app" })
+        }
+    }
+
+    fn spotify_installed() -> bool { NativeSys.wh_desktop_spotify_installed() != 0u32 }
+
+    fn announce_player(pid: u32) -> Result<bool, music.Problem> {
+        match NativeSys.wh_announce_start(pid) {
+            0u32 => .Ok(true)
+            1u32 => .Ok(false)
+            _ => .Err(music.Problem.Unexpected { detail: "could not announce the player on the network" })
+        }
+    }
+
+    fn stop_announcing() { NativeSys.wh_announce_stop() }
+
     fn set_clipboard(text: str) -> Result<(), music.Problem> {
         let bytes = std.bytes.of_str(text)
         let rc = NativeSys.wh_desktop_set_clipboard(bytes)

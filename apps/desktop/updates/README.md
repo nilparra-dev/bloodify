@@ -130,12 +130,12 @@ if desktop.updates.is_update_probe() {
 }
 ```
 
-In the live `provide` block add `desktop.updates.Transport.Live` and wrap the `desktop.shell.launch_with_timings(true, timings, started_ns)` call:
+In the live `provide` block add `desktop.updates.Transport.Live` and wrap the `desktop.shell.launch_with(true, options, started_ns)` call:
 
 ```blood
 match desktop.updates.apply_pending_on_startup() {
     .Some(code) => code
-    .None => desktop.shell.launch_with_timings(true, timings, started_ns)
+    .None => desktop.shell.launch_with(true, options, started_ns)
 }
 ```
 
