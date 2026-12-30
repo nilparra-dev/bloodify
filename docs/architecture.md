@@ -213,7 +213,7 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 ## Tests
 
-`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 49 tests cover only failures that would hurt:
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 78 tests cover only failures that would hurt:
 
 | Group | Tests | Protects |
 |---|---|---|
