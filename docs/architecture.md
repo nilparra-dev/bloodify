@@ -126,11 +126,12 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 `packages/design/tokens.blood` is the only place colours, type sizes, weights, spacing, radii and layout sizes are written down.
 
-- `Palette` has the thirteen colour roles from the design: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus`. `dark()` and `light()` hold the exact values. `resolve(ThemeMode, windows_is_dark)` picks one, and `is_dark` does the same for the window chrome.
+- `Palette` has the fourteen colour roles from the design: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus`, `scrim`. `dark()` and `light()` hold the exact values. `resolve(ThemeMode, windows_is_dark)` picks one, and `is_dark` does the same for the window chrome. `scrim` is the black 55% overlay behind the command palette; no view writes a literal colour.
 - `on_accent()` is white for text on the accent red.
 - Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `numbers_font()` uses the toolkit's monospace face until the files behind the token are bundled.
 - Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are 4, 6, 8 and 12. Layout sizes are sidebar 240, sidebar item 32, panel margin 8, page edge 20, page header 52, song row 48 with artwork and 36 without, player bar 72, smallest window 880 x 560 and the queue breakpoint 1040. `focus_ring(palette, radius)` is the 2 px keyboard focus ring in the palette's focus colour.
 - The shell waits for the dark/light switch to come from `Preferences.theme`. A `SettingsEvent` changes the theme on the next frame because `draw` resolves the palette each frame.
+- The overlay scrim token is `Palette.scrim`; the palette draws its backdrop from it instead of a literal colour.
 
 ## Tests
 

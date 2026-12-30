@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 | Path | Owner and rules |
 |---|---|
 | `packages/music` | Domain types, the twelve service contracts, `product.blood`, in-memory layers (`memory_*.blood`), demo data (`demo.blood`). No I/O, `caps: []`. Every public type and service has a `///` comment. |
-| `packages/design` | `tokens.blood` only. Colours, type sizes and weights, spacing, radii, layout sizes and the focus ring. Views use these tokens, never literal colours or sizes. |
+| `packages/design` | `tokens.blood` only. Colours, type sizes and weights, spacing, radii, layout sizes, the focus ring and the overlay scrim. Views use these tokens, never literal colours or sizes. |
 | `packages/spotify` | Future `Account` and `Catalog` live layers. Never imports `soloist`, `storage`, `design` or `windows_host`. |
 | `packages/soloist` | Future `Player` live layer. Same import rule. |
 | `packages/storage` | Future `Settings`, `LibraryCache` and `ArtworkStore` live layers. Same import rule. |

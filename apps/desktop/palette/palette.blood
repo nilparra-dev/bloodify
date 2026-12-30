@@ -28,7 +28,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let scrim = v.style(ui.Style {
         overlay: true
         blocks_input: true
-        bg: .Some(ui.Color.with_alpha(ui.Color.srgb(0u8, 0u8, 0u8, 1.0), 0.55))
+        bg: .Some(pal.scrim)
     })
     let panel = v.style(ui.Style {
         bg: .Some(pal.panel)
