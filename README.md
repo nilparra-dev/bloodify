@@ -125,7 +125,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `scripts\dev.cmd` builds the app, runs it with `--debug --timings` and keeps what it prints, crash messages included, in `build\dev.log`. Add `--demo` for the demo library.
 
-The live app writes failures with their reason, sign-in and player setup steps and page names to `%LOCALAPPDATA%\Bloodify\bloodify.log`, up to 256 KiB. It never writes songs, playlists, searches, accounts, tokens or keys. `--debug` adds successful answers and prints the log to the console. When the previous run crashed or was ended by force, the next one says so in its first line.
+The live app writes failures with their reason, sign-in and player setup steps and page names to `%LOCALAPPDATA%\Bloodify\bloodify.log`, up to 256 KiB. It never writes songs, playlists, searches, accounts, tokens or keys. `--debug` adds successful answers and prints the log; use `scripts\dev.cmd` to see it, because the program opens no console window. When the previous run crashed or was ended by force, the next one says so in its first line.
 
 Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 128 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 

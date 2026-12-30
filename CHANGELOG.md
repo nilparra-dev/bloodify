@@ -11,6 +11,7 @@
 ### Fixed
 
 - Closing Bloodify while it is minimized no longer makes it forget where the window was.
+- Opening Bloodify from the Start menu or the Explorer no longer shows a black console window beside it, and the app window appears sooner.
 
 ## [0.1.0] - 2026-12-30
 
