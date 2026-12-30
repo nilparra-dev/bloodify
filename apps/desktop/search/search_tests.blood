@@ -1,0 +1,180 @@
+namespace desktop.search_tests
+
+priv struct Effects {
+    pub focus: Option<ui.Id> = .None
+    pub after_gens: Vec<u64> = []
+    pub after_delay_ns: u64 = 0u64
+}
+
+priv fn drain_effects(mut cmds: ui.Cmds<desktop.Msg>) -> Effects {
+    let out = Effects {}
+    cmds.drain { move eff => match eff {
+        .After { delay_ns, msg } => match msg {
+            desktop.Msg.Search(desktop.search.Msg.Debounced(gen)) => {
+                out.after_gens.push(gen)
+                out.after_delay_ns = delay_ns
+            }
+            _ => { let _ = delay_ns }
+        }
+        .Focus { key } => out.focus = .Some(key)
+        _ => {}
+    } }
+    out
+}
+
+priv fn ctx_for(owner: music.OwnerId) -> desktop.shell.Ctx {
+    desktop.shell.Ctx { owner, window_w: 1120.0, window_h: 720.0 }
+}
+
+test "search debounces typing, cancels the earlier request and ignores stale timers" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.search.State.new()
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let entered = desktop.search.Msg.Page(desktop.shell.PageMsg.Entered { owner, route: desktop.shell.Route.Search })
+        let o = desktop.search.on(mut state, entered, ctx, mut cmds)
+        assert o.requests == 0u64
+        let e = drain_effects(mut cmds)
+        assert e.focus == .Some(desktop.search.field_id())
+        assert state.status is .Empty
+
+        // Typing waits for the pause instead of calling the service on every keystroke.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Typed("bl"), ctx, mut cmds)
+        assert o.requests == 0u64
+        let e = drain_effects(mut cmds)
+        assert e.after_gens.len() == 1u64
+        assert e.after_gens[0] == state.generation
+        assert e.after_delay_ns == 280u64 * 1_000_000u64
+        let gen1 = e.after_gens[0]
+        assert state.status is .Loading
+        assert state.query == "bl"
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Debounced(gen1), ctx, mut cmds)
+        assert o.requests == 1u64
+        let req1 = match state.search_request {
+            .Some(req) => req
+            .None => { assert false; return }
+        }
+
+        // More typing cancels that request before its answer is read.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Typed("blue"), ctx, mut cmds)
+        assert o.requests == 0u64
+        let e = drain_effects(mut cmds)
+        assert e.after_gens.len() == 1u64
+        let gen2 = e.after_gens[0]
+        assert gen2 != gen1
+        assert music.Catalog.poll(10u64).len() == 0u64
+
+        // The timer from the first query is stale and sends nothing.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Debounced(gen1), ctx, mut cmds)
+        assert o.requests == 0u64
+        assert state.search_request is .None
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Debounced(gen2), ctx, mut cmds)
+        assert o.requests == 1u64
+        let req2 = match state.search_request {
+            .Some(req) => req
+            .None => { assert false; return }
+        }
+        assert req2 != req1
+
+        let events = music.Catalog.poll(10u64)
+        assert events.len() == 1u64
+        assert music.memory.catalog_event_request(events[0]) == req2
+        let ev = events[0].clone()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let answer = desktop.search.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(ev)))
+        let _ = desktop.search.on(mut state, answer, ctx, mut cmds)
+        assert state.status is .Ready
+        assert state.tracks.len() > 0u64
+        assert state.search_request is .None
+
+        // The populated list draws headlessly without a trap.
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let pal = design.dark()
+        let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, { s, mut v => desktop.search.draw(s, pal, screen, mut v) })
+    }
+}
+
+test "search drops a late answer from an older query and appends load more to one kind" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.search.State.new()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let entered = desktop.search.Msg.Page(desktop.shell.PageMsg.Entered { owner, route: desktop.shell.Route.Search })
+        let _ = desktop.search.on(mut state, entered, ctx, mut cmds)
+        let _ = drain_effects(mut cmds)
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.search.on(mut state, desktop.search.Msg.Typed("zz"), ctx, mut cmds)
+        let e = drain_effects(mut cmds)
+        let gen1 = e.after_gens[0]
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.search.on(mut state, desktop.search.Msg.Debounced(gen1), ctx, mut cmds)
+        let old_req = match state.search_request {
+            .Some(req) => req
+            .None => { assert false; return }
+        }
+
+        // A new query starts; the old request is cancelled and its late answer must be ignored.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let _ = desktop.search.on(mut state, desktop.search.Msg.Typed("a"), ctx, mut cmds)
+        let e = drain_effects(mut cmds)
+        let gen2 = e.after_gens[0]
+        let old_items: Vec<music.Track> = []
+        old_items.push(music.demo.track(0))
+        let old_results = music.SearchResults {
+            query: "zz"
+            tracks: music.Page<music.Track> { items: old_items, total: 1u64, next: .None }
+        }
+        let late_ev = music.CatalogEvent.Search { request: old_req, outcome: .Ok(old_results.clone()) }
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let late = desktop.search.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(late_ev)))
+        let _ = desktop.search.on(mut state, late, ctx, mut cmds)
+        assert state.status is .Loading
+        assert state.tracks.len() == 0u64
+        assert music.Catalog.poll(10u64).len() == 0u64
+
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.Debounced(gen2), ctx, mut cmds)
+        assert o.requests == 1u64
+        let events = music.Catalog.poll(10u64)
+        assert events.len() == 1u64
+        let ev = events[0].clone()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let answer = desktop.search.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(ev)))
+        let _ = desktop.search.on(mut state, answer, ctx, mut cmds)
+        let _ = drain_effects(mut cmds)
+        assert state.status is .Ready
+        assert state.tracks_next is .Some(_)
+        let tracks_before = state.tracks.len()
+        let albums_before = state.albums.len()
+
+        // Loading more songs asks with the songs cursor and appends only to songs.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.search.on(mut state, desktop.search.Msg.LoadMore(desktop.search.Kind.Tracks), ctx, mut cmds)
+        assert o.requests == 1u64
+        assert state.more_kind == .Some(desktop.search.Kind.Tracks)
+        let events = music.Catalog.poll(10u64)
+        assert events.len() == 1u64
+        let ev = events[0].clone()
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let answer = desktop.search.Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(ev)))
+        let _ = desktop.search.on(mut state, answer, ctx, mut cmds)
+        let _ = drain_effects(mut cmds)
+        assert state.tracks.len() > tracks_before
+        assert state.albums.len() == albums_before
+        assert state.more_request is .None
+        assert state.more_kind is .None
+    }
+}
