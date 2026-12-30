@@ -14,7 +14,6 @@ pub const HTTP_MAX_HEADER_BLOB_BYTES: u64 = 64u64 * 1024u64
 pub const HTTP_MAX_REQ_BODY_BYTES: u64 = 8u64 * 1024u64 * 1024u64
 pub const HTTP_MAX_TIMEOUT_MS: u64 = 300_000u64
 pub const HTTP_MAX_RESPONSE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
-const HTTP_MAX_WORKER_TIMEOUT_MS: u32 = 250u32
 
 priv struct HttpPayload {
     method: str = ""
@@ -23,6 +22,7 @@ priv struct HttpPayload {
     body: Vec<u8> = []
     timeout_ms: u64 = 0u64
     max_bytes: u64 = 0u64
+    allow_redirects: bool = true
 }
 
 priv struct HttpJob {
@@ -132,6 +132,7 @@ priv fn validate_http(request: music.HttpRequest) -> Result<HttpPayload, music.P
         body: request.body.clone()
         timeout_ms: timeout
         max_bytes
+        allow_redirects: request.allow_redirects
     })
 }
 
@@ -146,6 +147,7 @@ priv fn http_rc_problem(rc: u32) -> music.Problem {
         8u32 => music.Problem.Unexpected { detail: "response headers are too large" }
         9u32 => music.Problem.Unexpected { detail: "internal HTTP error" }
         10u32 => music.Problem.Unexpected { detail: "too many requests in flight" }
+        11u32 => music.Problem.Unexpected { detail: "redirect changed origin for a request with a body" }
         _ => music.Problem.Unexpected { detail: "HTTP request failed ($rc)" }
     }
 }
@@ -208,7 +210,8 @@ priv fn execute_http(request: music.RequestId, payload: HttpPayload) -> Option<R
     let method_bytes = std.bytes.of_str(payload.method)
     let url_bytes = std.bytes.of_str(payload.url)
     let header_bytes = std.bytes.of_str(payload.headers)
-    let rc = NativeSys.wh_http_execute(request.raw, method_bytes, url_bytes, header_bytes, payload.body, payload.timeout_ms, payload.max_bytes)
+    let redirects: u32 = if payload.allow_redirects { 1u32 } else { 0u32 }
+    let rc = NativeSys.wh_http_execute(request.raw, method_bytes, url_bytes, header_bytes, payload.body, payload.timeout_ms, payload.max_bytes, redirects)
     if NativeSys.wh_http_is_cancelled(request.raw) != 0u32 {
         NativeSys.wh_http_done(request.raw)
         return .None

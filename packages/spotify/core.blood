@@ -23,9 +23,6 @@ pub const SIGN_IN_TIMEOUT_MS: u64 = 300_000
 /// Refresh this long before the access token expires.
 pub const REFRESH_SKEW_MS: u64 = 60_000
 
-/// One upstream HTTP request at a time keeps quota use and ordering predictable.
-pub const MAX_UPSTREAM_CONCURRENCY: u64 = 1
-
 /// Poll slices while a sign-in listener or host reply is outstanding.
 pub const WORKER_POLL_NS: u64 = 25_000_000
 pub const REPLY_WAIT_NS: u64 = 50_000_000

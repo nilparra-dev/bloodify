@@ -3,6 +3,12 @@
 /// besides `std.sys.Fs`, `std.sys.Net` and `std.sys.Clock` goes through the host-call inbox.
 namespace soloist
 
+/// Largest HTTP upgrade response the WebSocket handshake accepts, including headers.
+priv const HANDSHAKE_MAX_BYTES: u64 = 65_536u64
+
+/// Setup queries held while a blocking step runs before refusing more as busy.
+priv const MAX_SETUP_WAITERS: u64 = 64u64
+
 @derive(Eq, Show)
 pub struct Pending {
     pub request: music.RequestId
@@ -88,8 +94,10 @@ priv fn key_marker_exists(paths: Paths) -> bool needs { std.sys.Fs } {
 
 priv fn read_port(paths: Paths) -> Option<u16> needs { std.sys.Fs } {
     if !fs_exists(paths.port_file) { return .None }
-    let text = std.sys.Fs.read_text(paths.port_file) catch {
-        std.sys.IoError { .. } => return .None,
+    let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(paths.port_file, 64u64) catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let text = std.bytes.Bytes.to_str(raw) catch {
         std.Malformed { .. } => return .None
     }
     let trimmed = text.trim()
@@ -153,6 +161,21 @@ priv fn restore_setup_for_files(paths: Paths) -> music.PlayerSetup needs { std.s
     if !fs_exists(paths.exe) { return .NotInstalled }
     if !key_marker_exists(paths) { return .NeedsKey }
     .Starting
+}
+
+/// Holds a setup query for the next resting state, or refuses it when the wait queue is full.
+priv fn hold_setup_query(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    request: music.RequestId,
+) -> bool {
+    if w.setup_waiters.len() >= MAX_SETUP_WAITERS {
+        complete_command(runtime, request, .Setup, .Err(busy_problem("too many setup queries")))
+        false
+    } else {
+        w.setup_waiters.push(request)
+        true
+    }
 }
 
 /// Answers the held `setup` queries once the worker has reached a resting state.
@@ -222,7 +245,7 @@ pub fn absorb_job(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerSt
             if is_cancelled(runtime, request.raw) {
                 complete_command(runtime, request, .Setup, .Err(busy_problem(detail)))
             } else {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
             }
         },
         .Install { request } => fail_command(runtime, request, .Install, busy_problem(detail)),
@@ -285,7 +308,7 @@ priv fn run_probe(
     let deadline: u64 = now_ms() + PROBE_TIMEOUT_MS
     while !exited {
         if stopping(runtime) {
-            set_proc(runtime, .None)
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
             return .Stopped
         }
         let more: bool = true
@@ -360,6 +383,14 @@ priv fn run_key_process(
             return .Failed { code: -1i32 }
         }
     }
+    if stopping(runtime) {
+        let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+        return .Stopped
+    }
+    if is_cancelled(runtime, request.raw) {
+        let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+        return .Cancelled
+    }
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(key.len() + 1u64)
     bytes.push_str(key)
     bytes.push_byte(10u8)
@@ -382,12 +413,11 @@ priv fn run_key_process(
     let deadline: u64 = now_ms() + KEY_TIMEOUT_MS
     while !exited {
         if stopping(runtime) {
-            set_proc(runtime, .None)
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
             return .Stopped
         }
         if is_cancelled(runtime, request.raw) {
             let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
-            complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
             return .Cancelled
         }
         let more: bool = true
@@ -459,8 +489,7 @@ priv fn install_fail(
 priv fn parse_retry_after_ms(resp: music.HttpResponse) -> u64 {
     for h in resp.headers {
         if std.text.eq_ignore_ascii_case(h.name, "retry-after") {
-            let secs: u64 = std.num.parse_u64(h.value.trim()) ?? 0u64
-            return secs * 1000u64
+            return soloist.rules.retry_after_ms_from_seconds(h.value)
         }
     }
     0u64
@@ -494,6 +523,7 @@ priv fn run_install(
         url
         timeout_ms: DOWNLOAD_TIMEOUT_MS
         max_bytes: MAX_SOLOIST_BYTES
+        allow_redirects: false
     }
     let started = host_rpc(runtime, host, .HttpSend { request: http_request, sink: http_ch.sink() })
     let http_req: music.RequestId = match started {
@@ -610,6 +640,14 @@ priv fn run_install(
         }
         if !(status is .Valid) {
             return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the downloaded Soloist executable does not have a valid Spotify signature" })
+        }
+    }
+    if request is .Some(req) {
+        if is_cancelled(runtime, req.raw) {
+            fs_remove_quiet(w.paths.new_exe)
+            publish_setup(mut w, runtime, previous)
+            complete_command(runtime, req, command, .Err(busy_problem("cancelled")))
+            return .Cancelled
         }
     }
     // Swap only now that the new executable is complete, verified and ready.
@@ -747,19 +785,17 @@ priv fn fail_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<Laye
 }
 
 priv fn expire_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, now: u64) {
-    let idx: u64 = std.u64.MAX
-    for i in 0..w.pending.len() {
+    let i: u64 = 0u64
+    while i < w.pending.len() {
         let sent = w.pending[i].sent_at_ms
         if now >= sent && now - sent >= COMMAND_TIMEOUT_MS {
-            idx = i
-            break
+            let req = w.pending[i].request
+            let cmd = w.pending[i].command
+            remove_pending_request(mut w.pending, req.raw)
+            complete_command(runtime, req, cmd, .Err(.Unexpected { detail: "Soloist did not answer the command" }))
+        } else {
+            i += 1u64
         }
-    }
-    if idx != std.u64.MAX {
-        let req = w.pending[idx].request
-        let cmd = w.pending[idx].command
-        remove_pending_request(mut w.pending, req.raw)
-        complete_command(runtime, req, cmd, .Err(.Unexpected { detail: "Soloist did not answer the command" }))
     }
 }
 
@@ -1126,6 +1162,7 @@ priv fn online_loop(
                     publish_setup(mut w, runtime, .BuildExpired)
                     if start_req is .Some(req) {
                         complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                        start_req = .None
                     }
                     end = .Some(.Expired)
                     break
@@ -1142,33 +1179,69 @@ priv fn online_loop(
 
     // Fail every command still waiting on the connection.
     fail_pending(mut w, runtime, offline("the connection to Soloist closed"))
-    if start_req is .Some(req) {
-        if end is .Some(.Exited { code, .. }) {
-            let code_at_exit: i32 = match end {
-                .Some(.Exited { code, .. }) => code,
-                _ => 0i32
-            }
-            if code_at_exit == music.SOLOIST_EXIT_EXPIRED {
-                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
-                return .Expired
-            }
-            let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code_at_exit})" }
-            complete_command(runtime, req, .Start, .Err(problem.clone()))
-            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
-            emit_failed(runtime, problem)
-            return .Failed
-        }
-        let problem: music.Problem = offline("Soloist stopped before it was ready")
-        complete_command(runtime, req, .Start, .Err(problem.clone()))
-        publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
-        emit_failed(runtime, problem)
-        return .Failed
-    }
-    match end {
-        .Some(.Exited { code, .. }) => .Exited { code, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
-        .Some(.Lost { detail, .. }) => .Lost { detail, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
+    let ended: OnlineEnd = match end {
         .Some(e) => e,
         .None => .Lost { detail: "the connection to Soloist closed", stable: false }
+    }
+    match ended {
+        .Stopped => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped before it was ready")))
+            }
+            .Stopped
+        },
+        .Exited { code, .. } => {
+            if start_req is .Some(req) {
+                if code == music.SOLOIST_EXIT_EXPIRED {
+                    complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                    return .Expired
+                }
+                let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code})" }
+                complete_command(runtime, req, .Start, .Err(problem.clone()))
+                publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                emit_failed(runtime, problem)
+                return .Failed
+            }
+            if code == music.SOLOIST_EXIT_EXPIRED {
+                .Expired
+            } else {
+                .Exited { code, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in }
+            }
+        },
+        .Lost { detail, .. } => {
+            if start_req is .Some(req) {
+                let problem: music.Problem = offline("Soloist stopped before it was ready")
+                complete_command(runtime, req, .Start, .Err(problem.clone()))
+                publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                emit_failed(runtime, problem)
+                return .Failed
+            }
+            .Lost { detail, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in }
+        },
+        .KeyNeeded { request, key } => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped to save the API key")))
+            }
+            .KeyNeeded { request, key }
+        },
+        .UpdateDue => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(offline("Soloist stopped for an update")))
+            }
+            .UpdateDue
+        },
+        .Expired => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+            }
+            .Expired
+        },
+        .Failed => {
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "Soloist failed during startup" }))
+            }
+            .Failed
+        }
     }
 }
 
@@ -1234,9 +1307,6 @@ priv fn fail_start(
         .Some(id) => {
             stop_process_brief(runtime, host, id, proc_ch)
             set_proc(runtime, .None)
-            if !stopping(runtime) {
-                set_proc(runtime, .None)
-            }
         },
         .None => {}
     }
@@ -1406,6 +1476,7 @@ priv fn run_session(
     let early_exit: Option<i32> = .None
     while port is .None && early_exit is .None {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             return .Stopped
         }
@@ -1463,6 +1534,7 @@ priv fn run_session(
         .None => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("Soloist did not write its port"))
     }
     if stopping(runtime) {
+        stop_process_brief(runtime, host, pid, proc_ch)
         set_proc(runtime, .None)
         return .Stopped
     }
@@ -1480,6 +1552,7 @@ priv fn run_session(
     let connect_deadline: u64 = now_ms() + CONNECT_TIMEOUT_MS
     while connected is .None {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             discard_connected(move connected)
             return .Stopped
@@ -1570,8 +1643,10 @@ priv fn run_session(
     let head_end: u64 = std.u64.MAX
     let handshake_deadline: u64 = now_ms() + HANDSHAKE_TIMEOUT_MS
     let handshake_lost: bool = false
-    while head_end == std.u64.MAX && !handshake_lost {
+    let handshake_too_large: bool = false
+    while head_end == std.u64.MAX && !handshake_lost && !handshake_too_large {
         if stopping(runtime) {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             return .Stopped
         }
@@ -1603,19 +1678,26 @@ priv fn run_session(
         match rr {
             .Ok(0u64) => handshake_lost = true,
             .Ok(_) => {
-                head_end = find_header_end(resp_buf.view_of())
+                if resp_buf.len() > HANDSHAKE_MAX_BYTES {
+                    handshake_too_large = true
+                } else {
+                    head_end = find_header_end(resp_buf.view_of())
+                }
             },
             .Err(err) => {
                 if !(err.kind is .WouldBlock) { handshake_lost = true }
             }
         }
-        if head_end == std.u64.MAX && !handshake_lost {
+        if head_end == std.u64.MAX && !handshake_lost && !handshake_too_large {
             if now_ms() >= handshake_deadline {
                 return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "Soloist did not answer the WebSocket upgrade in time" })
             }
             drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
             sleep_ms(5u64)
         }
+    }
+    if handshake_too_large {
+        return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "the Soloist handshake response is too large" })
     }
     if handshake_lost || head_end == std.u64.MAX {
         return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Offline { detail: "Soloist closed the WebSocket handshake" })
@@ -1634,6 +1716,7 @@ priv fn run_session(
 
     match online_loop(mut w, runtime, host, job_ch, proc_ch, fd, start_req, leftover) {
         .Stopped => {
+            stop_process_brief(runtime, host, pid, proc_ch)
             set_proc(runtime, .None)
             .Stopped
         },
@@ -1665,6 +1748,7 @@ priv fn run_session(
                 emit_failed(runtime, offline(detail))
                 .Crashed { detail, stable }
             } else {
+                stop_process_brief(runtime, host, pid, proc_ch)
                 set_proc(runtime, .None)
                 .Stopped
             }
@@ -1884,7 +1968,7 @@ priv fn wake_job(
                 return
             }
             if w.restart_at_ms is .Some(_) {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
                 return
             }
             let resting = w.setup is .Ready || w.setup is .NeedsPairing { .. } || w.setup is .BuildExpired || w.setup is .Failed { .. } || w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
@@ -1899,15 +1983,15 @@ priv fn wake_job(
                 }
                 let wants_start = w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
                 if wants_start && w.paths.root.len() > 0u64 && fs_exists(w.paths.exe) && key_marker_exists(w.paths) {
-                    w.setup_waiters.push(request)
+                    if !hold_setup_query(mut w, runtime, request) { return }
                     let ended = run_session(mut w, runtime, host, job_ch, .None)
                     handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
                     return
                 }
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
                 flush_setup_waiters(mut w, runtime)
             } else {
-                w.setup_waiters.push(request)
+                let _ = hold_setup_query(mut w, runtime, request)
             }
         },
         .Install { request } => {

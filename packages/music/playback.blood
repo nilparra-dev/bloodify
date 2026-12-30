@@ -34,11 +34,6 @@ pub struct AvailableActions {
     pub deactivate: bool = false
 }
 
-/// True when Soloist reported any transport action.
-pub fn AvailableActions.any(a: AvailableActions) -> bool {
-    a.play || a.pause || a.skip_next || a.skip_prev || a.seek || a.set_volume || a.set_shuffle || a.set_repeat || a.add_to_queue || a.activate || a.deactivate
-}
-
 /// What the current item is playing within (an album, playlist or other context).
 @derive(Eq, Show)
 pub struct PlaybackContext {
@@ -132,11 +127,6 @@ pub fn PlayerSetup.download_progress(s: PlayerSetup) -> Option<f32> {
 /// True when the player is ready to accept playback commands.
 pub fn PlayerSetup.is_ready(s: PlayerSetup) -> bool {
     s is .Ready
-}
-
-/// True when the setup is busy and the user should wait rather than click again.
-pub fn PlayerSetup.is_busy(s: PlayerSetup) -> bool {
-    s is .Downloading { .. } | .Starting
 }
 
 /// The account session. `Active` carries who is signed in; `SigningIn` carries the Spotify page

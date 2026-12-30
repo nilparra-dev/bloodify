@@ -5,9 +5,6 @@ namespace desktop.updates
 /// Seconds the helper waits for the new app's probe to write its health marker or exit 0.
 pub const PROBE_TIMEOUT_SECONDS: u64 = 45u64
 
-/// Installer flags used for both installing the new version and restoring the previous one.
-pub const INSTALLER_SILENT_FLAGS: [str; 4] = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"]
-
 /// The command-line flag a probe launch carries.
 pub const PROBE_FLAG: str = "--update-probe"
 
@@ -35,64 +32,6 @@ pub fn mark_healthy() -> Result<(), music.Problem> needs { std.sys.Fs, std.sys.E
     write_healthy(paths, music.product.VERSION)
 }
 
-/// What to do after the new version either became healthy or did not.
-@derive(Copy, Eq, Show)
-pub enum PostProbe {
-    /// The new version is healthy; promote its installer as the next rollback copy and open the app.
-    Healthy
-    /// Re-run the previous installer silently, then open the restored app.
-    RollbackWithInstaller
-    /// Restore the saved previous executable, then open it.
-    RollbackWithExe
-    /// No rollback copy exists; report the failure and leave rollback to the user.
-    RollbackUnavailable
-}
-
-/// Chooses the rollback path from what was saved before installing. A previous installer is
-/// preferred; a copied previous executable is the fallback when this was the first update.
-priv fn post_probe_plan(healthy: bool, has_installer_backup: bool, has_exe_backup: bool) -> PostProbe {
-    if healthy { return .Healthy }
-    if has_installer_backup { return .RollbackWithInstaller }
-    if has_exe_backup { return .RollbackWithExe }
-    .RollbackUnavailable
-}
-
-/// Which files the helper removes, promotes and which app it relaunches after an attempt.
-@derive(Copy, Eq, Show)
-pub struct CleanupPlan {
-    pub remove_pending: bool
-    pub remove_healthy: bool
-    pub remove_staged: bool
-    pub remove_script: bool
-    pub remove_backup_exe: bool
-    pub promote_installer: bool
-    pub launch_app: bool
-}
-
-/// Cleanup after a healthy update (or a rollback attempt that restored an app).
-priv fn cleanup_plan(healthy: bool, restored: bool) -> CleanupPlan {
-    if healthy {
-        return CleanupPlan {
-            remove_pending: true
-            remove_healthy: true
-            remove_staged: true
-            remove_script: true
-            remove_backup_exe: true
-            promote_installer: true
-            launch_app: true
-        }
-    }
-    CleanupPlan {
-        remove_pending: true
-        remove_healthy: true
-        remove_staged: true
-        remove_script: true
-        remove_backup_exe: restored
-        promote_installer: false
-        launch_app: restored
-    }
-}
-
 /// Arguments passed to `powershell.exe -File` for the apply helper. Kept pure so tests can check
 /// that paths are passed as separate arguments and never interpolated into the script text.
 priv fn helper_args(script_path: str, paths: UpdatePaths, marker: PendingMarker, current_exe: str, installed_exe: str, wait_pid: u32, probe_timeout_sec: u64) -> Vec<str> {
@@ -107,6 +46,8 @@ priv fn helper_args(script_path: str, paths: UpdatePaths, marker: PendingMarker,
     out.push(script_path.clone())
     out.push("-StagedInstaller")
     out.push(marker.installer_path.clone())
+    out.push("-InstallerSha256")
+    out.push(marker.sha256.clone())
     out.push("-InstalledExe")
     out.push(installed_exe.clone())
     out.push("-CurrentExe")
@@ -192,6 +133,11 @@ pub fn apply_pending_on_startup() -> Option<u8> needs { std.sys.Fs, std.sys.Env,
             return .None
         }
     }
+    if !is_newer_version(marker.version, music.product.VERSION) {
+        let _ = remove_file(paths.pending_file)
+        let _ = remove_file(marker.installer_path.clone())
+        return .None
+    }
     let bytes = match read_small_bytes(marker.installer_path, marker.size_bytes) {
         .Some(b) => b
         .None => {
@@ -253,6 +199,7 @@ priv fn record_apply_failure(paths: UpdatePaths, marker: PendingMarker, detail: 
 priv fn helper_script() -> str {
     r#"param(
     [Parameter(Mandatory=$true)][string]$StagedInstaller,
+    [Parameter(Mandatory=$true)][string]$InstallerSha256,
     [Parameter(Mandatory=$true)][string]$InstalledExe,
     [Parameter(Mandatory=$true)][string]$CurrentExe,
     [Parameter(Mandatory=$true)][string]$BackupInstaller,
@@ -314,6 +261,21 @@ try {
     }
   }
 
+  $stagedHash = ''
+  try {
+    if ($StagedInstaller) {
+      $stagedHash = (Get-FileHash -LiteralPath $StagedInstaller -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
+  } catch { }
+  if (-not $StagedInstaller -or $stagedHash -ne $InstallerSha256.ToLowerInvariant()) {
+    Write-Result 'failed' 'staged installer does not match its manifest checksum'
+    Remove-File $PendingMarker
+    Remove-File $HealthyMarker
+    Remove-File $StagedInstaller
+    Remove-File $ScriptPath
+    exit 1
+  }
+
   $hasInstallerBackup = ($BackupInstaller -and (Test-Path -LiteralPath $BackupInstaller))
   $hasExeBackup = $false
   if (-not $hasInstallerBackup -and $BackupExe -and $CurrentExe -and (Test-Path -LiteralPath $CurrentExe)) {
@@ -328,6 +290,9 @@ try {
   }
   if (-not $hasInstallerBackup -and -not $hasExeBackup) {
     Write-Result 'failed' 'no rollback copy is available'
+    Remove-File $PendingMarker
+    Remove-File $HealthyMarker
+    Remove-File $StagedInstaller
     Remove-File $ScriptPath
     exit 1
   }
@@ -350,10 +315,7 @@ try {
       }
       if ($probe) {
         try { $probe.Refresh() } catch { }
-        if ($probe.HasExited) {
-          if ($probe.ExitCode -eq 0) { $healthy = $true }
-          break
-        }
+        if ($probe.HasExited) { break }
       }
       Start-Sleep -Milliseconds 250
     }
@@ -425,6 +387,7 @@ try {
   Write-Result 'failed' 'update helper error'
   Remove-File $PendingMarker
   Remove-File $HealthyMarker
+  Remove-File $StagedInstaller
   Remove-File $ScriptPath
   $null = Launch-App $CurrentExe ''
   exit 1

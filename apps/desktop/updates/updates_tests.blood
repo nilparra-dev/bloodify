@@ -503,26 +503,15 @@ test "apply waits while playing and defers until the next launch" {
     }
 }
 
-test "apply plan cleans up on health and restores the previous version on failure" {
-    assert post_probe_plan(true, true, false) is .Healthy
-    assert post_probe_plan(true, false, false) is .Healthy
-    assert post_probe_plan(false, true, true) is .RollbackWithInstaller
-    assert post_probe_plan(false, false, true) is .RollbackWithExe
-    assert post_probe_plan(false, false, false) is .RollbackUnavailable
-
-    let healthy = cleanup_plan(true, false)
-    assert healthy.remove_pending && healthy.remove_healthy && healthy.remove_staged && healthy.remove_script
-    assert healthy.remove_backup_exe && healthy.promote_installer && healthy.launch_app
-    let rolled_back = cleanup_plan(false, true)
-    assert rolled_back.remove_pending && rolled_back.remove_healthy && rolled_back.remove_staged && rolled_back.remove_script
-    assert rolled_back.remove_backup_exe && !rolled_back.promote_installer && rolled_back.launch_app
-
+test "helper script carries paths, probe flag and installer hash" {
     let script = helper_script()
     assert script.contains("/VERYSILENT") && script.contains("/NORESTART") && script.contains("/SUPPRESSMSGBOXES") && script.contains("/CLOSEAPPLICATIONS")
     assert script.contains("--update-probe") == false // passed as a parameter, never interpolated
     assert script.contains("$$ProbeFlag")
     assert script.contains("Rollback") || script.contains("Run-Installer $$BackupInstaller")
     assert script.contains("'healthy'") && script.contains("'rolled_back'") && script.contains("'failed'")
+    assert script.contains("$$marker.version -eq $$NewVersion")
+    assert !script.contains("$$probe.ExitCode -eq 0")
     assert (script.contains("-LiteralPath $$StagedInstaller") || script.contains("Run-Installer $$StagedInstaller")) && script.contains("$$WaitPid")
 
     let paths = make_paths("C:\\Users\\test\\AppData\\Local\\Bloodify")
@@ -546,6 +535,8 @@ test "apply plan cleans up on health and restores the previous version on failur
     assert !pending_valid(bad_path, paths)
     let args = helper_args(paths.script_file.clone(), paths, marker, "C:\\Program Files\\Bloodify\\Bloodify.exe", "C:\\Program Files\\Bloodify\\Bloodify.exe", 1234u32, 45u64)
     assert args.contains("-File") && args.contains(paths.script_file) && args.contains("-WaitPid") && args.contains("1234")
+    assert args.contains("-InstallerSha256") && args.contains(marker.sha256)
+    assert script.contains("Get-FileHash")
     assert args.contains("-ProbeFlag") && args.contains("--update-probe")
     assert args.contains(paths.pending_file) && args.contains(paths.healthy_file) && args.contains(paths.result_file)
 }
@@ -561,10 +552,37 @@ test "mark healthy writes the running version and startup apply skips without a 
         set_root("C:\\updates-healthy-test")
         assert mark_healthy() is .Ok(())
         let paths = paths_from_env()
-        match read_healthy(paths) {
-            .Some(marker) => assert marker.version == music.product.VERSION,
-            .None => assert false
-        }
+        let healthy_text = read_small_text(paths.healthy_file, SMALL_FILE_MAX_BYTES) ?? ""
+        assert healthy_text.contains("\"version\":\"${music.product.VERSION}\"") || healthy_text.contains("\"version\": \"${music.product.VERSION}\"")
         assert apply_pending_on_startup() is .None
+
+        // A pending update that is not newer than this build is discarded instead of downgrading.
+        let paths = paths_from_env()
+        std.sys.Fs.make_dir_all(paths.staging_dir)?
+        let staged = staged_installer_for(paths, "0.0.9")
+        std.sys.Fs.write_atomic(staged.clone(), std.bytes.of_str("old!"))?
+        let stale = PendingMarker {
+            version: "0.0.9"
+            previous_version: "0.0.1"
+            installer_path: staged.clone()
+            sha256: all_sha(0xa5u8)
+            size_bytes: 4u64
+            staged_ms: 1u64
+        }
+        assert write_pending(paths, stale) is .Ok(())
+        assert apply_pending_on_startup() is .None
+        assert !std.sys.Fs.exists(paths.pending_file)? && !std.sys.Fs.exists(staged)?
+        let restarted = new_state_impl()
+        let _ = write_pending(paths, PendingMarker {
+            version: "0.0.9"
+            previous_version: "0.0.1"
+            installer_path: staged.clone()
+            sha256: all_sha(0xa5u8)
+            size_bytes: 4u64
+            staged_ms: 1u64
+        })
+        std.sys.Fs.write_atomic(staged.clone(), std.bytes.of_str("old!"))?
+        boot(mut restarted)
+        assert restarted.staged is .None && !std.sys.Fs.exists(staged)?
     }
 }

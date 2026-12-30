@@ -233,6 +233,8 @@ test "rules read build dates, expiry windows, restart backoff, keys and the down
         assert b2.date == expected
     } else { assert false }
     assert soloist.rules.parse_version("garbage").is_none()
+    // A build timestamp that cannot fit a nanosecond i64 is refused instead of overflowing.
+    assert soloist.rules.parse_version("soloist build 999999999999 (windows/x86_64)").is_none()
 
     assert soloist.rules.classify_exit(10i32, false) == .Expired
     assert soloist.rules.classify_exit(10i32, true) == .Expired
@@ -244,6 +246,10 @@ test "rules read build dates, expiry windows, restart backoff, keys and the down
     assert soloist.rules.restart_delay_ms(4u32) == .Some(16000u64)
     assert soloist.rules.restart_delay_ms(5u32) == .Some(30000u64)
     assert soloist.rules.restart_delay_ms(6u32) == .None
+    assert soloist.rules.retry_after_ms_from_seconds("3") == 3000u64
+    assert soloist.rules.retry_after_ms_from_seconds("18446744073709552") == std.u64.MAX
+    assert soloist.rules.retry_after_ms_from_seconds("999999999999999999999999") == std.u64.MAX
+    assert soloist.rules.retry_after_ms_from_seconds("not a number") == 0u64
 
     assert soloist.rules.allowed_download_url(music.product.SOLOIST_DOWNLOAD_URL)
     assert !soloist.rules.allowed_download_url("http://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip")

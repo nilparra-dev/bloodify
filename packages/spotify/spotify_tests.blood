@@ -100,13 +100,6 @@ priv fn test_stored_secret() -> Option<StoredTokens> needs { music.Secrets } {
     }
 }
 
-priv fn test_has_value(xs: Vec<str>, want: str) -> bool {
-    for x in xs {
-        if x == want { return true }
-    }
-    false
-}
-
 test "PKCE helpers build an authorize URL with the minimal scopes" {
     let entropy = Vec.filled<u8>(64u64, 7u8)
     let verifier = verifier_from_entropy(entropy.view_of())
@@ -193,6 +186,13 @@ test "token responses rotate refresh tokens, default expiry and reject damaged r
     let damaged = "{\"access_token\":"
     let damaged_bytes = bytes_of_str(damaged)
     assert parse_stored_tokens(damaged_bytes.view_of()) is .None
+    let empty_profile = bytes_of_str("{\"display_name\":\"No Id\"}")
+    assert parse_account_info(empty_profile.view_of()) is .Err(.Unexpected { .. })
+    let profile = bytes_of_str("{\"id\":\"acct\",\"display_name\":\"Listener\"}")
+    match parse_account_info(profile.view_of()) {
+        .Ok(info) => assert info.account_id == "acct" && info.display_name == "Listener"
+        .Err(_) => assert false
+    }
     let fresh = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: 200_000u64, account_id: "", display_name: "" }
     assert token_fresh(fresh, 100_000u64)
     assert !token_fresh(fresh, 150_000u64)
@@ -330,6 +330,8 @@ test "HTTP status mapping covers 401, 403, 404, 429, 5xx and transport failures"
     match retry_after_ms(retry_lower, 0u64) {
         n => assert n == 250000u64
     }
+    let retry_huge: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "999999999999999999999999999" }]
+    assert retry_after_ms(retry_huge, 0u64) == std.u64.MAX
     let date_header: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "Wed, 21 Oct 2015 07:28:00 GMT" }]
     let target_ms = parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT")
     match target_ms {
@@ -427,6 +429,24 @@ test "duplicate pending requests join, cancel drops waiters and queued answers, 
         assert until == 7000u64
     }
     std.sync.Shared.release_mutex(move state)
+
+    // Cancelling a sign-in clears only that attempt and leaves the newer attempt alone.
+    let sign_in_state = std.sync.Shared.new_mutex<CoreState>(new_core_state())
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        st.active_sign_in = .Some(7u64)
+        st.session = music.Session.SigningIn { url: "https://example.invalid/authorize" }
+    })
+    finish_cancelled_sign_in(sign_in_state, 7u64)
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        assert st.active_sign_in is .None && (st.session is .SignedOut)
+        st.active_sign_in = .Some(8u64)
+        st.session = music.Session.SigningIn { url: "https://example.invalid/retry" }
+    })
+    finish_cancelled_sign_in(sign_in_state, 7u64)
+    std.sync.Shared.with_mutex<CoreState, ()>(sign_in_state, |mut st: CoreState| {
+        assert st.active_sign_in is .Some(8u64) && (st.session is .SigningIn { .. })
+    })
+    std.sync.Shared.release_mutex(move sign_in_state)
 }
 
 test "live layer joins duplicate pages and loads and clears the stored session" {
@@ -473,6 +493,17 @@ test "live layer joins duplicate pages and loads and clears the stored session" 
                 }
             }
             assert request_count(state) == 1u64
+            // A 404 on playlist items is confirmed against the playlist summary; a network failure
+            // there must stay Offline instead of turning into NotFound.
+            script(state, test_reply(404u16, "{\"error\":{\"status\":404}}"))
+            script(state, test_fail(music.Problem.Offline { detail: "summary offline" }))
+            let _ = music.Catalog.playlist_tracks(owner, music.Uri.trusted(.Playlist, "gone"), cursor)
+            let missing = test_spin_catalog(1u64)
+            assert missing.len() == 1u64
+            match missing[0] {
+                .PlaylistTracks { outcome, .. } => assert outcome is .Err(.Offline { .. })
+                _ => assert false
+            }
             let _signout = music.Account.sign_out(owner)
             let out_events = test_spin_account(1u64)
             assert out_events.len() == 1u64

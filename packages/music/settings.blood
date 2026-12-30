@@ -79,13 +79,4 @@ pub struct CachedLibrary {
 /// Versions of the cache format this build understands.
 pub const CACHE_VERSION: u32 = 1
 
-/// True when the snapshot holds nothing worth drawing.
-pub fn CachedLibrary.is_empty(c: CachedLibrary) -> bool {
-    c.version == 0u32 && c.playlists.is_empty() && c.saved_albums.is_empty() && c.followed_artists.is_empty()
-}
 
-/// Age of the snapshot in milliseconds at `now_ms`, saturating at 0 when the clock is behind
-/// the snapshot time.
-pub fn CachedLibrary.age_ms(c: CachedLibrary, now_ms: u64) -> u64 {
-    if c.saved_at_ms == 0u64 || now_ms <= c.saved_at_ms { 0u64 } else { now_ms - c.saved_at_ms }
-}

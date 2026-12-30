@@ -338,8 +338,4 @@ priv fn api_send_json(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, bo
     api_send(mut ctx, ticket, method, url, body, "application/json", true)
 }
 
-/// Splits a successful response body for a parser; 204/empty bodies become `[]`.
-priv fn response_body(resp: music.HttpResponse) -> Vec<u8> {
-    if resp.body.len() == 0u64 { return [] }
-    resp.body.clone()
-}
+

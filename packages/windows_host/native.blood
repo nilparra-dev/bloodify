@@ -20,7 +20,7 @@ pub shareable extern service NativeSys {
     fn wh_http_is_cancelled(req: u64) -> u32 = "wh_http_is_cancelled"
     fn wh_http_release(req: u64) = "wh_http_release"
     fn wh_http_done(req: u64) = "wh_http_done"
-    fn wh_http_execute(req: u64, method: [u8], url: [u8], headers: [u8], body: [u8], timeout_ms: u64, max_bytes: u64) -> u32 = "wh_http_execute"
+    fn wh_http_execute(req: u64, method: [u8], url: [u8], headers: [u8], body: [u8], timeout_ms: u64, max_bytes: u64, allow_redirects: u32) -> u32 = "wh_http_execute"
     fn wh_http_status(req: u64) -> u32 = "wh_http_status"
     fn wh_http_truncated(req: u64) -> u32 = "wh_http_truncated"
     fn wh_http_headers_len(req: u64) -> u64 = "wh_http_headers_len"

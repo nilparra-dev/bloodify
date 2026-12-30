@@ -61,12 +61,6 @@ pub fn redact(text: str) -> str {
         if raw.len() == 0u64 { continue }
         let token = clean_token(raw)
         if token.len() == 0u64 { continue }
-        if redact_next {
-            out.push_str("<redacted>")
-            out.push_byte(' ')
-            redact_next = false
-            continue
-        }
         let lower = std.text.ascii_lower_str(token)
         let sensitive = lower.contains("token")
             || lower.contains("secret")
@@ -80,6 +74,14 @@ pub fn redact(text: str) -> str {
             || lower.contains("refresh")
             || lower.contains("access_key")
             || lower.contains("key")
+        if redact_next {
+            out.push_str("<redacted>")
+            out.push_byte(' ')
+            // A scheme word such as `Bearer` is itself sensitive, so keep redacting the value
+            // that follows it instead of stopping after the scheme.
+            redact_next = sensitive
+            continue
+        }
         let email = token.contains("@") && token.contains(".")
         let url = lower.contains("://")
         let looks_secret = long_secret(token)

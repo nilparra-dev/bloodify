@@ -17,9 +17,12 @@ pub const ARTWORK_MAX_SOURCE_PIXELS: u64 = 16_000_000u64
 
 /// Largest target bitmap accepted, 1024 x 1024 pixels (4 MiB of RGBA8).
 pub const ARTWORK_MAX_TARGET_PIXELS: u64 = 1_048_576u64
+/// Largest target side in pixels; keeps side and pixel arithmetic bounded.
+priv const ARTWORK_MAX_TARGET_DIM: u64 = 4096u64
 
 priv const ARTWORK_URL_MAX_BYTES: u64 = 1024u64
 priv const ARTWORK_QUEUE_LIMIT: u64 = 256u64
+priv const ARTWORK_MAX_WAITERS: u64 = 32u64
 priv const ARTWORK_MAX_CACHED_BYTES: u64 = 4u64 * 1024u64 * 1024u64 + 4096u64
 priv const ARTWORK_FILE_MAGIC: [u8; 4] = b"BART"
 priv const ARTWORK_FILE_VERSION: u32 = 1u32
@@ -262,6 +265,7 @@ priv fn artwork_decode_file(bytes: [u8], key: str, url: str) -> Option<music.Art
     let width = std.bytes.load_u32_le(bytes, 8u64)
     let height = std.bytes.load_u32_le(bytes, 12u64)
     if width == 0u32 || height == 0u32 { return .None }
+    if width.to_u64() > ARTWORK_MAX_TARGET_DIM || height.to_u64() > ARTWORK_MAX_TARGET_DIM { return .None }
     let key_len = std.bytes.load_u32_le(bytes, 16u64).to_u64()
     if key_len > ARTWORK_URL_MAX_BYTES + 32u64 { return .None }
     if ARTWORK_HEADER_PREFIX + key_len + 8u64 > n { return .None }
@@ -287,7 +291,7 @@ priv fn artwork_target_size(src_w: u32, src_h: u32, want: u32) -> Option<(u32, u
     let w = artwork_ceil_div(src_w.to_u64() * want64, short)
     let h = artwork_ceil_div(src_h.to_u64() * want64, short)
     if w == 0u64 || h == 0u64 { return .None }
-    if w > 4096u64 || h > 4096u64 { return .None }
+    if w > ARTWORK_MAX_TARGET_DIM || h > ARTWORK_MAX_TARGET_DIM { return .None }
     if w * h > ARTWORK_MAX_TARGET_PIXELS { return .None }
     .Some((w.to_u32(), h.to_u32()))
 }
@@ -781,16 +785,34 @@ priv fn ArtworkEngine.get(w: ArtworkEngine, owner: music.OwnerId, url: str, want
     })
     if hit { return request }
     let existing = false
+    let rejected = false
     w.ui.with(|mut ui: ArtworkUi| {
         match artwork_find_waiter_job(ui.jobs.view_of(), key) {
             .Some(idx) => {
                 existing = true
-                ui.jobs[idx].waiters.push(request)
+                if ui.jobs[idx].waiters.len() >= ARTWORK_MAX_WAITERS {
+                    artwork_out_push(mut ui, music.ArtworkStoreEvent.Ready {
+                        request
+                        url: url.clone()
+                        outcome: .Err(music.Problem.Unexpected { detail: "too many requests share this artwork" })
+                    })
+                } else {
+                    ui.jobs[idx].waiters.push(request)
+                }
             }
-            .None => ()
+            .None => {
+                if ui.jobs.len() >= ARTWORK_QUEUE_LIMIT {
+                    rejected = true
+                    artwork_out_push(mut ui, music.ArtworkStoreEvent.Ready {
+                        request
+                        url: url.clone()
+                        outcome: .Err(music.Problem.Unexpected { detail: "the artwork store is busy" })
+                    })
+                }
+            }
         }
     })
-    if existing { return request }
+    if existing || rejected { return request }
     let filename = artwork_filename(key)
     let path = std.path.join(w.artwork_dir, filename)
     let has_disk = std.sync.Shared.with_mutex(w.shared, |mut sh: ArtworkShared| -> bool {
@@ -880,7 +902,19 @@ priv fn ArtworkEngine.get(w: ArtworkEngine, owner: music.OwnerId, url: str, want
 
 priv fn ArtworkEngine.cache_info(w: ArtworkEngine, owner: music.OwnerId) -> music.RequestId {
     let request = music.new_request(owner)
-    w.ui.with(|mut ui: ArtworkUi| { ui.pending_ops.push(request) })
+    let accepted = false
+    w.ui.with(|mut ui: ArtworkUi| {
+        if ui.pending_ops.len() < ARTWORK_QUEUE_LIMIT {
+            ui.pending_ops.push(request)
+            accepted = true
+        } else {
+            artwork_out_push(mut ui, music.ArtworkStoreEvent.CacheInfo {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "the artwork store is busy" })
+            })
+        }
+    })
+    if !accepted { return request }
     let job = ArtworkJob { cancel_id: request.raw, kind: ArtworkJobKind.CacheInfo { request } }
     match std.sync.Sink.try_send(w.jobs, move job) {
         .Ok(()) => ()
@@ -916,11 +950,21 @@ priv fn ArtworkEngine.cache_info(w: ArtworkEngine, owner: music.OwnerId) -> musi
 
 priv fn ArtworkEngine.clear_cache(w: ArtworkEngine, owner: music.OwnerId) -> music.RequestId {
     let request = music.new_request(owner)
+    let accepted = false
     w.ui.with(|mut ui: ArtworkUi| {
-        ui.mem.truncate(0u64)
-        ui.mem_bytes = 0u64
-        ui.pending_ops.push(request)
+        if ui.pending_ops.len() < ARTWORK_QUEUE_LIMIT {
+            ui.mem.truncate(0u64)
+            ui.mem_bytes = 0u64
+            ui.pending_ops.push(request)
+            accepted = true
+        } else {
+            artwork_out_push(mut ui, music.ArtworkStoreEvent.Cleared {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "the artwork store is busy" })
+            })
+        }
     })
+    if !accepted { return request }
     let job = ArtworkJob { cancel_id: request.raw, kind: ArtworkJobKind.Clear { request } }
     match std.sync.Sink.try_send(w.jobs, move job) {
         .Ok(()) => ()
