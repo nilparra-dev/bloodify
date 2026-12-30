@@ -903,12 +903,13 @@ priv fn on_retry_pairing(mut state: State, owner: music.OwnerId) -> u64 needs { 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     let _ = screen
-    let title_style = v.style(ui.Style { font: design.font(design.TYPE_DISPLAY, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let title_style = desktop.shell.title_style(mut v, pal)
     v.col("setup", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.nav_setup(), title_style)
             v.describe_heading()
         }
+        design.divider(mut v, "header_line", pal)
         match state.phase {
             .Loading => draw_loading(pal, mut v),
             .Failed { .. } => {
@@ -919,7 +920,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 }
                 design.error_state(mut v, "setup_failed", spec, pal, .Some(desktop.Msg.Setup(Msg.Reload)))
             }
-            .Ready => draw_ready(state, pal, mut v),
+            .Ready => draw_ready(state, pal, screen.logo, mut v),
         }
     }
 }
@@ -934,18 +935,18 @@ priv fn draw_loading(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     })
 }
 
-priv fn draw_ready(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_ready(state: State, pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     design.scroll_area(mut v, "setup_scroll", 0.0, |mut v| {
         v.row("setup_center", ui.Box {
             w: .Fill
             h: .Hug
             justify: .Center
-            pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_2, right: design.PAGE_EDGE, bottom: design.SPACE_8 }
+            pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: design.SPACE_8 }
         }, |mut v| {
             v.col("setup_column", ui.Box { w: .Fill, max_w: COLUMN_W, h: .Hug, gap: design.SPACE_4 }, |mut v| {
                 draw_step_progress(state.step, pal, mut v)
                 match state.step {
-                    .Intro => draw_intro(pal, mut v),
+                    .Intro => draw_intro(pal, logo, mut v),
                     .Account => draw_account(state, pal, mut v),
                     .Player => draw_player(state, pal, mut v),
                     .Pairing => draw_pairing(state, pal, mut v),
@@ -983,9 +984,9 @@ priv fn draw_step_progress(step: Step, pal: design.Palette, mut v: ui.View<deskt
 
 priv fn card_style(mut v: ui.View<desktop.Msg>, pal: design.Palette) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(pal.raised)
-        border_w: design.BORDER_W
-        border: .Some(pal.border_strong)
+        bg: .Some(pal.card)
+        border_w: pal.hair
+        border: .Some(pal.border)
         radius: design.RADIUS_LG
         pad: ui.Insets.all(design.SPACE_6)
     })
@@ -1064,8 +1065,9 @@ priv fn draw_progress_bar(mut v: ui.View<desktop.Msg>, key: str, frac: f32, pal:
 
 // --- Intro ---
 
-priv fn draw_intro(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "intro_card", pal, |mut v| {
+        design.logo(mut v, "logo", design.LOGO_LG, logo, pal)
         draw_title(mut v, "title", desktop.text.setup_intro_title(), pal)
         draw_body(mut v, "intro", desktop.text.setup_intro_body(), pal)
         draw_small(mut v, "needs_label", desktop.text.setup_intro_needs_label(), pal)
@@ -1150,7 +1152,7 @@ priv fn draw_account_form(state: State, pal: design.Palette, mut v: ui.View<desk
 priv fn draw_redirect_row(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let box_st = v.style(ui.Style {
         bg: .Some(pal.panel)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(pal.border_strong)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SPACE_3, 0.0)
@@ -1386,7 +1388,7 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
         draw_body(mut v, "body", desktop.text.setup_pairing_body(), pal)
         let device_box = v.style(ui.Style {
             bg: .Some(pal.panel)
-            border_w: design.BORDER_W
+            border_w: pal.hair
             border: .Some(pal.border_strong)
             radius: design.RADIUS_MD
             pad: ui.Insets.all(design.SPACE_3)

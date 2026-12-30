@@ -123,7 +123,7 @@ test "seek drag previews locally and sends one seek command on release" {
         let shell = ui.FakeShell {}
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
 
-        let action = ui.key("root").child("player_bar").child("center").child("seek").child("action")
+        let action = ui.key("root").child("player_bar").child("center").child("seek_row").child("seek").child("action")
         let .Some(rect) = scene.rect_of(action) else { assert false; return }
         let y = rect.y + rect.h * 0.5
         let x1 = rect.x + rect.w * 0.25
@@ -199,10 +199,10 @@ test "unavailable actions disable controls and missing setup offers a way out" {
         let prev = bar.child("center").child("transport").child("prev").child("action")
         let play = bar.child("center").child("transport").child("play_pause").child("action")
         let next = bar.child("center").child("transport").child("next").child("action")
-        let seek = bar.child("center").child("seek").child("action")
-        let shuffle = bar.child("right").child("extras").child("shuffle").child("action")
-        let repeat = bar.child("right").child("extras").child("repeat").child("action")
-        let volume = bar.child("right").child("volume_row").child("volume").child("action")
+        let seek = bar.child("center").child("seek_row").child("seek").child("action")
+        let shuffle = bar.child("center").child("transport").child("shuffle").child("action")
+        let repeat = bar.child("center").child("transport").child("repeat").child("action")
+        let volume = bar.child("right").child("volume").child("action")
         for id in [prev, play, next, seek, shuffle, repeat, volume] {
             let .Some(sem) = scene.a11y.node(id) else { assert false; return }
             assert (sem.flags & ui.DISABLED) != 0u8
@@ -353,7 +353,7 @@ test "one-second tick advances the displayed position while playing" {
         scene.input_with(mut app, ui.Input.Tick { now_ns: 1_000_000_000u64 }, harness_draw, harness_on)
         assert app.player.now_ms == 52_000u64
         assert app.player.playback.position_at(app.player.now_ms) == 12_000u64
-        let time_id = ui.key("root").child("player_bar").child("center").child("transport").child("time")
+        let time_id = ui.key("root").child("player_bar").child("center").child("seek_row").child("elapsed")
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, harness_draw)
         assert scene.a11y.speak(time_id).contains("0:12")
     }

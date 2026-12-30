@@ -22,6 +22,7 @@ The default folder is `%LOCALAPPDATA%\Programs\Bloodify`; the installer never el
 |---|---|
 | App | `Bloodify.exe` |
 | Icon | `app.ico` |
+| Logo the app shows | `assets\logo\logo.png` |
 | Fonts (next to the exe, where `design.install_fonts` looks) | `assets\fonts\*`, including the font licences |
 | Notices | `THIRD-PARTY-NOTICES.md` |
 | Readme | `README.md` when present in the repository |

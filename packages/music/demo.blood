@@ -1,4 +1,4 @@
-﻿/// Believable demo data for demo mode and tests: 40 playlists (one with 10,000 songs, one
+/// Believable demo data for demo mode and tests: 40 playlists (one with 10,000 songs, one
 /// empty, one whose contents are unavailable), 24 artists, 72 releases and 480 songs, liked
 /// songs, recently played and searchable names. Every artist, album, song and playlist is
 /// invented; nothing here refers to a real recording.
@@ -152,6 +152,63 @@ pub fn artwork(id: str, missing: bool) -> music.Artwork {
             music.ArtworkImage { url: "${ARTWORK_BASE}/${id}/640.jpg", width: 640u64, height: 640u64 },
         ]
     }
+}
+
+/// Largest side in pixels of a drawn cover.
+const COVER_MAX_PX: u64 = 320u64
+
+/// Background and shape colours of the drawn covers, as sRGB bytes.
+const COVER_INKS: [[u8; 6]; 8] = [
+    [0x1du8, 0x2bu8, 0x4fu8, 0xf2u8, 0xb1u8, 0x5cu8],
+    [0x5au8, 0x1eu8, 0x2eu8, 0xf0u8, 0x8au8, 0x7bu8],
+    [0xd9u8, 0xc6u8, 0xa5u8, 0x8cu8, 0x3bu8, 0x2au8],
+    [0x2au8, 0x1fu8, 0x3du8, 0xb5u8, 0x8cu8, 0xd6u8],
+    [0x12u8, 0x3cu8, 0x46u8, 0xe8u8, 0xdbu8, 0xc0u8],
+    [0xc9u8, 0x5bu8, 0x3cu8, 0x2bu8, 0x1au8, 0x1du8],
+    [0x9fu8, 0xb4u8, 0xc7u8, 0x24u8, 0x3au8, 0x5eu8],
+    [0x25u8, 0x25u8, 0x28u8, 0xd8u8, 0xd4u8, 0xccu8],
+]
+
+/// A flat two-colour cover for a demo artwork URL, `want_px` on each side up to 320, or `.None`
+/// for any other URL. The colours and the shape depend only on the item in the URL, so every size
+/// of one cover matches.
+pub fn cover(url: str, want_px: u64) -> Option<music.ArtworkBitmap> {
+    if !url.starts_with(ARTWORK_BASE) { return .None }
+    let slash = url.rfind("/") ?? url.len()
+    let hash: u32 = 2_166_136_261u32
+    for b in std.bytes.of_str(url[0..slash]) {
+        hash = std.u32.wrapping_mul(hash ^ b.to_u32(), 16_777_619u32)
+    }
+    let mixed = hash ^ (hash >> 15u32)
+    let inks = COVER_INKS[(mixed % 8u32).to_u64()]
+    let shape = (mixed / 8u32) % 4u32
+    let side = if want_px == 0u64 || want_px > COVER_MAX_PX { COVER_MAX_PX } else { want_px }
+    let scale = side.to_f32()
+    let pixels: Vec<u8> = Vec.filled<u8>(side * side * 4u64, 255u8)
+    let at = 0u64
+    for row in 0..side {
+        let y = (row.to_f32() + 0.5) / scale
+        for col in 0..side {
+            let x = (col.to_f32() + 0.5) / scale
+            // Signed distance to the edge of the shape in cover widths, positive inside.
+            let inside: f32 = match shape {
+                0u32 => 0.30 - std.f32.sqrt((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5))
+                1u32 => (x + y - 1.0) * 0.7071
+                2u32 => 0.78 - std.f32.sqrt(x * x + (1.0 - y) * (1.0 - y))
+                _ => 0.10 - std.f32.abs(y - 0.62)
+            }
+            // One pixel of blending keeps the edge smooth.
+            let edge = inside * scale + 0.5
+            let t = if edge <= 0.0 { 0.0 } else if edge >= 1.0 { 1.0 } else { edge }
+            for ch in 0..3u64 {
+                let from = inks[ch].to_f32()
+                let to = inks[ch + 3u64].to_f32()
+                pixels[at + ch] = (from + (to - from) * t).to_u8()
+            }
+            at += 4u64
+        }
+    }
+    .Some(music.ArtworkBitmap { url: url.clone(), width: side.to_u32(), height: side.to_u32(), pixels })
 }
 
 /// The name of release `ix` (0..RELEASE_COUNT).

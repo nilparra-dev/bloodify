@@ -2,8 +2,9 @@
 /// bounded id registry that deduplicates uploads by URL and pixel size.
 namespace desktop.shell
 
-/// Most decoded bitmaps waiting for upload. Newer answers beyond this drop the oldest.
-pub const MAX_PENDING_UPLOADS: u64 = 32
+/// Most decoded bitmaps waiting for upload. Newer answers beyond this drop the oldest, so it
+/// holds every cover one page can ask for: they may all arrive before the window's next upload.
+pub const MAX_PENDING_UPLOADS: u64 = 128
 
 /// Most uploaded images kept alive at once. The least recently used image is released first.
 pub const MAX_UPLOADED_IMAGES: u64 = 128

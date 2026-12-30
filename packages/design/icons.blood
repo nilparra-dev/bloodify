@@ -38,6 +38,10 @@ pub enum Icon {
     User
     Warning
     Music
+    Theme
+    Power
+    Tray
+    Key
 }
 
 /// Size, colour and optional accessible label of one icon. An empty `label` makes the icon
@@ -56,18 +60,18 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
     let st = ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND }
     let thick = ui.canvas.StrokeStyle { width: w * 2.2, ink, caps: ui.CAP_ROUND }
     match kind {
-        .Play => poly(mut c, s, st, [pt(s, 8.0, 5.0), pt(s, 19.0, 12.0), pt(s, 8.0, 19.0), pt(s, 8.0, 5.0)])
+        .Play => solid_tri(mut c, s, st, 8.0, 5.5, 19.0, 12.0, 8.0, 18.5)
         .Pause => {
             seg(mut c, s, thick, 9.0, 5.5, 9.0, 18.5)
             seg(mut c, s, thick, 15.0, 5.5, 15.0, 18.5)
         }
         .Next => {
-            poly(mut c, s, st, [pt(s, 5.0, 5.5), pt(s, 14.5, 12.0), pt(s, 5.0, 18.5), pt(s, 5.0, 5.5)])
-            seg(mut c, s, thick, 19.0, 5.5, 19.0, 18.5)
+            solid_tri(mut c, s, st, 5.5, 6.0, 14.5, 12.0, 5.5, 18.0)
+            seg(mut c, s, st, 18.5, 6.0, 18.5, 18.0)
         }
         .Previous => {
-            poly(mut c, s, st, [pt(s, 19.0, 5.5), pt(s, 9.5, 12.0), pt(s, 19.0, 18.5), pt(s, 19.0, 5.5)])
-            seg(mut c, s, thick, 5.0, 5.5, 5.0, 18.5)
+            solid_tri(mut c, s, st, 18.5, 6.0, 9.5, 12.0, 18.5, 18.0)
+            seg(mut c, s, st, 5.5, 6.0, 5.5, 18.0)
         }
         .Shuffle => {
             poly(mut c, s, st, [pt(s, 3.5, 7.0), pt(s, 8.0, 7.0), pt(s, 16.0, 17.0), pt(s, 20.5, 17.0)])
@@ -137,9 +141,9 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
             seg(mut c, s, st, 14.0, 14.0, 14.0, 20.0)
         }
         .Library => {
-            seg(mut c, s, thick, 5.0, 4.5, 5.0, 19.5)
-            seg(mut c, s, thick, 10.0, 4.5, 10.0, 19.5)
-            seg(mut c, s, thick, 15.2, 4.8, 19.0, 19.2)
+            seg(mut c, s, st, 5.0, 4.5, 5.0, 19.5)
+            seg(mut c, s, st, 10.0, 4.5, 10.0, 19.5)
+            seg(mut c, s, st, 15.2, 4.8, 19.0, 19.2)
         }
         .Plus => {
             seg(mut c, s, st, 12.0, 5.0, 12.0, 19.0)
@@ -189,6 +193,27 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
             seg(mut c, s, thick, 6.2, 18.2, 8.8, 18.2)
             seg(mut c, s, thick, 16.2, 16.2, 18.8, 16.2)
         }
+        .Theme => {
+            // A circle with one half shaded.
+            ring(mut c, s, st, 12.0, 12.0, 8.4)
+            seg(mut c, s, st, 12.0, 3.6, 12.0, 20.4)
+            seg(mut c, s, st, 15.0, 6.0, 15.0, 18.0)
+            seg(mut c, s, st, 18.0, 8.4, 18.0, 15.6)
+        }
+        .Power => {
+            seg(mut c, s, st, 12.0, 3.5, 12.0, 11.5)
+            c.arc(pt(s, 12.0, 12.8), 7.6 * s, 0.0 - 0.75, 3.8916, st)
+        }
+        .Tray => {
+            poly(mut c, s, st, [pt(s, 4.0, 13.0), pt(s, 4.0, 19.0), pt(s, 20.0, 19.0), pt(s, 20.0, 13.0)])
+            seg(mut c, s, st, 12.0, 4.5, 12.0, 14.0)
+            poly(mut c, s, st, [pt(s, 8.0, 10.5), pt(s, 12.0, 14.5), pt(s, 16.0, 10.5)])
+        }
+        .Key => {
+            ring(mut c, s, st, 7.8, 16.2, 3.8)
+            seg(mut c, s, st, 10.6, 13.4, 19.5, 4.5)
+            seg(mut c, s, st, 15.8, 8.2, 18.6, 11.0)
+        }
     }
 }
 
@@ -205,6 +230,12 @@ priv fn poly(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, pts: [ui.c
     for i in 0..(pts.len() - 1u64) {
         c.line(pts[i], pts[i + 1u64], st)
     }
+}
+
+/// A filled triangle whose outline is stroked in the same ink, which rounds its corners.
+priv fn solid_tri(mut c: ui.canvas.Ctx, s: f32, st: ui.canvas.StrokeStyle, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32) {
+    c.tri_solid(pt(s, ax, ay), pt(s, bx, by), pt(s, cx, cy), st.ink, 0u32)
+    poly(mut c, s, st, [pt(s, ax, ay), pt(s, bx, by), pt(s, cx, cy), pt(s, ax, ay)])
 }
 
 /// A three-point open polyline: the first segment, then the second; the closing point is the
@@ -268,11 +299,15 @@ priv fn heart_filled(mut c: ui.canvas.Ctx, s: f32, ink: ui.Color) {
         ui.canvas.Pt.new(20.1, 12.0), ui.canvas.Pt.new(18.8, 14.0), ui.canvas.Pt.new(16.8, 16.2), ui.canvas.Pt.new(14.4, 18.2),
     ]
     let center = ui.canvas.Pt.new(12.0 * s, 10.8 * s)
+    let seam = ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND }
     for i in 0..24u64 {
         let a = pt(s, outline[i].x, outline[i].y)
         let b_ix: u64 = (i + 1u64) % 24u64
         let b = pt(s, outline[b_ix].x, outline[b_ix].y)
         c.tri_solid(center, a, b, ink, 0u32)
+        // Each triangle fades at its own edges. Strokes over the seams keep the fill even.
+        c.line(center, a, seam)
+        c.line(a, b, seam)
     }
 }
 

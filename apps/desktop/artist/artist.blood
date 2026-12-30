@@ -90,7 +90,7 @@ pub fn list_height(window_h: f32) -> f32 {
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     let inner_w = desktop.shell.panel_inner_w(screen.win_w)
-    let row_w = desktop.shell.content_w(screen.win_w) - design.SPACE_2 * 2.0
+    let row_w = inner_w
     let body_style = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let note_style = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     v.col("artist", ui.Box.fill(), |mut v| {
@@ -201,7 +201,7 @@ priv fn draw_header(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
 
 priv fn draw_list(state: State, pal: design.Palette, inner_w: f32, row_w: f32, mut v: ui.View<desktop.Msg>) {
     let at = state.list.shown()
-    let rows_open = v.open_list("artist_albums", ui.Box.fill(), at)
+    let rows_open = v.open_list("artist_albums", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
     for i in at.first..at.end {
         if i < state.albums.len() {
             draw_album_row(state, i, pal, inner_w, row_w, mut v)
@@ -226,18 +226,18 @@ priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(pal.hover)
         pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(ui.Color.clear())
-        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
-        pad: ui.Insets.xy(design.SPACE_2, 0.0)
-        focus_for: row_id
+        pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
+        focus_for: pal.focus_target(row_id)
     })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let sub_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
     let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
-    let text_w = if row_w > 80.0 { row_w - 80.0 } else { 80.0 }
+    let text_max = row_w - design.ARTWORK_ROW_SIZE - design.SPACE_3
+    let text_w = if text_max > 80.0 { text_max } else { 80.0 }
     let sub_text = desktop.text.artist_album_meta(album.kind, album.release_year)
     let label = "${album.name}, ${sub_text}"
     v.row_ix(raw, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {

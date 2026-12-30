@@ -54,7 +54,10 @@ Package {
             "wh_desktop_update_media",
             "wh_desktop_clear_media",
             "wh_desktop_monitor_work_areas",
-            "wh_desktop_window_geometry"
+            "wh_desktop_window_geometry",
+            "wh_desktop_set_titlebar_controls",
+            "wh_desktop_input_state",
+            "wh_desktop_app_window"
         ]
         windows: Link {
             c_sources: [

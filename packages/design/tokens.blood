@@ -3,27 +3,38 @@
 /// components draw from these, never from literal colours, sizes or font names.
 namespace design
 
-/// One theme's colours. `border`, `border_strong` and `hover` are translucent and composite
-/// over whatever surface sits under them.
+/// One theme's colours. `hover` and `scrim` are translucent and composite over whatever surface
+/// sits under them; every other colour is opaque.
 @derive(Eq)
 pub struct Palette {
     /// Window, sidebar and player bar.
     pub backdrop: ui.Color
     /// Content panel.
     pub panel: ui.Color
-    /// Selected rows, fields and menus.
+    /// Groups of rows on `panel`.
+    pub card: ui.Color
+    /// Buttons, fields and menus.
     pub raised: ui.Color
+    /// Selected rows in the sidebar and in lists.
+    pub selected: ui.Color
     /// Pressed and nested surfaces.
     pub raised_strong: ui.Color
+    /// Track of a segmented control and the plate under the picked segment.
+    pub groove: ui.Color
+    pub plate: ui.Color
+    /// Edge of a search field at rest: none in dark, a hairline in light, where its fill is white.
+    pub search_edge: ui.Color
+    /// Empty part of a slider and a switch that is off.
+    pub track: ui.Color
     /// Titles and main text.
     pub text: ui.Color
     /// Artists and details.
     pub text_muted: ui.Color
     /// Placeholders and disabled text only.
     pub text_faint: ui.Color
-    /// Dividers: white or black at 8%.
+    /// Dividers: white or black at 8% over `panel`.
     pub border: ui.Color
-    /// Field and control edges: white or black at 20%.
+    /// Field and control edges: white or black at 14% over `panel`.
     pub border_strong: ui.Color
     /// Hover fill: white at 6% in dark, black at 4% in light.
     pub hover: ui.Color
@@ -31,50 +42,90 @@ pub struct Palette {
     pub accent: ui.Color
     /// Playing song and active icons; the red safe for small text on `panel`.
     pub accent_text: ui.Color
-    /// Keyboard focus ring.
-    pub focus: ui.Color
     /// Overlay scrim behind dialogs and menus: black at 55%.
     pub scrim: ui.Color
+    /// Strength of the short shadow under raised controls.
+    pub shadow: f32
+    /// Width of borders and dividers in points: one physical pixel at the window's scale, so edges
+    /// stay crisp at 125% and 150%.
+    pub hair: f32 = 1.0
+    /// True while the primary mouse button is down. The control under the pointer sinks.
+    pub pointer_down: bool = false
+    /// True while the person moves with Tab. Focus rings show only then, never after a click.
+    pub keyboard: bool = false
+}
+
+/// `id` when keyboard focus should be drawn around it, or nothing.
+pub fn Palette.focus_target(pal: Palette, id: ui.Id) -> ui.Id {
+    if pal.keyboard { id } else { ui.Id.none() }
+}
+
+/// Translucent `ink` that looks like `amount` of it mixed over `base` in sRGB, the way design
+/// tools show it. `ui` blends alpha in linear light, where the same number comes out several
+/// times stronger over dark greys, so the alpha is solved from the wanted result.
+priv fn veil(base: ui.Color, ink: ui.Color, amount: f32) -> ui.Color {
+    let wanted = ui.Color.over_srgb(base, ink, amount)
+    let span = ink.r - base.r
+    if span == 0.0 { return ink.with_alpha(amount) }
+    ink.with_alpha(ui.clamp01((wanted.r - base.r) / span))
 }
 
 /// Dark palette: greys from the `oc-2` theme.
 pub fn dark() -> Palette {
+    let panel = ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
+    let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     Palette {
         backdrop: ui.Color.srgb(0x08u8, 0x08u8, 0x08u8, 1.0)
-        panel: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
+        panel
+        card: ui.Color.srgb(0x1cu8, 0x1cu8, 0x1cu8, 1.0)
         raised: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
+        selected: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
         raised_strong: ui.Color.srgb(0x2eu8, 0x2eu8, 0x2eu8, 1.0)
+        groove: ui.Color.srgb(0x24u8, 0x24u8, 0x24u8, 1.0)
+        plate: ui.Color.srgb(0x12u8, 0x12u8, 0x12u8, 1.0)
+        search_edge: ui.Color.clear()
+        track: ui.Color.srgb(0x3au8, 0x3au8, 0x3au8, 1.0)
         text: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
         text_muted: ui.Color.srgb(0xaeu8, 0xaeu8, 0xaeu8, 1.0)
         text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
-        border: ui.Color.srgb(255u8, 255u8, 255u8, 0.08)
-        border_strong: ui.Color.srgb(255u8, 255u8, 255u8, 0.20)
-        hover: ui.Color.srgb(255u8, 255u8, 255u8, 0.06)
+        border: ui.Color.over_srgb(panel, white, 0.08)
+        border_strong: ui.Color.over_srgb(panel, white, 0.14)
+        hover: veil(panel, white, 0.06)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xffu8, 0x40u8, 0x57u8, 1.0)
-        focus: ui.Color.srgb(0xa2u8, 0xbcu8, 0xffu8, 1.0)
-        scrim: ui.Color.srgb(0u8, 0u8, 0u8, 0.55)
+        scrim: veil(white, black, 0.55)
+        shadow: 0.40
     }
 }
 
 /// Light palette: greys from the `oc-2` theme.
 pub fn light() -> Palette {
+    let panel = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let white = panel
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     Palette {
         backdrop: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
-        panel: ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-        raised: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
+        panel
+        card: ui.Color.srgb(0xfau8, 0xfau8, 0xfau8, 1.0)
+        raised: panel
+        selected: ui.Color.srgb(0xeeu8, 0xeeu8, 0xeeu8, 1.0)
         raised_strong: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
+        groove: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
+        plate: panel
+        search_edge: ui.Color.over_srgb(panel, black, 0.14)
+        track: ui.Color.srgb(0xdbu8, 0xdbu8, 0xdbu8, 1.0)
         text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
         text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
         // 5.1:1 on panel white and 4.9:1 on backdrop #fafafa, so placeholders stay readable.
         text_faint: ui.Color.srgb(0x6eu8, 0x6eu8, 0x6eu8, 1.0)
-        border: ui.Color.srgb(0u8, 0u8, 0u8, 0.08)
-        border_strong: ui.Color.srgb(0u8, 0u8, 0u8, 0.20)
-        hover: ui.Color.srgb(0u8, 0u8, 0u8, 0.04)
+        border: ui.Color.over_srgb(panel, black, 0.08)
+        border_strong: ui.Color.over_srgb(panel, black, 0.14)
+        hover: veil(panel, black, 0.04)
         accent: ui.Color.srgb(0xdcu8, 0x1fu8, 0x3au8, 1.0)
         accent_text: ui.Color.srgb(0xc5u8, 0x1au8, 0x33u8, 1.0)
-        focus: ui.Color.srgb(0x76u8, 0x98u8, 0xfdu8, 1.0)
-        scrim: ui.Color.srgb(0u8, 0u8, 0u8, 0.55)
+        scrim: veil(white, black, 0.55)
+        shadow: 0.12
     }
 }
 
@@ -105,7 +156,8 @@ pub fn text_scaled(pt: f32) -> f32 {
     pt * TEXT_SCALE
 }
 
-/// Type sizes in points: 12, 13 (controls), 14 (body), 16, 20 and 28.
+/// Type sizes in points: 12, 13 (controls), 14 (body), 16 (section headings), 20 (page titles)
+/// and 28 (the name of an open playlist, album or artist).
 pub const TYPE_XS: f32 = 12.0
 pub const TYPE_CONTROL: f32 = 13.0
 pub const TYPE_BODY: f32 = 14.0
@@ -131,12 +183,15 @@ pub const FACE_INTER_REGULAR: u8 = ui.FACE_USER
 pub const FACE_INTER_MEDIUM: u8 = ui.FACE_USER + 1u8
 pub const FACE_INTER_BOLD: u8 = ui.FACE_USER + 2u8
 pub const FACE_NUMBERS: u8 = ui.FACE_USER + 3u8
+/// Inter drawn for large sizes: tighter and finer. [[font]] picks it from [[TYPE_HEADING]] up.
+pub const FACE_INTER_DISPLAY: u8 = ui.FACE_USER + 4u8
 
 /// Folder holding the bundled font files, relative to the folder that contains the executable.
 pub const FONT_DIR: str = "assets\\fonts"
 pub const FONT_FILE_REGULAR: str = "Inter-Regular.ttf"
 pub const FONT_FILE_MEDIUM: str = "Inter-Medium.ttf"
 pub const FONT_FILE_BOLD: str = "Inter-Bold.ttf"
+pub const FONT_FILE_DISPLAY: str = "Inter-Display.ttf"
 
 /// One bundled font file and the face slot it fills.
 pub struct FontFile {
@@ -145,14 +200,15 @@ pub struct FontFile {
     pub weight: u8
 }
 
-/// The four font files the design system registers. The numbers file is built from the
+/// The font files the design system registers. The numbers file is built from the
 /// `font_numbers` token, so replacing OpenMono with Inter changes that token and this file
 /// name together.
-pub fn font_files() -> [FontFile; 4] {
+pub fn font_files() -> [FontFile; 5] {
     [
         FontFile { face: FACE_INTER_REGULAR, file: FONT_FILE_REGULAR, weight: 0u8 },
         FontFile { face: FACE_INTER_MEDIUM, file: FONT_FILE_MEDIUM, weight: 0u8 },
         FontFile { face: FACE_INTER_BOLD, file: FONT_FILE_BOLD, weight: 0u8 },
+        FontFile { face: FACE_INTER_DISPLAY, file: FONT_FILE_DISPLAY, weight: 0u8 },
         FontFile { face: FACE_NUMBERS, file: "${font_numbers}-Regular.ttf", weight: 0u8 },
     ]
 }
@@ -177,11 +233,13 @@ pub fn install_system_fonts<WinId, Msg>(mut runner: ui.app.Runner<WinId, Msg>) n
     runner.font(FACE_INTER_REGULAR, "Segoe UI", 0u8)
     runner.font(FACE_INTER_MEDIUM, "Segoe UI", 1u8)
     runner.font(FACE_INTER_BOLD, "Segoe UI", 3u8)
+    runner.font(FACE_INTER_DISPLAY, "Segoe UI", 3u8)
     runner.font(FACE_NUMBERS, "Consolas", 0u8)
 }
 
-/// Weight to the toolkit's face slot: the bundled files registered by [[install_fonts]].
-pub fn face(weight: u16) -> u8 {
+/// Size and weight to the toolkit's face slot: the bundled files registered by [[install_fonts]].
+pub fn face(size: f32, weight: u16) -> u8 {
+    if weight >= WEIGHT_BOLD && size >= TYPE_HEADING { return FACE_INTER_DISPLAY }
     if weight >= WEIGHT_BOLD { FACE_INTER_BOLD }
     else if weight >= WEIGHT_MEDIUM { FACE_INTER_MEDIUM }
     else { FACE_INTER_REGULAR }
@@ -189,12 +247,12 @@ pub fn face(weight: u16) -> u8 {
 
 /// A text font from the scale, scaled by [[TEXT_SCALE]].
 pub fn font(size: f32, weight: u16) -> ui.Font {
-    ui.Font.sized(text_scaled(size), face(weight))
+    ui.Font.sized(text_scaled(size), face(size, weight))
 }
 
 /// A centered or right-aligned text font from the scale, scaled by [[TEXT_SCALE]].
 pub fn font_aligned(size: f32, weight: u16, align: ui.TextAlign) -> ui.Font {
-    ui.Font.aligned(text_scaled(size), face(weight), align)
+    ui.Font.aligned(text_scaled(size), face(size, weight), align)
 }
 
 /// The font for times and durations, scaled by [[TEXT_SCALE]]. Only this function and
@@ -245,15 +303,22 @@ pub const RADIUS_XL: f32 = 12.0
 
 // --- Layout ---
 
+/// Strip along the top that replaces the Windows title bar: the app name, Back and Forward on
+/// the left and the window buttons on the right. Matches the drag region `ui` gives a unified
+/// window.
+pub const TITLEBAR_H: f32 = 36.0
 /// Sidebar width and item height.
 pub const SIDEBAR_W: f32 = 240.0
 pub const SIDEBAR_ITEM_H: f32 = 32.0 * TEXT_SCALE
 pub const SIDEBAR_ITEM_PAD_X: f32 = 12.0
-/// Gap between the window edge and the raised content panel.
+/// Gap between the window edge and the raised content panel, and between the panel edge and the
+/// hover fill of its rows.
 pub const PANEL_MARGIN: f32 = 8.0
 /// Inset from the content panel's edge and the height of a page header.
 pub const PAGE_EDGE: f32 = 20.0
 pub const PAGE_HEADER_H: f32 = 52.0 * TEXT_SCALE
+/// Space between a page header's hairline and the content below it.
+pub const PAGE_TOP: f32 = 16.0
 /// Song row heights: with artwork and without.
 pub const SONG_ROW_H: f32 = 48.0 * TEXT_SCALE
 pub const SONG_ROW_NO_ART_H: f32 = 36.0 * TEXT_SCALE
@@ -265,16 +330,27 @@ pub const WINDOW_MIN_H: f32 = 560.0
 /// Below this window width the queue covers the content instead of sitting beside it.
 pub const QUEUE_BREAKPOINT: f32 = 1040.0
 
-// --- Focus ---
+// --- Motion ---
 
-/// Width of the keyboard focus ring in points.
-pub const FOCUS_RING_W: f32 = 2.0
-
-/// Keyboard focus ring around a control of the given corner radius, in the theme's focus
-/// colour.
-pub fn focus_ring(p: Palette, radius: f32) -> ui.Style {
-    ui.Style { border_w: FOCUS_RING_W, border: .Some(p.focus), radius }
+/// A press goes down at once and comes back with a slight overshoot.
+pub const PRESS_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.09, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.30, bounce: 0.28 }
 }
+/// Things that slide or change size: switch thumbs, the selected segment, the dot of a mode.
+pub const SLIDE_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.22, bounce: 0.12 }
+    exit: motion.Spring { duration: 0.22, bounce: 0.12 }
+}
+/// Panels that appear over the page: a short fade and rise.
+pub const OVERLAY_SPRING: motion.Spring = motion.Spring { duration: 0.20, bounce: 0.0 }
+pub const OVERLAY_RISE: f32 = 8.0
+
+/// How much smaller a held button and a held icon button get.
+pub const PRESS_SINK: f32 = 0.03
+pub const PRESS_SINK_ICON: f32 = 0.10
+/// How much smaller an icon gets halfway through changing into another, as in play and pause.
+pub const SWAP_SINK: f32 = 0.30
 
 /// Text and icons on top of `accent`: white in both themes, 4.9:1 against the accent red.
 pub fn on_accent() -> ui.Color {
@@ -284,11 +360,12 @@ pub fn on_accent() -> ui.Color {
 // --- Icons ---
 
 /// Icon sizes in points.
+pub const ICON_XS: f32 = 12.0
 pub const ICON_SM: f32 = 16.0
 pub const ICON_LG: f32 = 20.0
 /// Stroke widths for the canvas icons at 16 and 20 px.
-pub const ICON_STROKE_SM: f32 = 1.5
-pub const ICON_STROKE_LG: f32 = 1.75
+pub const ICON_STROKE_SM: f32 = 1.25
+pub const ICON_STROKE_LG: f32 = 1.5
 
 // --- Artwork ---
 
@@ -299,40 +376,71 @@ pub const ARTWORK_RADIUS_LG: f32 = 8.0
 pub const ARTWORK_ROW_SIZE: f32 = 36.0
 pub const ARTWORK_HEADER_SIZE: f32 = 160.0
 
+/// The app's logo on the welcome screen and in a settings row, and its corners as a share of its
+/// side.
+pub const LOGO_LG: f32 = 128.0
+pub const LOGO_SM: f32 = 64.0
+pub const LOGO_ROUND: f32 = 0.2
+
 // --- Controls ---
 
-/// Edge width of controls and dividers.
+/// Room layouts leave for an edge. Edges themselves are drawn [`Palette.hair`] wide.
 pub const BORDER_W: f32 = 1.0
+/// Mix of the text ink over the panel for a disabled icon button.
+pub const DISABLED_INK: f32 = 0.30
 /// Whole-control opacity while disabled.
 pub const DISABLED_OPACITY: f32 = 0.45
 /// How far a hover or press shifts a solid fill toward white or black.
-pub const HOVER_ALPHA: f32 = 0.10
+pub const HOVER_ALPHA: f32 = 0.06
 pub const PRESSED_ALPHA: f32 = 0.18
+/// Light at the top edge of an accent surface, fading to nothing at the bottom.
+pub const SHEEN_ALPHA: f32 = 0.16
 
 /// Button heights and horizontal padding by size.
+pub const BUTTON_H_XS: f32 = 24.0 * TEXT_SCALE
 pub const BUTTON_H_SM: f32 = 28.0 * TEXT_SCALE
 pub const BUTTON_H_MD: f32 = 32.0 * TEXT_SCALE
 pub const BUTTON_H_LG: f32 = 36.0 * TEXT_SCALE
 pub const BUTTON_PAD_X: f32 = 12.0
+/// Height of the box a control's label is drawn in. `ui` centres single-line text only in boxes
+/// up to 2.2 times the type size and pins it to the top of taller ones.
+pub const LABEL_BOX_H: f32 = 20.0 * TEXT_SCALE
+
+/// Padding that centres a label of [[LABEL_BOX_H]] in a control `h` points tall.
+pub fn label_pad(left: f32, right: f32, h: f32) -> ui.Insets {
+    let y = if h > LABEL_BOX_H { (h - LABEL_BOX_H) * 0.5 } else { 0.0 }
+    ui.Insets { left, top: y, right, bottom: y }
+}
 /// Square icon button sides by size.
 pub const ICON_BUTTON_SM: f32 = 28.0 * TEXT_SCALE
 pub const ICON_BUTTON_MD: f32 = 32.0 * TEXT_SCALE
 pub const ICON_BUTTON_LG: f32 = 36.0 * TEXT_SCALE
 
 /// Height of a single-line text field and its horizontal padding.
-pub const FIELD_H: f32 = 34.0 * TEXT_SCALE
+pub const FIELD_H: f32 = 32.0 * TEXT_SCALE
 pub const FIELD_PAD_X: f32 = 10.0
+/// Height of the line inside a field. `ui` draws the caret and the selection exactly this tall.
+pub const FIELD_LINE_H: f32 = 18.0 * TEXT_SCALE
+/// Mix of the text ink into the edge of the field being edited.
+pub const FIELD_FOCUS_ALPHA: f32 = 0.30
 
 /// Switch track, thumb, inset and the height of the row holding the switch and its label.
 pub const SWITCH_W: f32 = 36.0
 pub const SWITCH_H: f32 = 20.0
 pub const SWITCH_THUMB: f32 = 16.0
 pub const SWITCH_INSET: f32 = 2.0
-pub const SWITCH_ROW_H: f32 = 40.0 * TEXT_SCALE
+/// How much wider the thumb gets while held.
+pub const SWITCH_STRETCH: f32 = 4.0
+pub const SWITCH_ROW_H: f32 = 56.0 * TEXT_SCALE
 
-/// Segmented control height and inner padding.
-pub const SEGMENT_H: f32 = 30.0 * TEXT_SCALE
-pub const SEGMENT_PAD: f32 = 2.0
+/// Rows of a card: smallest height, inset and the gap after the icon.
+pub const CARD_ROW_H: f32 = 56.0 * TEXT_SCALE
+pub const CARD_PAD_X: f32 = 20.0
+pub const CARD_ICON_GAP: f32 = 16.0
+
+/// Segmented control height and the space on each side of its widest label.
+pub const SEGMENT_H: f32 = 28.0 * TEXT_SCALE
+pub const SEGMENT_PAD: f32 = 12.0
 
 /// Menu panel width, row height, padding and shadow.
 pub const MENU_W: f32 = 240.0
@@ -363,18 +471,26 @@ pub const SKELETON_RADIUS: f32 = 4.0
 /// Icon size in empty and error states.
 pub const STATE_ICON: f32 = 28.0
 
+/// Shadow right under raised controls.
+pub const CONTROL_SHADOW_BLUR: f32 = 2.0
+pub const CONTROL_SHADOW_DY: f32 = 1.0
+
 /// Shadow used by floating surfaces (menus, dialogs, toasts).
-pub const SHADOW_BLUR: f32 = 12.0
-pub const SHADOW_DY: f32 = 4.0
-pub const SHADOW_ALPHA: f32 = 0.25
+pub const SHADOW_BLUR: f32 = 24.0
+pub const SHADOW_DY: f32 = 10.0
+pub const SHADOW_ALPHA: f32 = 0.35
 
 // --- Music ---
 
-/// Song row horizontal inset, gap between columns and fixed column widths.
-pub const SONG_ROW_PAD_X: f32 = 16.0
+/// Song row horizontal inset, gap between columns and fixed column widths. A row sits
+/// [[PANEL_MARGIN]] inside the panel, so its content starts on [[PAGE_EDGE]].
+pub const SONG_ROW_PAD_X: f32 = PAGE_EDGE - PANEL_MARGIN
 pub const SONG_ROW_GAP: f32 = 12.0
 pub const SONG_INDEX_W: f32 = 24.0
 pub const SONG_DURATION_W: f32 = 44.0
+
+/// Dot under an icon button whose mode is on.
+pub const ACTIVE_DOT: f32 = 4.0
 
 /// Playing indicator bars.
 pub const PLAYING_BAR_W: f32 = 2.0
@@ -383,14 +499,17 @@ pub const PLAYING_BAR_GAP: f32 = 2.0
 /// Seek bar and volume slider heights, track and thumb sizes, and keyboard steps.
 pub const SEEK_BAR_H: f32 = 20.0
 pub const SEEK_TRACK_H: f32 = 4.0
-pub const SEEK_THUMB: f32 = 10.0
+pub const SEEK_THUMB: f32 = 12.0
 pub const SEEK_DEFAULT_W: f32 = 240.0
 pub const SEEK_STEP_MS: u64 = 5000u64
 pub const SEEK_PAGE_MS: u64 = 30000u64
 
+/// How much larger a slider's thumb gets while held.
+pub const THUMB_GROW: f32 = 0.30
+
 pub const VOLUME_H: f32 = 20.0
 pub const VOLUME_TRACK_H: f32 = 4.0
-pub const VOLUME_THUMB: f32 = 10.0
+pub const VOLUME_THUMB: f32 = 12.0
 pub const VOLUME_DEFAULT_W: f32 = 120.0
 pub const VOLUME_STEP: f32 = 0.05
 pub const VOLUME_PAGE_STEP: f32 = 0.10

@@ -95,7 +95,7 @@ try {
     $outDir = Join-Path $root "build\installer"
     $installer = Join-Path $outDir "$appName-$appVersion-setup.exe"
 
-    foreach ($required in @($issPath, (Join-Path $root "assets\app.ico"), (Join-Path $root "assets\fonts"))) {
+    foreach ($required in @($issPath, (Join-Path $root "assets\app.ico"), (Join-Path $root "assets\fonts"), (Join-Path $root "assets\logo\logo.png"))) {
         if (-not (Test-Path -LiteralPath $required)) { throw "missing $required" }
     }
 

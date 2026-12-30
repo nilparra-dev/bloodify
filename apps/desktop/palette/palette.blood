@@ -149,7 +149,7 @@ pub fn State.new() -> State {
 
 /// The node id of the palette field, so opening the palette moves keyboard focus there.
 pub fn field_id() -> ui.Id {
-    ui.key("root").child("palette").child("palette_center").child("palette_panel").child("field")
+    ui.key("root").child("palette").child("palette_center").child("palette_panel").child("field").child("input")
 }
 
 /// Draws the palette over the window while it is open; a no-op when closed.
@@ -159,17 +159,21 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let scrim = v.style(ui.Style {
         overlay: true
         blocks_input: true
-        bg: .Some(pal.scrim)
+        bg: .Some(ui.Color.clear())
+        fade_exit: true
+        transition: .Curve(design.OVERLAY_SPRING)
     })
     let panel = v.style(ui.Style {
         bg: .Some(pal.panel)
-        border_w: design.BORDER_W
+        border_w: pal.hair
         border: .Some(pal.border_strong)
         radius: design.RADIUS_XL
         pad: ui.Insets.all(design.SPACE_4)
         shadow_blur: design.SHADOW_BLUR
         shadow_dy: design.SHADOW_DY
         shadow_alpha: design.SHADOW_ALPHA
+        enter_dy: design.OVERLAY_RISE
+        transition: .Curve(design.OVERLAY_SPRING)
     })
     let empty_title_st = v.style(ui.Style { font: design.font_aligned(design.TYPE_BODY, design.WEIGHT_MEDIUM, .Center), color: .Some(pal.text) })
     let empty_body_st = v.style(ui.Style { font: design.font_aligned(design.TYPE_CONTROL, design.WEIGHT_REGULAR, .Center), color: .Some(pal.text_muted) })
@@ -178,7 +182,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let error_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
 
     v.stack("palette", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
-        let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        let backdrop_st = v.style(design.backdrop_style(pal.scrim))
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
         v.on_click(desktop.Msg.Palette(Msg.Close))
         v.decorative()
@@ -192,9 +196,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             v.col("palette_panel", ui.Box { w: .Fixed { pt: panel_w }, h: .Fixed { pt: PALETTE_H }, gap: design.SPACE_3, style: panel }) { mut v =>
                 v.describe_dialog()
                 v.describe_label(desktop.text.palette_field_label())
-                design.text_field(mut v, "field", desktop.text.palette_field_label(), state.query, pal, false, |move text| desktop.Msg.Palette(Msg.Typed(text)))
-                v.on_key(ui.KeyIn.Up, ui.Mods {}, desktop.Msg.Palette(Msg.Up))
-                v.on_key(ui.KeyIn.Down, ui.Mods {}, desktop.Msg.Palette(Msg.Down))
+                design.search_field(mut v, "field", desktop.text.palette_field_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Palette(Msg.Typed(text)), .Some((desktop.Msg.Palette(Msg.Up), desktop.Msg.Palette(Msg.Down))))
 
                 v.col("palette_body", ui.Box { w: .Fill, h: .Fill, gap: design.SPACE_2 }) { mut v =>
                     if state.entries.is_empty() {
@@ -371,7 +373,7 @@ priv fn command_icon(id: CommandId) -> design.Icon {
         .Pause => .Pause
         .Next => .Next
         .Shuffle => .Shuffle
-        .ThemeDark | .ThemeLight | .ThemeFollow => .User
+        .ThemeDark | .ThemeLight | .ThemeFollow => .Theme
         .Settings => .Settings
         .Setup => .Volume
         .SignOut => .Close
@@ -1062,15 +1064,12 @@ priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut
     let id = v.scope_id().index(ix)
     let height = entry_height(entry)
     let st = v.style(ui.Style {
-        bg: .Some(if selected { pal.raised } else { ui.Color.clear() })
-        hover_bg: .Some(if selected { pal.raised } else { pal.hover })
+        bg: .Some(if selected { pal.selected } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { pal.selected } else { pal.hover })
         pressed_bg: .Some(pal.raised_strong)
-        border_w: design.BORDER_W
-        border: .Some(if selected { pal.border_strong } else { ui.Color.clear() })
-        pressed_border: .Some(pal.focus)
         radius: design.RADIUS_MD
         pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0)
-        focus_for: id
+        focus_for: pal.focus_target(id)
         opacity: if disabled { design.DISABLED_OPACITY } else { 1.0 }
     })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)

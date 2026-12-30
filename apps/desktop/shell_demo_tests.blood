@@ -662,7 +662,7 @@ priv fn scroll_collection_zero(mut scene: ui.Scene<desktop.Msg>, mut app: deskto
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     scene.input_with(
         mut app,
-        ui.Input.Wheel { x: 600.0, y: 300.0, dy: 4.0 },
+        ui.Input.Wheel { x: 600.0, y: 300.0, dy: 2.0 },
         draw_collection_only,
         update_shell_state,
     )
@@ -725,7 +725,7 @@ test "playlist draw and steady scroll allocate nothing after warm-up" {
         for _ in 0..3u64 {
             scene.input_with(
                 mut app,
-                ui.Input.Wheel { x: 600.0, y: 300.0, dy: 4.0 },
+                ui.Input.Wheel { x: 600.0, y: 300.0, dy: 2.0 },
                 draw_collection_only,
                 update_shell_state,
             )
@@ -879,5 +879,51 @@ test "frame timing statistics summarize average, p95, max and overruns" {
             i += 1u64
         }
         assert std.perf.heap_allocs() == a0 && log.frames == 0u64
+    }
+}
+
+test "bundled fonts are found beside the program and above a build folder" {
+    provide { std.sys.MemFs } {
+        assert desktop.shell.font_base("C:\\App\\Bloodify.exe") is .None
+        let folder = std.path.join("C:\\App", design.FONT_DIR)
+        let _ = (try std.sys.Fs.make_dir_all(folder))
+        let _ = (try std.sys.Fs.write(design.font_path("C:\\App", design.FONT_FILE_REGULAR), std.bytes.of_str("ttf")))
+        assert desktop.shell.font_base("C:\\App\\Bloodify.exe") == .Some("C:\\App")
+        assert desktop.shell.font_base("C:\\App\\build\\Bloodify.exe") == .Some("C:\\App")
+    }
+}
+
+test "the logo is made at the exact size the screen needs" {
+    provide { std.sys.MemFs } {
+        assert desktop.shell.read_logo("C:\\App", 1.25) is .None
+        let _ = (try std.sys.Fs.make_dir_all("C:\\App\\assets\\logo"))
+        let side = 512u32
+        let source = image.Image { w: side, h: side, pixels: Vec.filled<u8>(side.to_u64() * side.to_u64() * 4u64, 255u8) }
+        let png = image.png_encode(source)?
+        let _ = (try std.sys.Fs.write(std.path.join("C:\\App", desktop.shell.LOGO_FILE), png))
+        let .Some(logo) = desktop.shell.read_logo("C:\\App", 1.25) else { assert false; return }
+        assert logo.w == 160u32 && logo.h == 160u32
+        assert logo.pixels.len() == 160u64 * 160u64 * 4u64
+    }
+}
+
+test "a click shows its press for a moment and never a focus ring" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.InputChanged { pointer_down: true, keyboard: false }))
+        let first = app.press_token
+        // The release only schedules the end, so a quick tap stays visible.
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.InputChanged { pointer_down: false, keyboard: false }))
+        assert app.pointer_down
+        // A second press started meanwhile; the first one's end must not cut it short.
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.InputChanged { pointer_down: true, keyboard: false }))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.PressEnded(first)))
+        assert app.pointer_down
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.PressEnded(app.press_token)))
+        assert !app.pointer_down
+
+        let button = ui.key("root").child("go")
+        assert design.dark().focus_target(button).is_none()
+        assert design.Palette { keyboard: true, ..design.dark() }.focus_target(button) == button
     }
 }

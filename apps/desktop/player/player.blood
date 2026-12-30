@@ -20,6 +20,12 @@ const RIGHT_W: f32 = 280.0
 /// Volume slider width inside the right section.
 const VOLUME_W: f32 = 100.0
 
+/// Widest the transport and seek bar get in a large window.
+const CENTER_MAX_W: f32 = 600.0
+
+/// Width of the elapsed and total times beside the seek bar.
+const TIME_W: f32 = 40.0
+
 /// One progress tick each second while playback advances.
 const TICK_MS: i64 = 1000i64
 const TICK_MS_U64: u64 = 1000u64
@@ -162,11 +168,13 @@ pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen,
     let gap = design.SPACE_4
     let inner_w = screen.win_w - design.PAGE_EDGE * 2.0
     let center_raw = inner_w - NOW_W - RIGHT_W - gap * 2.0
-    let center_w = if center_raw < 160.0 { 160.0 } else { center_raw }
+    let center_w = std.num.min<f32>(if center_raw < 160.0 { 160.0 } else { center_raw }, CENTER_MAX_W)
 
-    v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, gap, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
+    v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
         draw_now_playing(state, pal, NOW_W, mut v)
+        v.space()
         draw_center(state, pal, center_w, mut v)
+        v.space()
         draw_right(state, pal, RIGHT_W, mut v)
     }
 }
@@ -192,13 +200,13 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: u
             label: desktop.text.player_artwork()
         }
         design.artwork(mut v, "art", art_spec, pal)
-        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        v.col("meta", ui.Box { w: .Hug, max_w: meta_w, h: .Hug, gap: 0.0 }) { mut v =>
             match state.playback.item {
                 .Some(track) => {
-                    design.fitted_text_box(mut v, "title", track.name, title_font, meta_w, .Fill, title_style)
+                    design.fitted_text_box(mut v, "title", track.name, title_font, meta_w, .Hug, title_style)
                     v.describe_label(track.name)
                     let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
-                    design.fitted_text_box(mut v, "artist", artist, meta_font, meta_w, .Fill, meta_style)
+                    design.fitted_text_box(mut v, "artist", artist, meta_font, meta_w, .Hug, meta_style)
                     v.describe_label(artist)
                 }
                 .None => {
@@ -206,7 +214,7 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: u
                 }
             }
         }
-        design.icon_button(mut v, "save", save_label, save_icon, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !has_track }, pal, desktop.Msg.Player(Msg.ToggleSave))
+        design.icon_button(mut v, "save", save_label, save_icon, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !has_track, accent: state.saved, flipped: state.saved }, pal, desktop.Msg.Player(Msg.ToggleSave))
     }
 }
 
@@ -233,18 +241,21 @@ priv fn draw_transport(state: State, pal: design.Palette, mut v: ui.View<desktop
     let can_play = if playing { state.playback.actions.pause } else { state.playback.actions.play }
     let play_icon: design.Icon = if playing { .Pause } else { .Play }
     let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
-    let time_style = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted) })
-    let time_text = match state.playback.item {
-        .Some(track) => "${music.format_duration(shown_position(state))} / ${music.format_duration(track.duration_ms)}"
-        .None => ""
+    let shuffle_on = state.playback.shuffle
+    let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on() } else { desktop.text.player_shuffle_off() }
+    let repeat_label = match state.playback.repeat {
+        .Off => desktop.text.player_repeat_off()
+        .Context => desktop.text.player_repeat_context()
+        .Track => desktop.text.player_repeat_track()
     }
+    let repeat_icon: design.Icon = if state.playback.repeat is .Track { .RepeatOne } else { .Repeat }
+    let repeat_on = !(state.playback.repeat is .Off)
     v.row("transport", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: design.SPACE_2 }) { mut v =>
+        design.icon_button(mut v, "shuffle", shuffle_label, .Shuffle, design.IconButtonSpec { active: shuffle_on, disabled: !state.playback.actions.set_shuffle }, pal, desktop.Msg.Player(Msg.ToggleShuffle))
         design.icon_button(mut v, "prev", desktop.text.player_prev(), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
-        design.icon_button(mut v, "play_pause", play_label, play_icon, design.IconButtonSpec { kind: .Primary, size: .Lg, disabled: !can_play }, pal, desktop.Msg.Player(Msg.PlayPause))
+        design.icon_button(mut v, "play_pause", play_label, play_icon, design.IconButtonSpec { kind: .Primary, size: .Lg, disabled: !can_play, round: true, flipped: playing }, pal, desktop.Msg.Player(Msg.PlayPause))
         design.icon_button(mut v, "next", desktop.text.player_next(), .Next, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
-        if time_text.len() > 0u64 {
-            v.text("time", time_text, time_style)
-        }
+        design.icon_button(mut v, "repeat", repeat_label, repeat_icon, design.IconButtonSpec { active: repeat_on, disabled: !state.playback.actions.set_repeat }, pal, desktop.Msg.Player(Msg.CycleRepeat))
     }
 }
 
@@ -253,7 +264,7 @@ priv fn draw_seek(state: State, pal: design.Palette, center_w: f32, mut v: ui.Vi
         .Some(track) => track.duration_ms
         .None => 0u64
     }
-    let seek_w = if center_w > design.SEEK_THUMB { center_w } else { design.SEEK_DEFAULT_W }
+    let seek_w = center_w - (TIME_W + design.SPACE_2) * 2.0
     let can_seek = state.setup.is_ready() && state.playback.actions.seek && duration > 0u64
     let spec = design.SeekSpec {
         position_ms: shown_position(state)
@@ -261,67 +272,49 @@ priv fn draw_seek(state: State, pal: design.Palette, center_w: f32, mut v: ui.Vi
         width: seek_w
         disabled: !can_seek
     }
-    design.seek_bar(mut v, "seek", desktop.text.player_seek(), spec, pal, |ev| desktop.Msg.Player(Msg.Seek(ev)))
+    let elapsed_st = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
+    let total_st = v.style(ui.Style { font: design.numbers_font(design.TYPE_XS), color: .Some(pal.text_muted) })
+    let elapsed = if duration > 0u64 { music.format_duration(shown_position(state)) } else { "" }
+    let total = if duration > 0u64 { music.format_duration(duration) } else { "" }
+    v.row("seek_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
+        v.text_box("elapsed", elapsed, .Fixed { pt: TIME_W }, .Hug, elapsed_st)
+        design.seek_bar(mut v, "seek", desktop.text.player_seek(), spec, pal, |ev| desktop.Msg.Player(Msg.Seek(ev)))
+        v.text_box("total", total, .Fixed { pt: TIME_W }, .Hug, total_st)
+    }
 }
 
 priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.View<desktop.Msg>) {
-    let meta_style = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    let device = if state.playback.device_name.len() > 0u64 {
-        desktop.text.player_device_named(state.playback.device_name)
-    } else {
-        desktop.text.player_device()
-    }
-    let icon_gap = design.SPACE_1
-    let device_w = right_w - design.BUTTON_H_MD * 3.0 - icon_gap * 3.0 - design.SPACE_2
-
-    v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, align: .End, justify: .Center, gap: design.SPACE_1 }) { mut v =>
-        v.row("extras", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center, gap: icon_gap }) { mut v =>
-            if state.setup.is_ready() {
-                let shuffle_on = state.playback.shuffle
-                let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on() } else { desktop.text.player_shuffle_off() }
-                let shuffle_kind: design.ButtonKind = if shuffle_on { .Secondary } else { .Ghost }
-                design.icon_button(mut v, "shuffle", shuffle_label, .Shuffle, design.IconButtonSpec { kind: shuffle_kind, size: .Md, disabled: !state.playback.actions.set_shuffle }, pal, desktop.Msg.Player(Msg.ToggleShuffle))
-                let repeat_label = match state.playback.repeat {
-                    .Off => desktop.text.player_repeat_off()
-                    .Context => desktop.text.player_repeat_context()
-                    .Track => desktop.text.player_repeat_track()
-                }
-                let repeat_icon: design.Icon = if state.playback.repeat is .Track { .RepeatOne } else { .Repeat }
-                let repeat_kind: design.ButtonKind = if state.playback.repeat is .Off { .Ghost } else { .Secondary }
-                design.icon_button(mut v, "repeat", repeat_label, repeat_icon, design.IconButtonSpec { kind: repeat_kind, size: .Md, disabled: !state.playback.actions.set_repeat }, pal, desktop.Msg.Player(Msg.CycleRepeat))
-            }
-            design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
-            v.space()
-            design.fitted_text_box(mut v, "device", device, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), device_w, .Fixed { pt: device_w }, meta_style)
+    let ready = state.setup.is_ready()
+    let volume_pct = state.playback.volume
+    let volume_icon: design.Icon = if volume_pct == 0u8 { .Muted } else { .Volume }
+    let volume_block_w = if ready { design.ICON_SM + VOLUME_W + design.SPACE_2 * 2.0 } else { 0.0 }
+    let line_w = right_w - design.BUTTON_H_MD - design.SPACE_2 - volume_block_w
+    v.row("right", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .End, gap: design.SPACE_2 }) { mut v =>
+        if state.notice is .Some(_) {
+            draw_notice(state, pal, line_w, mut v)
+        } else if plays_elsewhere(state) {
+            let device_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
+            let device_st = v.style(ui.Style { font: device_font, color: .Some(pal.text_muted) })
+            let device = desktop.text.player_device_named(state.playback.device_name)
+            design.fitted_text_box(mut v, "device", device, device_font, line_w, .Hug, device_st)
             v.describe_label(device)
         }
-        if state.setup.is_ready() {
-            draw_volume_row(state, pal, right_w, mut v)
-        } else if state.notice is .Some(_) {
-            v.row("notice_idle", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-                draw_notice(state, pal, right_w, mut v)
-            }
+        design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec {}, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+        if ready {
+            design.icon(mut v, "volume_icon", volume_icon, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
+            design.volume_slider(mut v, "volume", desktop.text.player_volume(), design.VolumeSpec { value: volume_pct.to_f32() / 100.0, width: VOLUME_W, disabled: !state.playback.actions.set_volume }, pal, |changed| {
+                let clamped = design.volume_clamped(changed)
+                let pct = std.f32.round(clamped * 100.0).to_u64()
+                desktop.Msg.Player(Msg.Volume(if pct > 100u64 { 100u8 } else { pct.to_u8() }))
+            })
         }
     }
 }
 
-priv fn draw_volume_row(state: State, pal: design.Palette, right_w: f32, mut v: ui.View<desktop.Msg>) {
-    let volume_pct = state.playback.volume
-    let can_volume = state.setup.is_ready() && state.playback.actions.set_volume
-    let icon_kind: design.Icon = if volume_pct == 0u8 { .Muted } else { .Volume }
-    let notice_w = right_w - design.ICON_SM - design.SPACE_2 - VOLUME_W - design.SPACE_2
-    v.row("volume_row", ui.Box { w: .Fill, h: .Fixed { pt: design.VOLUME_H }, align: .Center, gap: design.SPACE_2 }) { mut v =>
-        design.icon(mut v, "volume_icon", icon_kind, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
-        let value = volume_pct.to_f32() / 100.0
-        design.volume_slider(mut v, "volume", desktop.text.player_volume(), design.VolumeSpec { value, width: VOLUME_W, disabled: !can_volume }, pal, |changed| {
-            let clamped = design.volume_clamped(changed)
-            let pct = std.f32.round(clamped * 100.0).to_u64()
-            desktop.Msg.Player(Msg.Volume(if pct > 100u64 { 100u8 } else { pct.to_u8() }))
-        })
-        if state.notice is .Some(_) {
-            draw_notice(state, pal, if notice_w > 0.0 { notice_w } else { 0.0 }, mut v)
-        }
-    }
+/// True when Spotify reports a device other than this app. Playing here is the normal case and
+/// needs no label.
+priv fn plays_elsewhere(state: State) -> bool {
+    state.playback.device_name.len() > 0u64 && state.playback.device_name != music.product.NAME
 }
 
 priv fn draw_notice(state: State, pal: design.Palette, width: f32, mut v: ui.View<desktop.Msg>) {

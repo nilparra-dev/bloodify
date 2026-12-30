@@ -32,7 +32,7 @@ SOFTWARE.
 
 ## Inter
 
-`assets/fonts/Inter-Regular.ttf`, `assets/fonts/Inter-Medium.ttf` and `assets/fonts/Inter-Bold.ttf` are Inter 4.1 from <https://github.com/rsms/inter>.
+`assets/fonts/Inter-Regular.ttf`, `assets/fonts/Inter-Medium.ttf`, `assets/fonts/Inter-Bold.ttf` and `assets/fonts/Inter-Display.ttf` are fixed weights cut from the variable font of Inter 4.1, <https://github.com/rsms/inter>, by `assets/make-fonts.py`.
 
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 

@@ -31,11 +31,14 @@ pub fn Outcome.requested(n: u64) -> Outcome {
     Outcome { requests: n }
 }
 
-/// What drawing may read besides the palette: the window size. Drawing never starts work.
+/// What drawing may read besides the palette: the window size and the uploaded logo. Drawing never
+/// starts work.
 @derive(Copy, Eq, Show)
 pub struct Screen {
     pub win_w: f32
     pub win_h: f32
+    /// The Bloodify logo, once the window holds it.
+    pub logo: Option<ui.ImageId> = .None
 }
 
 /// One answer from an interface service, wrapped so features can receive their own answers
