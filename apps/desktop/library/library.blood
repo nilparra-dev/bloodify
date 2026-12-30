@@ -29,6 +29,18 @@ const FOOTER_H: f32 = 44.0
 const MAX_ART: u64 = 96
 const LIKED_ENTRY: u64 = 18_446_744_073_709_551_615u64
 
+/// The New playlist header button, focused again when the create dialog closes.
+priv fn new_playlist_id() -> ui.Id {
+    ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+        .child("library_root").child("library").child("header").child("new_playlist").child("action")
+}
+
+/// The playlist name field inside the create dialog, focused when the dialog opens.
+priv fn create_name_id() -> ui.Id {
+    ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+        .child("library_root").child("library_create").child("center").child("middle").child("panel").child("create_name")
+}
+
 /// The four states of one library list.
 @derive(Eq, Show)
 pub enum LoadState {
@@ -172,6 +184,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         v.col("library", ui.Box.fill(), |mut v| {
             v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
                 v.text("title", desktop.text.nav_library(), title_style)
+                v.describe_heading()
                 v.space()
                 design.button(mut v, "new_playlist", desktop.text.library_new_playlist(), design.ButtonSpec { kind: .Primary, icon: .Some(.Plus), size: .Sm }, pal, desktop.Msg.Library(Msg.OpenCreate))
             })
@@ -310,6 +323,7 @@ priv fn draw_create_dialog(state: State, pal: design.Palette, caption: ui.StyleI
     design.dialog(mut v, "library_create", state.create_open, desktop.text.library_create_title(), pal, desktop.Msg.Library(Msg.DismissCreate), |mut v| {
         v.text("caption", desktop.text.library_create_label(), caption)
         design.text_field(mut v, "create_name", desktop.text.library_create_label(), state.create_name, pal, false, |move text| desktop.Msg.Library(Msg.CreateName(text)))
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Library(Msg.CreateConfirm))
         if state.create_error.len() > 0u64 {
             v.text("error", state.create_error, error_st)
         }
@@ -338,9 +352,11 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
     let text_w = if inner_w > 80.0 { inner_w - 80.0 } else { 80.0 }
     if state.tab == TAB_LIKED && raw == LIKED_ENTRY {
         let tile_st = v.style(ui.Style { bg: .Some(pal.raised), radius: design.ARTWORK_RADIUS_SM })
+        let liked_title = desktop.text.library_liked_title()
+        let liked_label = "${liked_title}, ${desktop.text.song_count(state.liked_meta.total)}"
         v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
             v.on_click(desktop.Msg.Library(Msg.OpenRow(LIKED_ENTRY)))
-            v.describe_label(desktop.text.library_liked_title())
+            v.describe_label(liked_label)
             v.stack("liked_tile", ui.Box { w: .Fixed { pt: design.ARTWORK_ROW_SIZE }, h: .Fixed { pt: design.ARTWORK_ROW_SIZE }, style: tile_st }, |mut v| {
                 v.row("center", ui.Box.fill(), |mut v| {
                     v.col("inner", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
@@ -361,11 +377,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.playlists[raw]
             let url = artwork_url(item.artwork, 64u64)
             let image = state.art.image_for_url(url)
+            let sub_text = desktop.text.library_meta_owner(item.owner_name)
+            let label = "${item.name}, ${sub_text}"
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, desktop.text.library_meta_owner(item.owner_name), subtitle_font, styles.text_w)
+            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
-                v.describe_label(item.name)
+                v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
                     v.text_box("title", title, .Fill, .Hug, styles.title)
@@ -378,11 +396,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.albums[raw]
             let url = artwork_url(item.artwork, 64u64)
             let image = state.art.image_for_url(url)
+            let sub_text = desktop.text.library_meta_album(item.artist_names, item.release_year)
+            let label = if sub_text.len() > 0u64 { "${item.name}, ${sub_text}" } else { item.name.clone() }
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, desktop.text.library_meta_album(item.artist_names, item.release_year), subtitle_font, styles.text_w)
+            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
-                v.describe_label(item.name)
+                v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
                     v.text_box("title", title, .Fill, .Hug, styles.title)
@@ -395,11 +415,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.artists[raw]
             let url = artwork_url(item.artwork, 64u64)
             let image = state.art.image_for_url(url)
+            let sub_text = desktop.text.library_meta_followers(item.followers)
+            let label = "${item.name}, ${sub_text}"
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, desktop.text.library_meta_followers(item.followers), subtitle_font, styles.text_w)
+            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
-                v.describe_label(item.name)
+                v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
                     v.text_box("title", title, .Fill, .Hug, styles.title)
@@ -412,12 +434,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.liked[raw]
             let url = artwork_url(item.artwork, 64u64)
             let image = state.art.image_for_url(url)
+            let label = if item.artist_names.len() > 0u64 { "${item.name}, ${item.artist_names}" } else { item.name.clone() }
             let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
             let sub = design.fit_text(mut v, item.artist_names, subtitle_font, styles.text_w)
             let title_style = if item.is_playable() { styles.title } else { styles.title_dim }
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: styles.row }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
-                v.describe_label(item.name)
+                v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
                     v.text_box("title", title, .Fill, .Hug, title_style)
@@ -433,10 +456,29 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     match msg {
         .Page(page) => match page {
             .Entered { owner, route } => match route {
-                .Library => desktop.shell.Outcome.requested(enter(mut state, owner, ctx)),
-                _ => desktop.shell.Outcome.none()
+                .Library => {
+                    if state.create_open {
+                        state.create_open = false
+                        state.create_error = ""
+                        cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
+                    }
+                    desktop.shell.Outcome.requested(enter(mut state, owner, ctx))
+                }
+                _ => {
+                    if state.create_open {
+                        state.create_open = false
+                        state.create_error = ""
+                        cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
+                    }
+                    desktop.shell.Outcome.none()
+                }
             },
             .Left => {
+                if state.create_open {
+                    state.create_open = false
+                    state.create_error = ""
+                    cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
+                }
                 state.playlists_req = .None
                 state.album_req = .None
                 state.artist_req = .None
@@ -507,9 +549,13 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             desktop.shell.Outcome.none()
         }
         .OpenCreate => {
-            state.create_open = true
-            state.create_name = ""
-            state.create_error = ""
+            if !state.create_open {
+                state.create_open = true
+                state.create_name = ""
+                state.create_error = ""
+                cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(true)))
+                cmds.focus(create_name_id())
+            }
             desktop.shell.Outcome.none()
         }
         .CreateName(text) => {
@@ -531,8 +577,12 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         }
         .DismissCreate => {
             if !(state.create_req is .Some(_)) {
-                state.create_open = false
-                state.create_error = ""
+                if state.create_open {
+                    state.create_open = false
+                    state.create_error = ""
+                    cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
+                    cmds.focus(new_playlist_id())
+                }
             }
             desktop.shell.Outcome.none()
         }
@@ -695,6 +745,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.create_open = false
                     state.create_name = ""
                     state.create_error = ""
+                    cmds.send(desktop.Msg.Player(desktop.player.Msg.ModalChanged(false)))
                     cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: info.uri })))
                     return 0u64
                 }

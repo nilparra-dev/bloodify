@@ -100,6 +100,8 @@ pub struct State {
     art_url: str
     art_request: Option<music.RequestId>
     pub art_image: Option<ui.ImageId>
+    /// True while a page dialog is open, so the bar's window shortcuts stay quiet.
+    pub modal_open: bool
     tick_armed: bool
 }
 
@@ -116,6 +118,7 @@ pub enum Msg {
     ToggleSave
     VolumeUp
     VolumeDown
+    ModalChanged(bool)
     Tick
     Service(desktop.shell.ServiceAnswer)
     Image(desktop.shell.ImageReady)
@@ -138,6 +141,7 @@ pub fn State.new() -> State {
         art_url: ""
         art_request: .None
         art_image: .None
+        modal_open: false
         tick_armed: false
     }
 }
@@ -147,11 +151,13 @@ pub fn State.new() -> State {
 /// Draws the player bar across the bottom of the window. Its shortcuts are registered here
 /// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    v.key(ui.KeyIn.Space, ui.Mods {}, desktop.Msg.Player(Msg.PlayPause))
-    v.key(ui.KeyIn.Left, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Prev))
-    v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
-    v.key(ui.KeyIn.Up, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeUp))
-    v.key(ui.KeyIn.Down, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeDown))
+    if !state.modal_open {
+        v.key(ui.KeyIn.Space, ui.Mods {}, desktop.Msg.Player(Msg.PlayPause))
+        v.key(ui.KeyIn.Left, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Prev))
+        v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
+        v.key(ui.KeyIn.Up, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeUp))
+        v.key(ui.KeyIn.Down, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeDown))
+    }
 
     let gap = design.SPACE_4
     let inner_w = screen.win_w - design.PAGE_EDGE * 2.0
@@ -395,6 +401,10 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .VolumeDown => {
             let down = if state.playback.volume > VOLUME_KEY_STEP { state.playback.volume - VOLUME_KEY_STEP } else { 0u8 }
             handle_volume(mut state, down, ctx)
+        }
+        .ModalChanged(open) => {
+            state.modal_open = open
+            desktop.shell.Outcome.none()
         }
         .Tick => {
             state.tick_armed = false
