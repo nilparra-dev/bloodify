@@ -24,7 +24,7 @@ pub struct Sidebar {
 pub fn sidebar_list_h(window_h: f32) -> f32 {
     // Brand, logo, three top destinations, playlist heading and the two bottom destinations
     // sit above the list, with one gap between every child of the sidebar column.
-    let fixed = design.SPACE_3 * 2.0 + design.SIDEBAR_ITEM_H * 6.0 + design.SPACE_6 + 28.0 + design.SPACE_1 * 9.0
+    let fixed = design.SPACE_3 * 2.0 + design.SIDEBAR_ITEM_H * 6.0 + design.SPACE_6 + design.text_scaled(28.0) + design.SPACE_1 * 9.0
     let h = window_h - design.PLAYER_BAR_H - fixed
     if h < 0.0 { 0.0 } else { h }
 }

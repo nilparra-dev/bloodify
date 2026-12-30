@@ -20,6 +20,8 @@ let pal = design.resolve(prefs.theme, windows_is_dark)
 
 Type uses Inter at sizes `TYPE_XS` (12), `TYPE_CONTROL` (13), `TYPE_BODY` (14), `TYPE_TITLE` (16), `TYPE_HEADING` (20) and `TYPE_DISPLAY` (28), with weights `WEIGHT_REGULAR` (440), `WEIGHT_MEDIUM` (530) and `WEIGHT_BOLD` (670). `font(size, weight)` and `font_aligned(size, weight, align)` pick Inter. `numbers_font(size)` is the only function that picks the numbers face behind the `font_numbers` token.
 
+`TEXT_SCALE` (1.0 by default) multiplies type sizes in those three functions and the fixed heights that hold text (sidebar items, page headers, song rows, the player bar, buttons, fields, switches, segmented controls and menu rows). Raising the token scales type and row heights together so larger text is not clipped; `text_scaled(pt)` applies the same factor to another vertical size. Text boxes with `.Fill` width wrap long titles and labels where the layout allows it.
+
 Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are `RADIUS_SM` 4, `RADIUS_MD` 6, `RADIUS_LG` 8 and `RADIUS_XL` 12. Layout tokens cover the sidebar, song rows, player bar, page insets and window bounds. Control and music tokens cover every height, padding, icon size, artwork size, shadow and keyboard step used by the components.
 
 ## Fonts

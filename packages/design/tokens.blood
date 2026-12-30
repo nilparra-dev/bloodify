@@ -94,6 +94,16 @@ pub fn resolve(mode: music.ThemeMode, windows_is_dark: bool) -> Palette {
 
 // --- Type ---
 
+/// Interface text scale, 1.0 by default. Type sizes and the fixed heights that hold them
+/// multiply by this factor together so larger text does not clip inside controls, rows or page
+/// headers.
+pub const TEXT_SCALE: f32 = 1.0
+
+/// `pt` scaled by [[TEXT_SCALE]].
+pub fn text_scaled(pt: f32) -> f32 {
+    pt * TEXT_SCALE
+}
+
 /// Type sizes in points: 12, 13 (controls), 14 (body), 16, 20 and 28.
 pub const TYPE_XS: f32 = 12.0
 pub const TYPE_CONTROL: f32 = 13.0
@@ -176,21 +186,22 @@ pub fn face(weight: u16) -> u8 {
     else { FACE_INTER_REGULAR }
 }
 
-/// A text font from the scale.
+/// A text font from the scale, scaled by [[TEXT_SCALE]].
 pub fn font(size: f32, weight: u16) -> ui.Font {
-    ui.Font.sized(size, face(weight))
+    ui.Font.sized(text_scaled(size), face(weight))
 }
 
-/// A centered or right-aligned text font from the scale.
+/// A centered or right-aligned text font from the scale, scaled by [[TEXT_SCALE]].
 pub fn font_aligned(size: f32, weight: u16, align: ui.TextAlign) -> ui.Font {
-    ui.Font.aligned(size, face(weight), align)
+    ui.Font.aligned(text_scaled(size), face(weight), align)
 }
 
-/// The font for times and durations. Only this function and `font_numbers` pick the numbers
-/// face, so replacing OpenMono with Inter is a one-line change here.
+/// The font for times and durations, scaled by [[TEXT_SCALE]]. Only this function and
+/// `font_numbers` pick the numbers face, so replacing OpenMono with Inter is a one-line change
+/// here.
 pub fn numbers_font(size: f32) -> ui.Font {
     let _ = font_numbers
-    ui.Font.sized(size, FACE_NUMBERS)
+    ui.Font.sized(text_scaled(size), FACE_NUMBERS)
 }
 
 /// Weight to the toolkit's built-in Windows faces, for callers that skip font registration.
@@ -235,18 +246,18 @@ pub const RADIUS_XL: f32 = 12.0
 
 /// Sidebar width and item height.
 pub const SIDEBAR_W: f32 = 240.0
-pub const SIDEBAR_ITEM_H: f32 = 32.0
+pub const SIDEBAR_ITEM_H: f32 = 32.0 * TEXT_SCALE
 pub const SIDEBAR_ITEM_PAD_X: f32 = 12.0
 /// Gap between the window edge and the raised content panel.
 pub const PANEL_MARGIN: f32 = 8.0
 /// Inset from the content panel's edge and the height of a page header.
 pub const PAGE_EDGE: f32 = 20.0
-pub const PAGE_HEADER_H: f32 = 52.0
+pub const PAGE_HEADER_H: f32 = 52.0 * TEXT_SCALE
 /// Song row heights: with artwork and without.
-pub const SONG_ROW_H: f32 = 48.0
-pub const SONG_ROW_NO_ART_H: f32 = 36.0
+pub const SONG_ROW_H: f32 = 48.0 * TEXT_SCALE
+pub const SONG_ROW_NO_ART_H: f32 = 36.0 * TEXT_SCALE
 /// Player bar height along the bottom.
-pub const PLAYER_BAR_H: f32 = 72.0
+pub const PLAYER_BAR_H: f32 = 72.0 * TEXT_SCALE
 /// Smallest window, in logical points.
 pub const WINDOW_MIN_W: f32 = 880.0
 pub const WINDOW_MIN_H: f32 = 560.0
@@ -298,17 +309,17 @@ pub const HOVER_ALPHA: f32 = 0.10
 pub const PRESSED_ALPHA: f32 = 0.18
 
 /// Button heights and horizontal padding by size.
-pub const BUTTON_H_SM: f32 = 28.0
-pub const BUTTON_H_MD: f32 = 32.0
-pub const BUTTON_H_LG: f32 = 36.0
+pub const BUTTON_H_SM: f32 = 28.0 * TEXT_SCALE
+pub const BUTTON_H_MD: f32 = 32.0 * TEXT_SCALE
+pub const BUTTON_H_LG: f32 = 36.0 * TEXT_SCALE
 pub const BUTTON_PAD_X: f32 = 12.0
 /// Square icon button sides by size.
-pub const ICON_BUTTON_SM: f32 = 28.0
-pub const ICON_BUTTON_MD: f32 = 32.0
-pub const ICON_BUTTON_LG: f32 = 36.0
+pub const ICON_BUTTON_SM: f32 = 28.0 * TEXT_SCALE
+pub const ICON_BUTTON_MD: f32 = 32.0 * TEXT_SCALE
+pub const ICON_BUTTON_LG: f32 = 36.0 * TEXT_SCALE
 
 /// Height of a single-line text field and its horizontal padding.
-pub const FIELD_H: f32 = 34.0
+pub const FIELD_H: f32 = 34.0 * TEXT_SCALE
 pub const FIELD_PAD_X: f32 = 10.0
 
 /// Switch track, thumb, inset and the height of the row holding the switch and its label.
@@ -316,15 +327,15 @@ pub const SWITCH_W: f32 = 36.0
 pub const SWITCH_H: f32 = 20.0
 pub const SWITCH_THUMB: f32 = 16.0
 pub const SWITCH_INSET: f32 = 2.0
-pub const SWITCH_ROW_H: f32 = 40.0
+pub const SWITCH_ROW_H: f32 = 40.0 * TEXT_SCALE
 
 /// Segmented control height and inner padding.
-pub const SEGMENT_H: f32 = 30.0
+pub const SEGMENT_H: f32 = 30.0 * TEXT_SCALE
 pub const SEGMENT_PAD: f32 = 2.0
 
 /// Menu panel width, row height, padding and shadow.
 pub const MENU_W: f32 = 240.0
-pub const MENU_ITEM_H: f32 = 32.0
+pub const MENU_ITEM_H: f32 = 32.0 * TEXT_SCALE
 pub const MENU_PAD: f32 = 4.0
 pub const MENU_ITEM_PAD_X: f32 = 12.0
 
