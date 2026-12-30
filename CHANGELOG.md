@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Bloodify is released under the MIT licence.
+
 ### Changed
 
 - Home opens with shortcuts to the lists you played last, including playlists you have not saved. Recent songs sit beside the ones on repeat this month, followed by your top artists and your playlists.
@@ -93,6 +97,6 @@ The first release of Bloodify, a native Windows desktop player for Spotify Premi
 - Soloist is downloaded from Spotify, not bundled. Its builds expire 90 days after their build date, and the app refreshes them during the last 14 days or asks you to download a new one. Install progress is indeterminate.
 - Not included: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
 - Spotify shares up to 80 queue items, and the queue cannot change their order. Liked songs are kept in memory only.
-- The installer and app are unsigned, so Windows SmartScreen may warn you. GitHub Actions CI and release workflows are blocked on this account until billing is fixed. There is no licence file yet.
+- The installer and app are unsigned, so Windows SmartScreen may warn you. GitHub Actions CI and release workflows are blocked on this account until billing is fixed.
 
 Bloodify is not made or endorsed by Spotify.

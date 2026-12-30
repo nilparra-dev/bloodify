@@ -128,4 +128,4 @@ Types and services in `packages/music` are shared by every package and the tests
 - Tests follow `test-audit`: name a failure that would hurt before adding one, extend an existing test first, and keep the total small. No network, real clock or sleeps.
 - Commits use Conventional Commits (`type(scope): summary`), imperative and lowercase, about 70 characters or fewer. Never credit an AI tool in commits, comments or docs.
 - Keep `README.md`, `AGENTS.md` and `docs/architecture.md` in step with behaviour in the same commit.
-- There is no `LICENSE` file yet. Do not add one until the owner chooses a licence.
+- Bloodify is released under the MIT licence in `LICENSE`. Keep `THIRD-PARTY-NOTICES.md` current when adding third-party code or fonts.

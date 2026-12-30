@@ -86,8 +86,11 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - Soloist install progress is indeterminate because the download does not report a total size.
 - The installer is unsigned, so Windows SmartScreen may warn you. There is no code-signing certificate yet.
 - GitHub Actions CI and release workflows are configured but blocked on this account until billing is fixed.
-- There is no licence file yet. That is an owner decision still pending.
 - Live sign-in, real Soloist playback, the tray and media keys, installing and uninstalling, and the signed update and rollback path need a real PC, browser and Spotify account. The automated tests use demo and in-memory layers only.
+
+## Licence
+
+Bloodify is released under the [MIT licence](LICENSE). Bundled fonts and adapted third-party code keep their own licences in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Development
 

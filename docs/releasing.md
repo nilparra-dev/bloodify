@@ -47,7 +47,7 @@ Never move a published tag or replace an uploaded release asset. If a release is
 `installer\bloodify.iss` is an Inno Setup 6 script built by `installer\build-installer.ps1`.
 
 - **Per user, no elevation.** `PrivilegesRequired=lowest` installs under `%LOCALAPPDATA%\Programs\Bloodify`. It adds the Start menu entries `Bloodify` and `Uninstall Bloodify`. A normal install opens Bloodify at the end. A silent install (`/SILENT` or `/VERYSILENT`) does not open it.
-- **Files.** It installs `Bloodify.exe`, `app.ico`, `assets\fonts` including the font licences, `assets\logo\logo.png`, `THIRD-PARTY-NOTICES.md` and `README.md` when present.
+- **Files.** It installs `Bloodify.exe`, `app.ico`, `assets\fonts` including the font licences, `assets\logo\logo.png`, `LICENSE`, `THIRD-PARTY-NOTICES.md` and `README.md` when present.
 - **Running copy.** Before replacing files, the installer runs `taskkill /F /IM Bloodify.exe /T`. Closing Bloodify closes its job object, which stops Soloist. Installing or reinstalling therefore interrupts playback.
 - **User data.** Install and reinstall never touch `%LOCALAPPDATA%\Bloodify`. Settings, saved sign-in and update state survive an upgrade.
 - **Uninstall.** The uninstaller stops a running Bloodify, removes the installed files and Start menu entries, and removes the `Bloodify` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` when present. It always removes the downloaded Soloist, Soloist cache, artwork cache, library cache and log from `%LOCALAPPDATA%\Bloodify`: `soloist.exe`, `soloist.exe.new`, `soloist.exe.old`, `soloist.zip`, `soloist.key.saved`, `soloist\`, `soloist-cache\`, `artwork\`, `library.cache` and `bloodify.log`.

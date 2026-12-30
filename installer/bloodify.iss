@@ -5,6 +5,7 @@
 ;   %LOCALAPPDATA%\Programs\Bloodify\app.ico
 ;   %LOCALAPPDATA%\Programs\Bloodify\assets\fonts\*
 ;   %LOCALAPPDATA%\Programs\Bloodify\assets\logo\logo.png
+;   %LOCALAPPDATA%\Programs\Bloodify\LICENSE
 ;   %LOCALAPPDATA%\Programs\Bloodify\THIRD-PARTY-NOTICES.md
 ;   %LOCALAPPDATA%\Programs\Bloodify\README.md             (when present)
 ;   %LOCALAPPDATA%\Programs\Bloodify\unins000.exe          (and unins000.dat)
@@ -76,6 +77,7 @@ Source: "..\build\Bloodify.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\fonts\*"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\logo\logo.png"; DestDir: "{app}\assets\logo"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 #if FileExists(AddBackslash(SourcePath) + "..\README.md")
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
