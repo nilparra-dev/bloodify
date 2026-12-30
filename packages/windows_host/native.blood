@@ -63,4 +63,9 @@ pub shareable extern service NativeSys {
     fn wh_desktop_set_titlebar_controls(window: u64, x: f32, y: f32, w: f32, h: f32) -> u32 = "wh_desktop_set_titlebar_controls"
     fn wh_desktop_input_state(mut presses: u32) -> u32 = "wh_desktop_input_state"
     fn wh_desktop_app_window() -> u64 = "wh_desktop_app_window"
+
+    // Taskbar button
+    fn wh_taskbar_update(window: u64, flags: u32, texts: [u8]) -> u32 = "wh_taskbar_update"
+    fn wh_taskbar_set_tasks(tasks: [u8]) -> u32 = "wh_taskbar_set_tasks"
+    fn wh_taskbar_send_command(id: [u8]) -> u32 = "wh_taskbar_send_command"
 }
