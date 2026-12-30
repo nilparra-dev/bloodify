@@ -18,7 +18,7 @@ apps/desktop ──► spotify, soloist, storage, design ──► music
 | `packages/windows_host` | Live layers for the six system services over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. The only package with C sources | `music`, the `zip` package, `NativeSys` and standard Fs and Threads, `caps: [.Fs, .Scheduler]`, `ffi` |
 | `apps/desktop` | Entry point, interface text, shell and one folder per feature | all of the above, `ui`, `ui.app`, `ui.tokens`, `caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]` |
 
-The live layers exist in `spotify`, `soloist`, `storage` and `windows_host`. The desktop app still starts only with `--demo`: `main.blood` prints a message and exits non-zero without the flag because its shell is not wired to the live layers yet.
+The desktop app starts on the live layers without a flag. `--demo` provides the in-memory layers instead, so the shell and every feature run unchanged in both modes.
 
 ### Live layers and capabilities
 
@@ -26,6 +26,7 @@ The desktop root provides the live layers and the host services they need:
 
 ```blood
 provide {
+    ui.WindowHost,
     std.sys.Host,
     std.sys.Threads.Live,
     windows_host.NativeSys,
@@ -39,11 +40,11 @@ provide {
     soloist.Player.Live,
     storage.Live,
 } {
-    // desktop.main
+    desktop.shell.launch(true)
 }
 ```
 
-`std.sys.Host` covers the standard filesystem, environment, stdio, network and clock services. `std.sys.SystemFs` can stand in for it when only the filesystem is needed, as the `windows_host` README shows.
+`--demo` provides `{ ui.WindowHost, std.sys.Host, music.memory.Demo }` and calls `launch(false)`. `std.sys.Host` covers the standard filesystem, environment, stdio, network and clock services, and demo mode uses it only to find the bundled fonts; the twelve in-memory layers keep account, catalog, player, settings, cache, artwork and Windows services off the network and out of app data. `std.sys.SystemFs` can stand in for `std.sys.Host` when only the filesystem is needed, as the `windows_host` README shows.
 
 Each workspace manifest declares the smallest `caps` its code needs, and `apps/desktop/package.blood` holds the union in its own `caps` and passes each live package the same set in `Dep { caps: [...] }`. The live packages declare `.Net`, `.Clock` and `.Scheduler` for `spotify`; `.Clock`, `.Env`, `.Fs`, `.Net` and `.Scheduler` for `soloist`; `.Fs`, `.Clock`, `.Env` and `.Scheduler` for `storage`; and `.Fs` and `.Scheduler` for `windows_host`. `windows_host` keeps `test_caps: [.Env, .Net]` for its tests, which also use the environment and loopback HTTP. `apps/desktop` also grants `windows_host` `allow_ffi: true` so the compiler reaches its C sources. `music` and `design` keep `caps: []`.
 
@@ -98,20 +99,22 @@ Nothing in `on` or `draw` blocks. Service calls do work off the interface thread
 **The choice.** The app uses `ui.app.Runner` directly instead of `ui.app.run`:
 
 - `ui.app.run` owns its `Shell` and only draws its own one window. It offers no way to declare a repeating wake, a minimum window size or a window change callback, and no way to inject a message from outside the event stream.
-- `Runner.next` takes our own `shell(state, mut sh)`, `draw` and `update`. The shell declares the window (`WindowSpec` with a minimum of 880 x 560, the theme and motion), `sh.on_change` for size changes, `sh.on_quit` for shutdown, and one repeating timer while requests are in flight.
-- With `Runner`, answers reach `on` as ordinary messages. Right after a feature reports started requests, the shell sends itself `.Shell(.Pump)` through `cmds.send`. `ui.app` dispatches that message in the same turn, before drawing, so answers already queued (all of demo mode) arrive without a frame of loading state. When a live layer takes longer, `Background.busy()` keeps a 16 ms `Shell.every` timer declared and the poll loop wakes for it until the answers arrive and the count reaches zero. With nothing in flight the shell declares no timer and the window sleeps on input.
+- `Runner.next` takes our own `shell(state, mut sh)`, `draw` and `update`. The shell declares the window (`WindowSpec` with a minimum of 880 x 560, the theme and motion), `sh.on_change` for size changes, `sh.on_quit` for shutdown, and one repeating timer named `background` whose interval comes from `pump_interval_ms(s)`.
+- With `Runner`, answers reach `on` as ordinary messages. Right after a feature reports started requests, the shell sends itself `.Shell(.Pump)` through `cmds.send`. `ui.app` dispatches that message in the same turn, before drawing, so answers already queued (all of demo mode) arrive without a frame of loading state. When a live layer takes longer, `Background.busy()` keeps the 16 ms timer declared and the poll loop wakes for it until the answers arrive and the count reaches zero.
 - `Shell.fd` was not used. On Windows `watch_fd` is unsupported, so `ui.app` falls back to surfacing FD wakes by polling every 4 ms for as long as any FD is declared. A real timer that is declared only while work is pending gives the same wake without pretending a fake descriptor is readable.
 
-**The queues.** Each service has its own bounded queue. One pump call drains at most `PUMP_BATCH` (32) events per service. If a service fills its batch the pump sends itself another `.Pump` so a flood cannot starve input or block one turn.
+**The queues.** Each service has its own bounded queue. One pump call drains at most `PUMP_BATCH` (32) events per service, and `Desktop.poll_events(32)` in live mode. If a service fills its batch the pump sends itself another `.Pump` so a flood cannot starve input or block one turn.
 
 ### Live pump
 
-In live mode the shell must keep calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. Several transitions advance only inside `poll`:
+In live mode the shell keeps calling `poll` on the six interface services while the app runs, not only while tracked requests are in flight. Several transitions advance only inside `poll`:
 
 - Ownerless Soloist snapshots (`Playback`, `Queue`, `Setup` and `Failed`) arrive without a request.
 - Soloist crash restarts and the 14-day update preparation continue in the background after setup has been answered.
 - Spotify sign-in completes after `SigningIn { url }` is delivered; the callback and code exchange still need `poll`.
 - A `429` gate and queued background work resume when `poll` advances them.
+
+The timer is adaptive. `pump_interval_ms` returns 16 ms while any request is tracked, 50 ms in live mode while the player setup is `Starting`, `NeedsPairing`, `Downloading` or `Ready`, or while the session is `SigningIn`, and `.None` otherwise so an idle or resting window sleeps on input. Demo mode never keeps the slow tick and only ticks while tracked requests are outstanding.
 
 The known limit is that the `music` system services `Http`, `Secrets`, `Hashing`, `Desktop`, `Processes` and `Archives` are not shareable. The `spotify` and `soloist` workers hand calls to them to the UI thread through bounded host queues that `poll` drains. Soloist install may block `poll` briefly while `Archives.extract` or `Desktop.verify_authenticode` runs.
 
@@ -123,12 +126,21 @@ A feature never touches `Background` or the services' queues. It calls a service
 
 `apps/desktop` is one package with one application message type:
 
-- `main.blood` checks for `--demo`, prints `text.need_demo()` and returns 1 otherwise, then provides `ui.WindowHost` and `music.memory.Demo` around `shell.launch()`.
+- `main.blood` checks for `--demo` and provides either `{ ui.WindowHost, std.sys.Host, music.memory.Demo }` or the live block above, then calls `shell.launch(live)`.
 - `text.blood` holds every user-facing sentence in English. Views read from it. `problem_line(Problem)` is the one mapping from failures to sentences.
-- `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, image upload delivery, quit).
+- `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, image upload delivery, retry, preference and session changes from Settings, quit).
 - `shell/nav.blood` holds `Route` and `Nav`: current route, page owner, and back and forward stacks capped at `MAX_HISTORY` (64). `Route` has `Home`, `Library`, `Search`, `Playlist { uri }`, `Album { uri }`, `LikedSongs`, `Artist { uri }`, `Setup` and `Settings`; playlist, album and liked songs all draw `collection`.
-- `shell/app.blood` holds `App`, one field per feature, `App.new()` with the six startup requests, `update` with one arm per feature, `draw` with one call per feature, and `launch`.
-- `shell/sidebar.blood`, `shell/page.blood`, `shell/layout.blood`, `shell/textfit.blood` draw the sidebar, the shared empty state, the layout arithmetic and single-line text cutting measured with `v.measure_text`.
+- `shell/app.blood` holds `App`, one field per feature, `App.new()` and `App.new_live()` with the five startup requests (settings, cached library, player setup, playback and queue), `update` with one arm per feature, `draw` with one call per feature, the notice banner from `current_notice`, and `launch(live)`.
+- `shell/background.blood` owns `Background`, `poll_services`, `observe_answer` and answer routing. `shell/notice.blood` holds the offline, expired-session and stopped-player flags and their automatic clearing.
+- `shell/sidebar.blood`, `shell/page.blood`, `shell/layout.blood`, `shell/textfit.blood` draw the sidebar (including the one-colour Spotify logo), the shared empty state, the layout arithmetic and single-line text cutting measured with `v.measure_text`.
+
+### Startup, account and notices
+
+`App.new()` requests preferences, the cached library and the three player queries under the shell owner. It does not know the saved client ID yet, so it waits for `Settings.Loaded` before calling `Account.session(owner, client_id)`. `LibraryCache.Loaded` fills the sidebar from the cached snapshot while `sidebar.from_cache` is true, before any network answer. When the session is `Active`, the shell enters the routed pages and requests `Catalog.playlists` for the sidebar, then stores the refreshed snapshot through `LibraryCache.store`. While the account is not signed in, live mode leaves the pages unentered and shows the account banner, so Home does not call the catalog without a session. Demo mode keeps the same visible startup with the in-memory layers.
+
+Settings sends `ShellMsg.PreferencesChanged(preferences)` after a successful save so the shell applies theme and other preferences at once, and `ShellMsg.SessionChanged(Session)` after its own account answers so the shell follows sign-in and sign-out. A live shell refreshes `Desktop.system_prefers_dark()` every 80 live pumps so `FollowWindows` follows a Windows theme change. On sign-out, `storage.clear_account()` removes the library cache and artwork files, `ArtworkStore.clear_cache` and `LibraryCache.clear` clear the in-memory copies, and the shell empties the sidebar.
+
+`Notices` has three failure flags: offline, session expired and player stopped. Every answer passes through `observe_answer`: successful tagged answers clear offline, an expired session or `Problem.SessionExpired` sets the session flag and an `Active` session clears it, `PlayerSetup.Failed`/`BuildExpired` and `PlayerEvent.Failed` set the player flag and a ready or starting setup clears it. `current_notice` chooses one banner in priority order: session expired, offline, player stopped, then `SigningIn`, `SetupRequired`, `SignedOut` while the account is not active. The banner has one action for Retry, Sign in or Open Setup; player stopped offers Retry and Open Setup. Demo mode never shows account prompts.
 
 ### Feature folders
 
@@ -147,7 +159,9 @@ pub fn on(mut state: State, move msg: Msg, ctx: shell.Ctx, mut cmds: ui.Cmds<des
 - Drawing reads state only. Anything that starts work runs in `on` and returns the number of requests in `Outcome`.
 - A feature reaches other features only through `desktop.Msg`. The player bar's Queue button sends `Msg.Queue(queue.Msg.Toggle)`; the shell routes it.
 
-Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist`, `search`, `settings`, `setup`, `palette` and `queue` keep only the state they will need. The player bar and queue panel read their snapshots from `ServiceAnswer`, and the player bar sends play, pause, previous and next commands with an optimistic status change.
+`home` draws recently played songs and the user's playlist cards, with a skeleton while both sections load and separate loading, empty, failed and offline states. Its artwork requests go through `ArtworkStore` and the shell's upload bridge. `settings` draws theme, start with Windows, close to tray, account, client ID, player status, cache, version and third-party notices, and saves every change through `Settings.save`. `Ctx.live` tells features whether the app is on live layers so account cleanup runs only when there are real files. The remaining feature folders (`library`, `artist`, `search`, `setup`, `palette`, `queue`) still draw their placeholder states until their own work lands. The player bar and queue panel read their snapshots from `ServiceAnswer`, and the player bar sends play, pause, previous and next commands with an optimistic status change.
+
+The sidebar draws the full Spotify logo (mark and wordmark, at least 70 pt wide) in one colour using the palette's text colour. The sidebar backdrop is never pure black or pure white, so the green logo variant does not apply; Blood red remains the only accent.
 
 ### Artwork images
 
@@ -179,15 +193,15 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 - `Palette` has the fourteen colour roles from the design: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus`, `scrim`. `dark()` and `light()` hold the exact values. `resolve(ThemeMode, windows_is_dark)` picks one, and `is_dark` does the same for the window chrome. `scrim` is the black 55% overlay behind the command palette; no view writes a literal colour.
 - `on_accent()` is white for text on the accent red.
-- Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `packages/design` bundles Inter Regular, Medium and Bold and OpenMono Regular in `assets/fonts`, and `install_fonts` registers the four face slots on the runner. The shell does not call it yet.
+- Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `packages/design` bundles Inter Regular, Medium and Bold and OpenMono Regular in `assets/fonts`, and `install_fonts` registers the four face slots on the runner. `launch()` calls it before the first frame, looking for `assets\fonts` in the working directory, the executable folder and its parent. If none of those has the files it calls `design.install_system_fonts` so the same faces fall back to Segoe UI and Consolas instead of drawing nothing.
 - Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are 4, 6, 8 and 12. Layout sizes are sidebar 240, sidebar item 32, panel margin 8, page edge 20, page header 52, song row 48 with artwork and 36 without, player bar 72, smallest window 880 x 560 and the queue breakpoint 1040. `focus_ring(palette, radius)` is the 2 px keyboard focus ring in the palette's focus colour.
-- The shell waits for the dark/light switch to come from `Preferences.theme`. A `SettingsEvent` changes the theme on the next frame because `draw` resolves the palette each frame.
+- The palette uses `Preferences.theme` and `Desktop.system_prefers_dark()`. `FollowWindows` refreshes when preferences load or change, after a Settings save and periodically on the live pump, so the next frame picks the new palette and window chrome.
 - The overlay scrim token is `Palette.scrim`; the palette draws its backdrop from it instead of a literal colour.
-- Beside the tokens, `icons.blood` draws 32 outline icons with `ui.canvas`, `components.blood` holds the interface controls and `music.blood` the artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator. The shell does not draw these components yet.
+- Beside the tokens, `icons.blood` draws 32 outline icons with `ui.canvas`, `components.blood` holds the interface controls and `music.blood` the artwork, song row, collection header, sidebar item, seek bar, volume slider and playing indicator. Home, Settings, the sidebar and the notice banner draw with these components and tokens.
 
 ## Tests
 
-`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 43 tests cover only failures that would hurt:
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The 49 tests cover only failures that would hurt:
 
 | Group | Tests | Protects |
 |---|---|---|
@@ -197,4 +211,4 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 | storage (7) | `storage_tests` | Settings round trip and damaged-file recovery, library cache versioning and staleness, artwork serving, deduplication and memory and disk caching, LRU eviction, cache clearing, info and cancellation, account cleanup, log limit and redaction |
 | soloist (5) | `soloist_tests` | WebSocket handshake and accept key, masked frames and fragmentation, decoder limits, protocol event folding and position extrapolation, build dates, expiry, backoff, key rules and download host |
 | windows_host (9) | `windows_host_tests` | SHA-256 and random bytes, Credential Manager round trip, archive extraction and refusals, process streams, exit codes, stop and kill, loopback HTTP, timeout and cancellation, redirects, desktop validation |
-| desktop demo (3) | `shell_demo_tests` | Sidebar to playlist, wheel scrolling, pages ahead and bounded realized nodes; an ownerless snapshot does not complete a pending request; upload queue cap and image LRU reuse and eviction |
+| desktop demo (9) | `shell_demo_tests` | Sidebar to playlist, wheel scrolling, pages ahead and bounded realized nodes; an ownerless snapshot does not complete a pending request; upload queue cap and image LRU reuse and eviction; live pump intervals online, signing in, resting and busy; notice set, clear and priority; cached playlists before the account session answers; Settings toggles save and update the shell; sign-out clears session, cache and account files; Home loads and plays a recent song |
