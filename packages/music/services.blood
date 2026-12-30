@@ -442,11 +442,15 @@ pub service Archives {
     fn extract(archive_path: str, entry_name: str, max_bytes: u64) -> Result<Vec<u8>, Problem>;
 }
 
-/// Windows shell integration: browser, single instance, tray and media controls. Implemented by
-/// `windows_host`.
+/// Windows shell integration: browser, clipboard, startup entry, single instance, tray and media
+/// controls. Implemented by `windows_host`.
 pub service Desktop {
     /// Opens an `https` URL in the default browser. Other schemes are refused.
     fn open_url(url: str) -> Result<(), Problem>;
+    /// Copies plain text to the Windows clipboard.
+    fn set_clipboard(text: str) -> Result<(), Problem>;
+    /// Adds or removes the app from the current user's Windows startup entries.
+    fn set_start_with_windows(enabled: bool) -> Result<(), Problem>;
     /// True when Windows is set to use the dark app theme. `ThemeMode.FollowWindows` reads
     /// this to choose between the dark and light palettes.
     fn system_prefers_dark() -> bool;

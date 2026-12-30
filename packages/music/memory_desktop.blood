@@ -1,9 +1,12 @@
-﻿/// In-memory `Desktop`: records the last opened URL, the tray and media state, and serves
-/// queued user events. No window, tray icon or media session exists.
+﻿/// In-memory `Desktop`: records the last opened URL, clipboard text, start-with-Windows flag,
+/// tray and media state, and serves queued user events. No window, tray icon or media session
+/// exists.
 namespace music.memory
 
 priv struct DesktopMemory {
     last_url: str = ""
+    last_clipboard: str = ""
+    start_with_windows: bool = false
     single_claimed: bool = false
     tray_visible: bool = false
     media: Option<music.MediaState> = .None
@@ -22,6 +25,16 @@ pub layer Desktop.Memory: music.Desktop {
             return .Err(music.Problem.Unexpected { detail: "only https URLs can be opened" })
         }
         state.with { mut d => d.last_url = url.clone() }
+        .Ok(())
+    }
+
+    fn set_clipboard(text: str) -> Result<(), music.Problem> {
+        state.with { mut d => d.last_clipboard = text.clone() }
+        .Ok(())
+    }
+
+    fn set_start_with_windows(enabled: bool) -> Result<(), music.Problem> {
+        state.with { mut d => d.start_with_windows = enabled }
         .Ok(())
     }
 
