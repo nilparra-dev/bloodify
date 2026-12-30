@@ -1,0 +1,498 @@
+/// Live `music.Settings`: preferences stored as bounded JSON in the app data folder. Reads
+/// validate and sanitize the values, set a damaged file aside as `settings.json.bad` and replace
+/// it with defaults, and writes replace the file atomically through a temporary sibling.
+namespace storage
+
+/// Largest settings file accepted; anything larger is treated as damaged.
+pub const SETTINGS_MAX_BYTES: u64 = 64u64 * 1024u64
+
+/// Longest accepted client ID text on read; longer values are cleared.
+priv const SETTINGS_CLIENT_ID_MAX: u64 = 128u64
+
+priv const SETTINGS_QUEUE_LIMIT: u64 = 256u64
+
+@derive(std.Json, Copy, Eq, Show)
+priv enum StoredTheme {
+    Dark
+    Light
+    FollowWindows
+}
+
+@derive(std.Json, Copy, Eq, Show)
+priv enum StoredStep {
+    Account
+    Player
+    Pairing
+    Done
+}
+
+/// JSON shape of `settings.json`. Numeric fields are wider than the domain types so a hand-edited
+/// out-of-range value is sanitized instead of failing the whole file.
+@derive(std.Json)
+priv struct StoredPreferences {
+    client_id: str = ""
+    theme: StoredTheme = .FollowWindows
+    start_with_windows: bool = false
+    close_to_tray: bool = true
+    volume: i64 = 70i64
+    cache_limit_mb: i64 = 512i64
+    setup_done: bool = false
+    setup_step: StoredStep = .Account
+    window_x: i64 = 0i64
+    window_y: i64 = 0i64
+    window_w: i64 = 1120i64
+    window_h: i64 = 720i64
+    window_placed: bool = false
+}
+
+priv fn valid_client_id(id: str) -> bool {
+    if id.len() > SETTINGS_CLIENT_ID_MAX { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if b < 33u8 || b > 126u8 { return false }
+    }
+    true
+}
+
+priv fn stored_to_preferences(s: StoredPreferences) -> music.Preferences {
+    let client_id = if valid_client_id(s.client_id) { s.client_id.clone() } else { "" }
+    let theme = match s.theme {
+        .Dark => music.ThemeMode.Dark
+        .Light => music.ThemeMode.Light
+        .FollowWindows => music.ThemeMode.FollowWindows
+    }
+    let step = match s.setup_step {
+        .Account => music.SetupStep.Account
+        .Player => music.SetupStep.Player
+        .Pairing => music.SetupStep.Pairing
+        .Done => music.SetupStep.Done
+    }
+    let volume: u8 = if s.volume < 0i64 { 0u8 } else if s.volume > 100i64 { 100u8 } else { s.volume.to_u8() }
+    let cache: u64 = if s.cache_limit_mb < 64i64 {
+        64u64
+    } else if s.cache_limit_mb > 16_384i64 {
+        16_384u64
+    } else {
+        s.cache_limit_mb.to_u64()
+    }
+    let wx: i32 = if s.window_x < -2_147_483_648i64 {
+        -2_147_483_648i32
+    } else if s.window_x > 2_147_483_647i64 {
+        2_147_483_647i32
+    } else {
+        s.window_x.to_i32()
+    }
+    let wy: i32 = if s.window_y < -2_147_483_648i64 {
+        -2_147_483_648i32
+    } else if s.window_y > 2_147_483_647i64 {
+        2_147_483_647i32
+    } else {
+        s.window_y.to_i32()
+    }
+    let ww: u32 = if s.window_w <= 0i64 {
+        0u32
+    } else if s.window_w > 4_294_967_295i64 {
+        4_294_967_295u32
+    } else {
+        s.window_w.to_u32()
+    }
+    let wh: u32 = if s.window_h <= 0i64 {
+        0u32
+    } else if s.window_h > 4_294_967_295i64 {
+        4_294_967_295u32
+    } else {
+        s.window_h.to_u32()
+    }
+    let raw = music.Preferences {
+        client_id
+        theme
+        start_with_windows: s.start_with_windows
+        close_to_tray: s.close_to_tray
+        volume
+        cache_limit_mb: cache
+        setup_done: s.setup_done
+        setup_step: step
+        window_x: wx
+        window_y: wy
+        window_w: ww
+        window_h: wh
+        window_placed: s.window_placed
+    }
+    music.Preferences.sanitized(raw)
+}
+
+priv fn preferences_to_stored(p: music.Preferences) -> StoredPreferences {
+    let theme = match p.theme {
+        .Dark => StoredTheme.Dark
+        .Light => StoredTheme.Light
+        .FollowWindows => StoredTheme.FollowWindows
+    }
+    let step = match p.setup_step {
+        .Account => StoredStep.Account
+        .Player => StoredStep.Player
+        .Pairing => StoredStep.Pairing
+        .Done => StoredStep.Done
+    }
+    StoredPreferences {
+        client_id: p.client_id.clone()
+        theme
+        start_with_windows: p.start_with_windows
+        close_to_tray: p.close_to_tray
+        volume: p.volume.to_i64()
+        cache_limit_mb: p.cache_limit_mb.to_i64()
+        setup_done: p.setup_done
+        setup_step: step
+        window_x: p.window_x.to_i64()
+        window_y: p.window_y.to_i64()
+        window_w: p.window_w.to_i64()
+        window_h: p.window_h.to_i64()
+        window_placed: p.window_placed
+    }
+}
+
+/// Serializes sanitized preferences as JSON.
+priv fn encode_preferences(p: music.Preferences) -> str {
+    std.json.encode(preferences_to_stored(p))
+}
+
+/// Parses JSON preferences, returning `.None` when the text is not valid preferences JSON.
+priv fn decode_preferences(text: str) -> Option<music.Preferences> {
+    match try std.json.decode<StoredPreferences>(text) {
+        .Ok(stored) => .Some(stored_to_preferences(stored))
+        .Err(_) => .None
+    }
+}
+
+priv enum SettingsRead {
+    Missing
+    Valid(music.Preferences)
+    Damaged
+    Failed
+}
+
+priv fn settings_read(path: str) -> SettingsRead needs { std.sys.Fs } {
+    match read_bounded(path, SETTINGS_MAX_BYTES) {
+        .Missing => .Missing
+        .TooLarge => .Damaged
+        .Failed => .Failed
+        .Data(bytes) => match try bytes.to_str() {
+            .Ok(text) => match decode_preferences(text) {
+                .Some(p) => .Valid(p)
+                .None => .Damaged
+            }
+            .Err(_) => .Damaged
+        }
+    }
+}
+
+/// Renames a damaged settings file to the bounded `.bad` path, replacing any older backup.
+priv fn set_aside_damaged(path: str, bad_path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let _ = remove_if_present(bad_path)
+    match try std.sys.Fs.rename(path, bad_path) {
+        .Ok(()) => .Ok(())
+        .Err(_) => .Err(music.Problem.Unexpected { detail: "could not set aside a damaged settings file" })
+    }
+}
+
+/// Loads preferences: missing file yields defaults; damaged file is set aside and replaced with a
+/// defaults file; invalid values are clamped by `Preferences.sanitized`.
+priv fn settings_load_at(path: str, bad_path: str) -> Result<music.Preferences, music.Problem> needs { std.sys.Fs } {
+    match settings_read(path) {
+        .Missing => .Ok(music.Preferences.defaults())
+        .Valid(p) => .Ok(p)
+        .Failed => .Err(music.Problem.Unexpected { detail: "could not read the settings file" })
+        .Damaged => {
+            match set_aside_damaged(path, bad_path) {
+                .Err(problem) => return .Err(problem)
+                .Ok(()) => ()
+            }
+            let defaults = music.Preferences.defaults()
+            let text = encode_preferences(defaults)
+            let bytes: Vec<u8> = std.bytes.of_str(text)
+            match write_atomic(path, bytes.view_of()) {
+                .Ok(()) => .Ok(defaults)
+                .Err(problem) => .Err(problem)
+            }
+        }
+    }
+}
+
+/// Sanitizes and atomically writes preferences.
+priv fn settings_save_at(path: str, prefs: music.Preferences) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let sanitized = music.Preferences.sanitized(prefs)
+    let text = encode_preferences(sanitized)
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    if bytes.len() > SETTINGS_MAX_BYTES {
+        return .Err(music.Problem.Unexpected { detail: "preferences exceed the settings size limit" })
+    }
+    write_atomic(path, bytes.view_of())
+}
+
+priv struct SettingsJob {
+    request: music.RequestId
+    kind: SettingsJobKind
+}
+
+priv enum SettingsJobKind {
+    Load
+    Save { settings: music.Preferences }
+}
+
+priv struct SettingsShared {
+    events: std.VecDeque<music.SettingsEvent>
+    active: Vec<music.RequestId>
+}
+
+priv struct SettingsWorkerArg {
+    jobs: std.sync.Channel<SettingsJob>
+    shared: std.sync.Shared<std.sync.Mutex<SettingsShared>>
+    path: str
+    bad_path: str
+}
+
+priv fn settings_vec_contains(ids: [music.RequestId], id: music.RequestId) -> bool {
+    for item in ids {
+        if item == id { return true }
+    }
+    false
+}
+
+priv fn settings_vec_remove(mut ids: Vec<music.RequestId>, id: music.RequestId) -> bool {
+    let removed = false
+    let i = 0u64
+    while i < ids.len() {
+        if ids[i] == id {
+            let j = i
+            while j + 1u64 < ids.len() {
+                ids[j] = ids[j + 1u64]
+                j += 1u64
+            }
+            ids.truncate(ids.len() - 1u64)
+            removed = true
+            break
+        }
+        i += 1u64
+    }
+    removed
+}
+
+priv fn settings_push_event(shared: view std.sync.Shared<std.sync.Mutex<SettingsShared>>, move ev: music.SettingsEvent) {
+    std.sync.Shared.with_mutex(shared, |mut st: SettingsShared| {
+        while st.events.len() >= SETTINGS_QUEUE_LIMIT {
+            let _ = st.events.pop_front()
+        }
+        st.events.push_back(move ev)
+    })
+}
+
+priv fn settings_is_active(shared: view std.sync.Shared<std.sync.Mutex<SettingsShared>>, request: music.RequestId) -> bool {
+    std.sync.Shared.with_mutex(shared, |mut st: SettingsShared| -> bool {
+        settings_vec_contains(st.active.view_of(), request)
+    })
+}
+
+/// Takes `request` out of `active` and queues `ev` only if it was still wanted.
+priv fn settings_complete(shared: view std.sync.Shared<std.sync.Mutex<SettingsShared>>, request: music.RequestId, move ev: music.SettingsEvent) {
+    std.sync.Shared.with_mutex(shared, |mut st: SettingsShared| {
+        if settings_vec_remove(mut st.active, request) {
+            while st.events.len() >= SETTINGS_QUEUE_LIMIT {
+                let _ = st.events.pop_front()
+            }
+            st.events.push_back(move ev)
+        }
+    })
+}
+
+priv fn settings_worker_run(move job: SettingsJob, shared: view std.sync.Shared<std.sync.Mutex<SettingsShared>>, path: str, bad_path: str) needs { std.sys.Fs } {
+    let SettingsJob { request, kind } = move job
+    if !settings_is_active(shared, request) { return }
+    match kind {
+        .Load => {
+            let outcome = settings_load_at(path, bad_path)
+            settings_complete(shared, request, music.SettingsEvent.Loaded { request, outcome })
+        }
+        .Save { settings } => {
+            let stored = music.Preferences.sanitized(settings)
+            let outcome = settings_save_at(path, stored)
+            settings_complete(shared, request, music.SettingsEvent.Saved { request, settings: stored, outcome })
+        }
+    }
+}
+
+priv fn settings_worker_main(move arg: SettingsWorkerArg) -> () needs { std.sys.Fs } {
+    let SettingsWorkerArg { jobs, shared, path, bad_path } = move arg
+    loop {
+        let job = match try jobs.recv() {
+            .Ok(j) => j
+            .Err(_) => break
+        }
+        settings_worker_run(move job, shared, path, bad_path)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Shared.release_mutex(move shared)
+}
+
+priv struct SettingsWorker {
+    jobs: std.sync.Sink<SettingsJob>
+    thread: std.sys.Thread<()>
+    shared: std.sync.Shared<std.sync.Mutex<SettingsShared>>
+}
+
+priv fn settings_spawn(move arg: SettingsWorkerArg) -> std.sys.Thread<()> needs { std.sys.Threads, std.sys.Fs } {
+    loop (a: SettingsWorkerArg = move arg) {
+        match std.sys.Thread.spawn(move a, { move inner => settings_worker_main(move inner) }) {
+            .Ok(t) => break t
+            .Err(err) => continue(err.arg)
+        }
+    }
+}
+
+priv fn settings_start(path: str, bad_path: str) -> SettingsWorker needs { std.sys.Threads, std.sys.Fs } {
+    let shared: std.sync.Shared<std.sync.Mutex<SettingsShared>> = std.sync.Shared.new_mutex<SettingsShared>(SettingsShared {
+        events: std.VecDeque.new<music.SettingsEvent>()
+        active: Vec.new<music.RequestId>()
+    })
+    let jobs: std.sync.Channel<SettingsJob> = std.sync.Channel.new<SettingsJob>(SETTINGS_QUEUE_LIMIT)
+    let sink: std.sync.Sink<SettingsJob> = jobs.sink()
+    let arg = SettingsWorkerArg {
+        jobs
+        shared: std.sync.Shared.share(shared)
+        path: path.clone()
+        bad_path: bad_path.clone()
+    }
+    let thread = settings_spawn(move arg)
+    SettingsWorker { jobs: sink, thread, shared }
+}
+
+priv fn settings_stop(move w: SettingsWorker) {
+    std.sync.Sink.close(w.jobs)
+    let _ = std.sys.Thread.join(move w.thread)
+    std.sync.Sink.release(move w.jobs)
+    std.sync.Shared.release_mutex(move w.shared)
+}
+
+priv fn SettingsWorker.load(w: SettingsWorker, owner: music.OwnerId) -> music.RequestId {
+    let request = music.new_request(owner)
+    std.sync.Shared.with_mutex(w.shared, |mut st: SettingsShared| { st.active.push(request) })
+    let job = SettingsJob { request, kind: SettingsJobKind.Load }
+    match std.sync.Sink.try_send(w.jobs, move job) {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            settings_drop_active(w.shared, request)
+            settings_push_event(w.shared, music.SettingsEvent.Loaded {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "settings worker queue is full" })
+            })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            settings_drop_active(w.shared, request)
+            settings_push_event(w.shared, music.SettingsEvent.Loaded {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "settings worker is stopped" })
+            })
+        }
+    }
+    request
+}
+
+priv fn SettingsWorker.save(w: SettingsWorker, owner: music.OwnerId, settings: music.Preferences) -> music.RequestId {
+    let request = music.new_request(owner)
+    let stored = music.Preferences.sanitized(settings)
+    std.sync.Shared.with_mutex(w.shared, |mut st: SettingsShared| { st.active.push(request) })
+    let job = SettingsJob { request, kind: SettingsJobKind.Save { settings: stored.clone() } }
+    match std.sync.Sink.try_send(w.jobs, move job) {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            settings_drop_active(w.shared, request)
+            settings_push_event(w.shared, music.SettingsEvent.Saved {
+                request
+                settings: stored.clone()
+                outcome: .Err(music.Problem.Unexpected { detail: "settings worker queue is full" })
+            })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            settings_drop_active(w.shared, request)
+            settings_push_event(w.shared, music.SettingsEvent.Saved {
+                request
+                settings: stored.clone()
+                outcome: .Err(music.Problem.Unexpected { detail: "settings worker is stopped" })
+            })
+        }
+    }
+    request
+}
+
+priv fn settings_drop_active(shared: view std.sync.Shared<std.sync.Mutex<SettingsShared>>, request: music.RequestId) {
+    std.sync.Shared.with_mutex(shared, |mut st: SettingsShared| {
+        let _ = settings_vec_remove(mut st.active, request)
+    })
+}
+
+priv fn SettingsWorker.cancel(w: SettingsWorker, owner: music.OwnerId) {
+    std.sync.Shared.with_mutex(w.shared, |mut st: SettingsShared| {
+        let keep: Vec<music.RequestId> = Vec.new<music.RequestId>()
+        let active = st.active.view_of()
+        for i in 0..active.len() {
+            let id = active[i]
+            if id.owner != owner { keep.push(id) }
+        }
+        st.active = keep
+        let kept_events: std.VecDeque<music.SettingsEvent> = std.VecDeque.new<music.SettingsEvent>()
+        while st.events.pop_front() is .Some(ev) {
+            let request = match ev {
+                .Loaded { request, .. } | .Saved { request, .. } => request
+            }
+            if request.owner != owner {
+                kept_events.push_back(move ev)
+            }
+        }
+        while kept_events.pop_front() is .Some(ev) {
+            st.events.push_back(move ev)
+        }
+    })
+}
+
+priv fn SettingsWorker.poll(w: SettingsWorker, max: u64) -> Vec<music.SettingsEvent> {
+    let out: Vec<music.SettingsEvent> = Vec.new<music.SettingsEvent>()
+    std.sync.Shared.with_mutex(w.shared, |mut st: SettingsShared| {
+        let n = 0u64
+        while n < max {
+            match st.events.pop_front() {
+                .Some(ev) => {
+                    out.push(move ev)
+                    n += 1u64
+                }
+                .None => break
+            }
+        }
+    })
+    out
+}
+
+/// Live `music.Settings` reading and writing `%LOCALAPPDATA%\Bloodify\settings.json`.
+pub layer Settings.Live: music.Settings needs { std.sys.Env, std.sys.Threads, std.sys.Fs } {
+    let settings_file: str = settings_path()
+    let bad_file: str = settings_bad_path()
+    let engine: SettingsWorker = settings_start(settings_file, bad_file)
+    defer settings_stop(move engine)
+
+    fn load(owner: music.OwnerId) -> music.RequestId {
+        engine.load(owner)
+    }
+
+    fn save(owner: music.OwnerId, settings: music.Preferences) -> music.RequestId {
+        engine.save(owner, settings)
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        engine.cancel(owner)
+    }
+
+    fn poll(max: u64) -> Vec<music.SettingsEvent> {
+        engine.poll(max)
+    }
+}

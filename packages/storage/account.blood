@@ -1,0 +1,31 @@
+/// Account-scoped cleanup for sign-out.
+namespace storage
+
+/// Removes everything on disk tied to the signed-in Spotify account:
+/// - `%LOCALAPPDATA%\Bloodify\library.cache` (the saved library snapshot),
+/// - `%LOCALAPPDATA%\Bloodify\artwork` and every cached artwork file inside it.
+///
+/// It leaves preferences (`settings.json` and its `.bad` backup), the diagnostic log
+/// (`bloodify.log`), Soloist's own data folder and Windows Credential Manager entries untouched.
+/// Credentials are deleted by `Account.sign_out` through `Secrets`; this function only runs when
+/// the desktop calls it after a successful sign-out (or before switching accounts).
+///
+/// The desktop's sign-out path should call `storage.clear_account()` after
+/// `Account.sign_out` answers `SignedOut`, and should also send `ArtworkStore.clear_cache` for
+/// the shell owner so the live layer drops its in-memory artwork copy.
+pub fn clear_account() -> Result<(), music.Problem> needs { std.sys.Fs, std.sys.Env } {
+    let root = app_data_dir()
+    let cache = std.path.join(root, music.product.LIBRARY_CACHE_FILE)
+    match remove_if_present(cache) {
+        .Ok(()) => ()
+        .Err(problem) => return .Err(problem)
+    }
+    let art = std.path.join(root, music.product.ARTWORK_DIR)
+    match try std.sys.Fs.remove_tree(art) {
+        .Ok(()) => .Ok(())
+        .Err(err) => match err.kind {
+            .NotFound => .Ok(())
+            _ => .Err(music.Problem.Unexpected { detail: "could not clear the artwork cache folder" })
+        }
+    }
+}

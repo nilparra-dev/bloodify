@@ -1,5 +1,2 @@
-/// Settings, the library cache and artwork on disk.
+/// Settings, the library cache, artwork, account cleanup and the bounded diagnostic log.
 namespace storage
-
-/// The package is present; the storage layers arrive later.
-pub fn placeholder() -> str { "storage" }

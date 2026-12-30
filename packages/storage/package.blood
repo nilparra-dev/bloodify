@@ -1,9 +1,12 @@
-/// storage: settings, the library cache and artwork. It implements `Settings`,
-/// `LibraryCache` and `ArtworkStore` from music over `Processes`, `Http` and `Hashing`.
+/// storage: settings, the library cache, the artwork cache, account cleanup and a small bounded
+/// log file. It implements `Settings`, `LibraryCache` and `ArtworkStore` from music over `Http`,
+/// the filesystem, the clock and one worker thread per service.
 Package {
     name: "storage"
     caps: []
+    test_caps: [.Fs, .Clock, .Env, .Scheduler]
     deps: [
         Dep { name: "music" }
+        Dep { name: "image", source: .Blood }
     ]
 }

@@ -1,0 +1,657 @@
+/// Live `music.LibraryCache`: the last known library snapshot, versioned, stamped and bounded.
+/// Liked songs are not part of `CachedLibrary` and never written. A snapshot older than
+/// `LIBRARY_CACHE_MAX_AGE_MS`, of an unknown version, or damaged is discarded and reads back as
+/// `.None`.
+namespace storage
+
+/// Largest library snapshot accepted or written, 8 MiB.
+pub const LIBRARY_CACHE_MAX_BYTES: u64 = 8u64 * 1024u64 * 1024u64
+
+/// A snapshot older than 24 hours is treated as stale and discarded on load.
+pub const LIBRARY_CACHE_MAX_AGE_MS: u64 = 24u64 * 60u64 * 60u64 * 1000u64
+
+priv const LIBRARY_QUEUE_LIMIT: u64 = 256u64
+
+@derive(std.Json, Copy, Eq, Show)
+priv enum StoredUriKind {
+    Track
+    Album
+    Artist
+    Playlist
+}
+
+@derive(std.Json, Copy, Eq, Show)
+priv enum StoredAlbumKind {
+    Album
+    Single
+    Compilation
+}
+
+@derive(std.Json)
+priv struct StoredImage {
+    url: str
+    width: u64
+    height: u64
+}
+
+@derive(std.Json)
+priv struct StoredArtwork {
+    images: Vec<StoredImage>
+}
+
+@derive(std.Json)
+priv struct StoredUri {
+    uri_kind: StoredUriKind
+    uri_id: str
+}
+
+@derive(std.Json)
+priv struct StoredPlaylist {
+    uri_kind: StoredUriKind
+    uri_id: str
+    name: str
+    description: str
+    owner_name: str
+    owner_id: str
+    owned: bool
+    artwork: StoredArtwork
+    track_count: u64
+    snapshot_id: str
+    contents_available: bool
+}
+
+@derive(std.Json)
+priv struct StoredAlbum {
+    uri_kind: StoredUriKind
+    uri_id: str
+    name: str
+    artist_names: str
+    artist_uris: Vec<StoredUri>
+    artwork: StoredArtwork
+    release_year: u32
+    kind: StoredAlbumKind
+    total_tracks: u64
+    saved: bool
+}
+
+@derive(std.Json)
+priv struct StoredArtist {
+    uri_kind: StoredUriKind
+    uri_id: str
+    name: str
+    artwork: StoredArtwork
+    followers: u64
+    followed: bool
+}
+
+@derive(std.Json)
+priv struct StoredLibrary {
+    version: u32
+    saved_at_ms: u64
+    playlists: Vec<StoredPlaylist>
+    saved_albums: Vec<StoredAlbum>
+    followed_artists: Vec<StoredArtist>
+}
+
+priv fn uri_kind_to_stored(k: music.UriKind) -> StoredUriKind {
+    match k {
+        .Track => .Track
+        .Album => .Album
+        .Artist => .Artist
+        .Playlist => .Playlist
+    }
+}
+
+priv fn stored_to_uri_kind(k: StoredUriKind) -> music.UriKind {
+    match k {
+        .Track => .Track
+        .Album => .Album
+        .Artist => .Artist
+        .Playlist => .Playlist
+    }
+}
+
+priv fn album_kind_to_stored(k: music.AlbumKind) -> StoredAlbumKind {
+    match k {
+        .Album => .Album
+        .Single => .Single
+        .Compilation => .Compilation
+    }
+}
+
+priv fn stored_to_album_kind(k: StoredAlbumKind) -> music.AlbumKind {
+    match k {
+        .Album => .Album
+        .Single => .Single
+        .Compilation => .Compilation
+    }
+}
+
+priv fn artwork_to_stored(a: music.Artwork) -> StoredArtwork {
+    let images: Vec<StoredImage> = Vec.new<StoredImage>()
+    for img in a.images {
+        images.push(StoredImage { url: img.url.clone(), width: img.width, height: img.height })
+    }
+    StoredArtwork { images }
+}
+
+priv fn stored_to_artwork(a: StoredArtwork) -> music.Artwork {
+    let images: Vec<music.ArtworkImage> = Vec.new<music.ArtworkImage>()
+    for img in a.images {
+        images.push(music.ArtworkImage { url: img.url.clone(), width: img.width, height: img.height })
+    }
+    music.Artwork { images }
+}
+
+priv fn uri_to_stored(u: music.Uri) -> StoredUri {
+    StoredUri { uri_kind: uri_kind_to_stored(u.kind()), uri_id: u.identifier() }
+}
+
+priv fn stored_to_uri(s: StoredUri) -> Option<music.Uri> {
+    music.Uri.from_parts(stored_to_uri_kind(s.uri_kind), s.uri_id)
+}
+
+priv fn playlist_to_stored(p: music.Playlist) -> StoredPlaylist {
+    StoredPlaylist {
+        uri_kind: uri_kind_to_stored(p.uri.kind())
+        uri_id: p.uri.identifier()
+        name: p.name.clone()
+        description: p.description.clone()
+        owner_name: p.owner_name.clone()
+        owner_id: p.owner_id.clone()
+        owned: p.owned
+        artwork: artwork_to_stored(p.artwork)
+        track_count: p.track_count
+        snapshot_id: p.snapshot_id.clone()
+        contents_available: p.contents_available
+    }
+}
+
+priv fn stored_to_playlist(p: StoredPlaylist) -> Option<music.Playlist> {
+    let .Some(uri) = music.Uri.from_parts(stored_to_uri_kind(p.uri_kind), p.uri_id) else { return .None }
+    .Some(music.Playlist {
+        uri
+        name: p.name.clone()
+        description: p.description.clone()
+        owner_name: p.owner_name.clone()
+        owner_id: p.owner_id.clone()
+        owned: p.owned
+        artwork: stored_to_artwork(p.artwork)
+        track_count: p.track_count
+        snapshot_id: p.snapshot_id.clone()
+        contents_available: p.contents_available
+    })
+}
+
+priv fn album_to_stored(a: music.Album) -> StoredAlbum {
+    let artist_uris: Vec<StoredUri> = Vec.new<StoredUri>()
+    for u in a.artist_uris {
+        artist_uris.push(uri_to_stored(u))
+    }
+    StoredAlbum {
+        uri_kind: uri_kind_to_stored(a.uri.kind())
+        uri_id: a.uri.identifier()
+        name: a.name.clone()
+        artist_names: a.artist_names.clone()
+        artist_uris
+        artwork: artwork_to_stored(a.artwork)
+        release_year: a.release_year
+        kind: album_kind_to_stored(a.kind)
+        total_tracks: a.total_tracks
+        saved: a.saved
+    }
+}
+
+priv fn stored_to_album(a: StoredAlbum) -> Option<music.Album> {
+    let .Some(uri) = music.Uri.from_parts(stored_to_uri_kind(a.uri_kind), a.uri_id) else { return .None }
+    let artist_uris: Vec<music.Uri> = Vec.new<music.Uri>()
+    for s in a.artist_uris {
+        let .Some(u) = stored_to_uri(s) else { return .None }
+        artist_uris.push(u)
+    }
+    .Some(music.Album {
+        uri
+        name: a.name.clone()
+        artist_names: a.artist_names.clone()
+        artist_uris
+        artwork: stored_to_artwork(a.artwork)
+        release_year: a.release_year
+        kind: stored_to_album_kind(a.kind)
+        total_tracks: a.total_tracks
+        saved: a.saved
+    })
+}
+
+priv fn artist_to_stored(a: music.Artist) -> StoredArtist {
+    StoredArtist {
+        uri_kind: uri_kind_to_stored(a.uri.kind())
+        uri_id: a.uri.identifier()
+        name: a.name.clone()
+        artwork: artwork_to_stored(a.artwork)
+        followers: a.followers
+        followed: a.followed
+    }
+}
+
+priv fn stored_to_artist(a: StoredArtist) -> Option<music.Artist> {
+    let .Some(uri) = music.Uri.from_parts(stored_to_uri_kind(a.uri_kind), a.uri_id) else { return .None }
+    .Some(music.Artist {
+        uri
+        name: a.name.clone()
+        artwork: stored_to_artwork(a.artwork)
+        followers: a.followers
+        followed: a.followed
+    })
+}
+
+/// Builds the on-disk snapshot from a library, stamping the format version and save time.
+priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> StoredLibrary {
+    let playlists: Vec<StoredPlaylist> = Vec.new<StoredPlaylist>()
+    for p in library.playlists {
+        playlists.push(playlist_to_stored(p))
+    }
+    let saved_albums: Vec<StoredAlbum> = Vec.new<StoredAlbum>()
+    for a in library.saved_albums {
+        saved_albums.push(album_to_stored(a))
+    }
+    let followed_artists: Vec<StoredArtist> = Vec.new<StoredArtist>()
+    for a in library.followed_artists {
+        followed_artists.push(artist_to_stored(a))
+    }
+    StoredLibrary {
+        version: music.CACHE_VERSION
+        saved_at_ms
+        playlists
+        saved_albums
+        followed_artists
+    }
+}
+
+priv fn file_to_library(file: StoredLibrary) -> Option<music.CachedLibrary> {
+    let playlists: Vec<music.Playlist> = Vec.new<music.Playlist>()
+    for p in file.playlists {
+        let .Some(item) = stored_to_playlist(p) else { return .None }
+        playlists.push(item)
+    }
+    let saved_albums: Vec<music.Album> = Vec.new<music.Album>()
+    for a in file.saved_albums {
+        let .Some(item) = stored_to_album(a) else { return .None }
+        saved_albums.push(item)
+    }
+    let followed_artists: Vec<music.Artist> = Vec.new<music.Artist>()
+    for a in file.followed_artists {
+        let .Some(item) = stored_to_artist(a) else { return .None }
+        followed_artists.push(item)
+    }
+    .Some(music.CachedLibrary {
+        playlists
+        saved_albums
+        followed_artists
+        saved_at_ms: file.saved_at_ms
+        version: file.version
+    })
+}
+
+/// Reads the snapshot in one bounded read. Anything missing, oversized, damaged, of an unknown
+/// version or older than `LIBRARY_CACHE_MAX_AGE_MS` is discarded (its file removed) and `.None`
+/// is returned.
+priv fn library_load_at(path: str, now: u64) -> Result<Option<music.CachedLibrary>, music.Problem>
+    needs { std.sys.Fs } {
+    match read_bounded(path, LIBRARY_CACHE_MAX_BYTES) {
+        .Missing => .Ok(.None)
+        .TooLarge => {
+            let _ = remove_if_present(path)
+            .Ok(.None)
+        }
+        .Failed => .Err(music.Problem.Unexpected { detail: "could not read the library cache" })
+        .Data(bytes) => {
+            let text = match try bytes.to_str() {
+                .Ok(t) => t
+                .Err(_) => {
+                    let _ = remove_if_present(path)
+                    return .Ok(.None)
+                }
+            }
+            let file = match try std.json.decode<StoredLibrary>(text) {
+                .Ok(f) => f
+                .Err(_) => {
+                    let _ = remove_if_present(path)
+                    return .Ok(.None)
+                }
+            }
+            if file.version != music.CACHE_VERSION || file.saved_at_ms == 0u64 {
+                let _ = remove_if_present(path)
+                return .Ok(.None)
+            }
+            let age = if now > file.saved_at_ms { now - file.saved_at_ms } else { 0u64 }
+            if age > LIBRARY_CACHE_MAX_AGE_MS {
+                let _ = remove_if_present(path)
+                return .Ok(.None)
+            }
+            let saved_at = file.saved_at_ms
+            let version = file.version
+            match file_to_library(file) {
+                .Some(lib) => {
+                    let stamped = music.CachedLibrary { saved_at_ms: saved_at, version, ..lib }
+                    .Ok(.Some(stamped))
+                }
+                .None => {
+                    let _ = remove_if_present(path)
+                    .Ok(.None)
+                }
+            }
+        }
+    }
+}
+
+/// Stamps, serializes, bounds and atomically writes the snapshot.
+priv fn library_store_at(path: str, library: music.CachedLibrary, saved_at_ms: u64) -> Result<(), music.Problem>
+    needs { std.sys.Fs } {
+    let file = library_to_file(library, saved_at_ms)
+    let text = std.json.encode(file)
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    if bytes.len() > LIBRARY_CACHE_MAX_BYTES {
+        return .Err(music.Problem.Unexpected { detail: "library cache exceeds the 8 MiB limit" })
+    }
+    write_atomic(path, bytes.view_of())
+}
+
+priv fn library_clear_at(path: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    remove_if_present(path)
+}
+
+priv struct LibraryJob {
+    request: music.RequestId
+    now_ms: u64
+    kind: LibraryJobKind
+}
+
+priv enum LibraryJobKind {
+    Load
+    Store { library: music.CachedLibrary }
+    Clear
+}
+
+priv struct LibraryShared {
+    events: std.VecDeque<music.LibraryCacheEvent>
+    active: Vec<music.RequestId>
+}
+
+priv struct LibraryWorkerArg {
+    jobs: std.sync.Channel<LibraryJob>
+    shared: std.sync.Shared<std.sync.Mutex<LibraryShared>>
+    path: str
+}
+
+priv fn library_vec_contains(ids: [music.RequestId], id: music.RequestId) -> bool {
+    for item in ids {
+        if item == id { return true }
+    }
+    false
+}
+
+priv fn library_vec_remove(mut ids: Vec<music.RequestId>, id: music.RequestId) -> bool {
+    let removed = false
+    let i = 0u64
+    while i < ids.len() {
+        if ids[i] == id {
+            let j = i
+            while j + 1u64 < ids.len() {
+                ids[j] = ids[j + 1u64]
+                j += 1u64
+            }
+            ids.truncate(ids.len() - 1u64)
+            removed = true
+            break
+        }
+        i += 1u64
+    }
+    removed
+}
+
+priv fn library_push_event(shared: view std.sync.Shared<std.sync.Mutex<LibraryShared>>, move ev: music.LibraryCacheEvent) {
+    std.sync.Shared.with_mutex(shared, |mut st: LibraryShared| {
+        while st.events.len() >= LIBRARY_QUEUE_LIMIT {
+            let _ = st.events.pop_front()
+        }
+        st.events.push_back(move ev)
+    })
+}
+
+priv fn library_is_active(shared: view std.sync.Shared<std.sync.Mutex<LibraryShared>>, request: music.RequestId) -> bool {
+    std.sync.Shared.with_mutex(shared, |mut st: LibraryShared| -> bool {
+        library_vec_contains(st.active.view_of(), request)
+    })
+}
+
+priv fn library_complete(shared: view std.sync.Shared<std.sync.Mutex<LibraryShared>>, request: music.RequestId, move ev: music.LibraryCacheEvent) {
+    std.sync.Shared.with_mutex(shared, |mut st: LibraryShared| {
+        if library_vec_remove(mut st.active, request) {
+            while st.events.len() >= LIBRARY_QUEUE_LIMIT {
+                let _ = st.events.pop_front()
+            }
+            st.events.push_back(move ev)
+        }
+    })
+}
+
+priv fn library_drop_active(shared: view std.sync.Shared<std.sync.Mutex<LibraryShared>>, request: music.RequestId) {
+    std.sync.Shared.with_mutex(shared, |mut st: LibraryShared| {
+        let _ = library_vec_remove(mut st.active, request)
+    })
+}
+
+priv fn library_worker_run(move job: LibraryJob, shared: view std.sync.Shared<std.sync.Mutex<LibraryShared>>, path: str)
+    needs { std.sys.Fs } {
+    let LibraryJob { request, now_ms, kind } = move job
+    if !library_is_active(shared, request) { return }
+    match kind {
+        .Load => {
+            let outcome = library_load_at(path, now_ms)
+            library_complete(shared, request, music.LibraryCacheEvent.Loaded { request, outcome })
+        }
+        .Store { library } => {
+            let outcome = library_store_at(path, library, now_ms)
+            library_complete(shared, request, music.LibraryCacheEvent.Stored { request, outcome })
+        }
+        .Clear => {
+            let outcome = library_clear_at(path)
+            library_complete(shared, request, music.LibraryCacheEvent.Cleared { request, outcome })
+        }
+    }
+}
+
+priv fn library_worker_main(move arg: LibraryWorkerArg) -> () needs { std.sys.Fs } {
+    let LibraryWorkerArg { jobs, shared, path } = move arg
+    loop {
+        let job = match try jobs.recv() {
+            .Ok(j) => j
+            .Err(_) => break
+        }
+        library_worker_run(move job, shared, path)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Shared.release_mutex(move shared)
+}
+
+priv struct LibraryWorker {
+    jobs: std.sync.Sink<LibraryJob>
+    thread: std.sys.Thread<()>
+    shared: std.sync.Shared<std.sync.Mutex<LibraryShared>>
+}
+
+priv fn library_spawn(move arg: LibraryWorkerArg) -> std.sys.Thread<()>
+    needs { std.sys.Threads, std.sys.Fs } {
+    loop (a: LibraryWorkerArg = move arg) {
+        match std.sys.Thread.spawn(move a, { move inner => library_worker_main(move inner) }) {
+            .Ok(t) => break t
+            .Err(err) => continue(err.arg)
+        }
+    }
+}
+
+priv fn library_start(path: str) -> LibraryWorker needs { std.sys.Threads, std.sys.Fs } {
+    let shared: std.sync.Shared<std.sync.Mutex<LibraryShared>> = std.sync.Shared.new_mutex<LibraryShared>(LibraryShared {
+        events: std.VecDeque.new<music.LibraryCacheEvent>()
+        active: Vec.new<music.RequestId>()
+    })
+    let jobs: std.sync.Channel<LibraryJob> = std.sync.Channel.new<LibraryJob>(LIBRARY_QUEUE_LIMIT)
+    let sink: std.sync.Sink<LibraryJob> = jobs.sink()
+    let arg = LibraryWorkerArg { jobs, shared: std.sync.Shared.share(shared), path: path.clone() }
+    let thread = library_spawn(move arg)
+    LibraryWorker { jobs: sink, thread, shared }
+}
+
+priv fn library_stop(move w: LibraryWorker) {
+    std.sync.Sink.close(w.jobs)
+    let _ = std.sys.Thread.join(move w.thread)
+    std.sync.Sink.release(move w.jobs)
+    std.sync.Shared.release_mutex(move w.shared)
+}
+
+priv fn LibraryWorker.load(w: LibraryWorker, owner: music.OwnerId, now_ms: u64) -> music.RequestId {
+    let request = music.new_request(owner)
+    std.sync.Shared.with_mutex(w.shared, |mut st: LibraryShared| { st.active.push(request) })
+    let job = LibraryJob { request, now_ms, kind: LibraryJobKind.Load }
+    match std.sync.Sink.try_send(w.jobs, move job) {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Loaded {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker queue is full" })
+            })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Loaded {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker is stopped" })
+            })
+        }
+    }
+    request
+}
+
+priv fn LibraryWorker.store(w: LibraryWorker, owner: music.OwnerId, library: music.CachedLibrary, now_ms: u64) -> music.RequestId {
+    let request = music.new_request(owner)
+    std.sync.Shared.with_mutex(w.shared, |mut st: LibraryShared| { st.active.push(request) })
+    let job = LibraryJob { request, now_ms, kind: LibraryJobKind.Store { library: library.clone() } }
+    match std.sync.Sink.try_send(w.jobs, move job) {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Stored {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker queue is full" })
+            })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Stored {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker is stopped" })
+            })
+        }
+    }
+    request
+}
+
+priv fn LibraryWorker.clear(w: LibraryWorker, owner: music.OwnerId) -> music.RequestId {
+    let request = music.new_request(owner)
+    std.sync.Shared.with_mutex(w.shared, |mut st: LibraryShared| { st.active.push(request) })
+    let job = LibraryJob { request, now_ms: 0u64, kind: LibraryJobKind.Clear }
+    match std.sync.Sink.try_send(w.jobs, move job) {
+        .Ok(()) => ()
+        .Err(.Full { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Cleared {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker queue is full" })
+            })
+        }
+        .Err(.Closed { item }) => {
+            let _ = item
+            library_drop_active(w.shared, request)
+            library_push_event(w.shared, music.LibraryCacheEvent.Cleared {
+                request
+                outcome: .Err(music.Problem.Unexpected { detail: "library cache worker is stopped" })
+            })
+        }
+    }
+    request
+}
+
+priv fn LibraryWorker.cancel(w: LibraryWorker, owner: music.OwnerId) {
+    std.sync.Shared.with_mutex(w.shared, |mut st: LibraryShared| {
+        let keep: Vec<music.RequestId> = Vec.new<music.RequestId>()
+        let active = st.active.view_of()
+        for i in 0..active.len() {
+            let id = active[i]
+            if id.owner != owner { keep.push(id) }
+        }
+        st.active = keep
+        let kept_events: std.VecDeque<music.LibraryCacheEvent> = std.VecDeque.new<music.LibraryCacheEvent>()
+        while st.events.pop_front() is .Some(ev) {
+            let request = match ev {
+                .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
+            }
+            if request.owner != owner {
+                kept_events.push_back(move ev)
+            }
+        }
+        while kept_events.pop_front() is .Some(ev) {
+            st.events.push_back(move ev)
+        }
+    })
+}
+
+priv fn LibraryWorker.poll(w: LibraryWorker, max: u64) -> Vec<music.LibraryCacheEvent> {
+    let out: Vec<music.LibraryCacheEvent> = Vec.new<music.LibraryCacheEvent>()
+    std.sync.Shared.with_mutex(w.shared, |mut st: LibraryShared| {
+        let n = 0u64
+        while n < max {
+            match st.events.pop_front() {
+                .Some(ev) => {
+                    out.push(move ev)
+                    n += 1u64
+                }
+                .None => break
+            }
+        }
+    })
+    out
+}
+
+/// Live `music.LibraryCache` over `%LOCALAPPDATA%\Bloodify\library.cache`.
+pub layer LibraryCache.Live: music.LibraryCache needs { std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
+    let cache_file: str = library_cache_path()
+    let engine: LibraryWorker = library_start(cache_file)
+    defer library_stop(move engine)
+
+    fn load(owner: music.OwnerId) -> music.RequestId {
+        engine.load(owner, now_ms())
+    }
+
+    fn store(owner: music.OwnerId, library: music.CachedLibrary) -> music.RequestId {
+        let stamp = now_ms()
+        engine.store(owner, library, if stamp == 0u64 { 1u64 } else { stamp })
+    }
+
+    fn clear(owner: music.OwnerId) -> music.RequestId {
+        engine.clear(owner)
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        engine.cancel(owner)
+    }
+
+    fn poll(max: u64) -> Vec<music.LibraryCacheEvent> {
+        engine.poll(max)
+    }
+}
