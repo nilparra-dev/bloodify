@@ -1,0 +1,182 @@
+/// Pure rules the player layer follows: which download URL is trusted, how a Soloist build's
+/// age maps to the update window, how a process exit is classified, how crash restarts back off,
+/// what an API key may contain and which setup state an authentication report implies.
+namespace soloist.rules
+
+/// Days from a build's date until Soloist refuses to run (exit code 10).
+pub const BUILD_LIFETIME_DAYS: i64 = 90i64
+
+/// Start preparing and switching to a newer build this many days before the limit.
+pub const UPDATE_LEAD_DAYS: i64 = 14i64
+
+/// Consecutive crash restarts allowed before the player stops trying until the user retries.
+pub const MAX_RESTART_ATTEMPTS: u32 = 6u32
+
+/// Delay before the first crash restart, doubled for each following attempt.
+pub const RESTART_BASE_MS: u64 = 1_000u64
+
+/// Longest wait between two crash restarts.
+pub const RESTART_MAX_MS: u64 = 30_000u64
+
+/// Longest API key Soloist accepts.
+pub const MAX_KEY_BYTES: u64 = 4096u64
+
+/// The only URL Soloist is ever downloaded from: HTTPS on the exact product host.
+pub const DOWNLOAD_URL_PREFIX: str = "https://soloist-builds.spotifycdn.com/"
+
+/// What a Soloist build's age means right now.
+@derive(Copy, Eq, Show)
+pub enum ExpiryPhase {
+    /// More than [[UPDATE_LEAD_DAYS]] before the 90-day limit.
+    Fresh
+    /// Within the last [[UPDATE_LEAD_DAYS]] before the limit: prepare a newer build and switch
+    /// while nothing is playing.
+    PrepareUpdate
+    /// The 90-day limit has passed.
+    Expired
+}
+
+/// What to make of a Soloist process exit.
+@derive(Copy, Eq, Show)
+pub enum ExitVerdict {
+    /// The layer asked the process to stop.
+    Stopped
+    /// Exit code 10: the build has expired.
+    Expired
+    /// The process died while the layer still wanted it.
+    Crashed
+}
+
+/// The build date read from `soloist.exe --version`.
+@derive(Copy, Eq, Show)
+pub struct BuildInfo {
+    pub date: std.time.Date
+    /// Days since 1970-01-01 of `date`.
+    pub day: i64
+}
+
+/// True only for the exact HTTPS download URL on the product host: no other host, scheme, port,
+/// credentials or fragment. Looks like `https://soloist-builds.spotifycdn.com/path`.
+pub fn allowed_download_url(url: str) -> bool {
+    if !url.starts_with(DOWNLOAD_URL_PREFIX) { return false }
+    let rest = url[DOWNLOAD_URL_PREFIX.len ..]
+    if rest.len() == 0u64 { return false }
+    let n: u64 = rest.len
+    for i in 0..n {
+        let b: u8 = rest.byte(i)
+        if b == '@' || b == '\\' || b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '#' { return false }
+    }
+    true
+}
+
+/// Reads the build date from `soloist.exe --version`. The output looks like
+/// `soloist 2.1.1.21 build 1798588905 (20261230) (gf827bc67b2) (windows/x86_64)`: the
+/// parenthesised `YYYYMMDD` date is used, or the Unix build timestamp when the date is absent.
+pub fn parse_version(output: str) -> Option<BuildInfo> {
+    let parts = output.split(" ")
+    let date_found: Option<std.time.Date> = .None
+    let timestamp: Option<u64> = .None
+    let count: u64 = parts.len()
+    for i in 0..count {
+        let tok = parts[i].trim()
+        if date_found is .None && is_date_token(tok) {
+            let packed = std.num.parse_u64(tok[1..9]) ?? 0u64
+            let year: i32 = (packed / 10000u64).to_i32()
+            let month: u64 = (packed / 100u64) % 100u64
+            let day: u64 = packed % 100u64
+            if month >= 1u64 && month <= 12u64 && day >= 1u64 && day <= 31u64 {
+                let parsed: Result<std.time.Date, std.Malformed> = try std.time.date(year, std.time.Month(month.to_u8()), std.time.Day(day.to_u8()))
+                match parsed {
+                    .Ok(date) => date_found = .Some(date),
+                    .Err(_) => {}
+                }
+            }
+        } else if tok == "build" && i + 1u64 < count && timestamp is .None {
+            let next = parts[i + 1u64].trim()
+            if is_digits(next) && next.len() >= 9u64 && next.len() <= 12u64 {
+                let secs: u64 = std.num.parse_u64(next) ?? 0u64
+                if secs > 0u64 { timestamp = .Some(secs) }
+            }
+        }
+    }
+    let date: std.time.Date = match date_found {
+        .Some(d) => d,
+        .None => match timestamp {
+            .Some(secs) => {
+                let ns: i64 = (secs * 1_000_000_000u64).to_i64()
+                let ts: std.time.Timestamp = std.time.Timestamp { ns }
+                std.time.utc(ts).date
+            },
+            .None => return .None
+        }
+    }
+    .Some(BuildInfo { date, day: std.time.days_from_civil(date) })
+}
+
+priv fn is_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+priv fn is_date_token(tok: str) -> bool {
+    if tok.len() != 10u64 { return false }
+    if tok.byte(0u64) != 40u8 || tok.byte(9u64) != 41u8 { return false }
+    is_digits(tok[1..9])
+}
+
+/// Days since 1970-01-01 of the UTC date of `t`.
+pub fn day_of_timestamp(t: std.time.Timestamp) -> i64 {
+    std.time.days_from_civil(std.time.utc(t).date)
+}
+
+/// Classifies `build_day` on `today_day`: expired from day 90 on, in the update window from day
+/// 76 on, fresh before that. A today before the build day (a clock set back) is fresh.
+pub fn expiry_phase(today_day: i64, build_day: i64) -> ExpiryPhase {
+    let elapsed: i64 = today_day - build_day
+    if elapsed >= BUILD_LIFETIME_DAYS { return .Expired }
+    if elapsed >= BUILD_LIFETIME_DAYS - UPDATE_LEAD_DAYS { return .PrepareUpdate }
+    .Fresh
+}
+
+/// Exit code 10 always means the build expired. Otherwise an intended stop is `Stopped` and an
+/// exit the layer did not ask for is a crash.
+pub fn classify_exit(code: i32, intended_stop: bool) -> ExitVerdict {
+    if code == music.SOLOIST_EXIT_EXPIRED { return .Expired }
+    if intended_stop { return .Stopped }
+    .Crashed
+}
+
+/// Wait before restarting after `attempt` consecutive crashes (0 is the first restart), or
+/// `.None` once [[MAX_RESTART_ATTEMPTS]] have been used up.
+pub fn restart_delay_ms(attempt: u32) -> Option<u64> {
+    if attempt >= MAX_RESTART_ATTEMPTS { return .None }
+    let shift: u32 = if attempt > 5u32 { 5u32 } else { attempt }
+    let factor: u64 = 1u64 << shift
+    let delay: u64 = RESTART_BASE_MS * factor
+    .Some(if delay > RESTART_MAX_MS { RESTART_MAX_MS } else { delay })
+}
+
+/// Trims surrounding whitespace and accepts only what Soloist's `setup-api-key` accepts: 1 to
+/// 4096 printable ASCII characters with no spaces.
+pub fn clean_key(key: str) -> Option<str> {
+    let t = key.trim()
+    let n: u64 = t.len
+    if n == 0u64 || n > MAX_KEY_BYTES { return .None }
+    for i in 0..n {
+        let b: u8 = t.byte(i)
+        if b < 33u8 || b > 126u8 { return .None }
+    }
+    .Some(t.clone())
+}
+
+/// The setup state implied by an `auth_state` report: signed in is ready, signed out still needs
+/// the user to pick the device in Spotify.
+pub fn setup_after_auth(logged_in: bool, device_name: str) -> music.PlayerSetup {
+    if logged_in { return .Ready }
+    let name: str = if device_name.trim().len() > 0u64 { device_name.clone() } else { music.product.NAME.clone() }
+    .NeedsPairing { device_name: name }
+}
