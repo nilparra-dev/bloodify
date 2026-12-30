@@ -160,7 +160,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
 
 /// Retires the old page owner, cancels its requests and tells the routed pages they were left.
 pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
     let old_owner = s.nav.owner
     let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h }
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
@@ -192,7 +192,7 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
     let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(entered), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
 }
 
-priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog } {
+priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog, music.ArtworkStore, music.Player, music.Desktop } {
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
