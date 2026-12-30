@@ -1,0 +1,139 @@
+/// Catalog items: artwork, tracks, albums, artists, playlists and search results.
+namespace music
+
+/// One image option of an artwork. Spotify returns several widths; the UI picks the smallest
+/// one that covers the drawn size.
+@derive(Eq, Show)
+pub struct ArtworkImage {
+    pub url: str
+    pub width: u64
+    pub height: u64
+}
+
+/// Artwork for an item: zero or more image sizes. `images` is empty when an item has no
+/// artwork, which the UI draws as a neutral placeholder.
+@derive(Eq, Show)
+pub struct Artwork {
+    pub images: Vec<ArtworkImage> = []
+}
+
+/// True when there is no image to draw.
+pub fn Artwork.missing(a: Artwork) -> bool {
+    a.images.is_empty()
+}
+
+/// The smallest image at least `want` wide, or the largest image when none is that wide.
+pub fn Artwork.image_for(a: Artwork, want: u64) -> Option<ArtworkImage> {
+    let best: Option<ArtworkImage> = .None
+    let largest: Option<ArtworkImage> = .None
+    for img in a.images {
+        match largest {
+            .None => largest = .Some(img.clone())
+            .Some(l) => if img.width >= l.width { largest = .Some(img.clone()) }
+        }
+        if img.width >= want {
+            match best {
+                .None => best = .Some(img.clone())
+                .Some(b) => if img.width < b.width { best = .Some(img.clone()) }
+            }
+        }
+    }
+    match best {
+        .Some(b) => .Some(b)
+        .None => largest
+    }
+}
+
+/// A song as the screens show it. Tracks know whether they can be played right now.
+@derive(Eq, Show)
+pub struct Track {
+    pub uri: Uri
+    pub name: str
+    /// Display line for the artists, already joined ("A, B").
+    pub artist_names: str
+    /// Artist URIs for navigation; empty when the service returned none.
+    pub artist_uris: Vec<Uri> = []
+    pub album_name: str = ""
+    pub album_uri: Option<Uri> = .None
+    pub artwork: Artwork = Artwork {}
+    pub duration_ms: u64 = 0
+    /// False when Spotify marks the track unplayable for this account or market, or it is a
+    /// local file. The row stays visible but muted, and play requests are refused.
+    pub playable: bool = true
+    pub explicit: bool = false
+    pub disc_number: u64 = 1
+    pub track_number: u64 = 0
+}
+
+/// A track can be played when it is a track URI and Spotify marked it playable.
+pub fn Track.is_playable(t: Track) -> bool {
+    t.playable && t.uri.kind() == .Track
+}
+
+/// Track length as `m:ss`.
+pub fn Track.duration_text(t: Track) -> str {
+    format_duration(t.duration_ms)
+}
+
+/// What kind of release an album is.
+@derive(Copy, Eq, Show)
+pub enum AlbumKind {
+    Album
+    Single
+    Compilation
+}
+
+/// An album or single. Artist pages show albums and singles, never top tracks.
+@derive(Eq, Show)
+pub struct Album {
+    pub uri: Uri
+    pub name: str
+    pub artist_names: str
+    pub artist_uris: Vec<Uri> = []
+    pub artwork: Artwork = Artwork {}
+    /// Release year, or 0 when Spotify did not give one.
+    pub release_year: u32 = 0
+    pub kind: AlbumKind = .Album
+    pub total_tracks: u64 = 0
+    pub saved: bool = false
+}
+
+/// An artist.
+@derive(Eq, Show)
+pub struct Artist {
+    pub uri: Uri
+    pub name: str
+    pub artwork: Artwork = Artwork {}
+    pub followers: u64 = 0
+    pub followed: bool = false
+}
+
+/// A playlist summary. Items are paged separately with `Catalog.playlist_tracks`.
+@derive(Eq, Show)
+pub struct Playlist {
+    pub uri: Uri
+    pub name: str
+    pub description: str = ""
+    pub owner_name: str = ""
+    pub owner_id: str = ""
+    /// True when the signed-in user owns this playlist and may rename or edit it.
+    pub owned: bool = false
+    pub artwork: Artwork = Artwork {}
+    /// Item count Spotify reports, including items that are not tracks.
+    pub track_count: u64 = 0
+    /// Spotify's version tag for the playlist, used to order edits.
+    pub snapshot_id: str = ""
+    /// False when Spotify does not return the playlist's items (some Spotify-made playlists);
+    /// the page shows "contents not available" instead of an empty list.
+    pub contents_available: bool = true
+}
+
+/// One search answer. Each kind arrives as its own page of at most [[SEARCH_PAGE_SIZE]] items.
+@derive(Eq, Show)
+pub struct SearchResults {
+    pub query: str = ""
+    pub tracks: Page<Track> = Page<Track> {}
+    pub albums: Page<Album> = Page<Album> {}
+    pub artists: Page<Artist> = Page<Artist> {}
+    pub playlists: Page<Playlist> = Page<Playlist> {}
+}

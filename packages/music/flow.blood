@@ -1,0 +1,82 @@
+/// Request ownership, paging and small pure helpers shared by every service and page.
+namespace music
+
+/// Identifies the page visit that owns a request. Every page visit takes a fresh owner; leaving
+/// the page cancels its requests, and answers tagged with a retired owner are dropped on arrival.
+@derive(Copy, Eq, Hash, Show)
+pub struct OwnerId {
+    pub raw: u64
+}
+
+/// Identifies one request and the page visit that owns it. Services return it from every
+/// asynchronous call and tag the answer with it.
+@derive(Copy, Eq, Hash, Show)
+pub struct RequestId {
+    pub raw: u64
+    pub owner: OwnerId
+}
+
+/// Allocates a fresh process-unique owner id. There is no clock or state to reset, so ids stay
+/// unique across tests and demo mode in one process.
+pub fn new_owner() -> OwnerId {
+    OwnerId { raw: std.sync.next_unique_id() }
+}
+
+/// Allocates a fresh process-unique request id owned by `owner`.
+pub fn new_request(owner: OwnerId) -> RequestId {
+    RequestId { raw: std.sync.next_unique_id(), owner }
+}
+
+/// Where a page starts and how many items it asks for. `limit == 0` means the caller left the
+/// size to the service.
+@derive(Copy, Eq, Show)
+pub struct PageCursor {
+    pub offset: u64 = 0
+    pub limit: u64 = 0
+}
+
+/// Default page size for library lists and playlist contents.
+pub const DEFAULT_PAGE_SIZE: u64 = 100
+
+/// Spotify returns at most 10 results per kind for a search request.
+pub const SEARCH_PAGE_SIZE: u64 = 10
+
+/// Largest page any service returns, so a bad cursor cannot ask for an unbounded answer.
+pub const MAX_PAGE_SIZE: u64 = 10_000
+
+/// One page of a longer list: the loaded items, the total the service reports, and the cursor to
+/// ask for the following page when there is one.
+@derive(Eq, Show)
+pub struct Page<T> {
+    pub items: Vec<T> = []
+    pub total: u64 = 0
+    pub next: Option<PageCursor> = .None
+}
+
+/// The item range a cursor selects from a list of `total` items.
+@derive(Copy, Eq, Show)
+pub struct PageWindow {
+    pub start: u64
+    pub end: u64
+    /// The page size actually used, after falling back and clamping.
+    pub limit: u64
+}
+
+/// Resolves a cursor against a list of `total` items. An offset past the end gives an empty
+/// window, a zero limit falls back to `fallback_limit`, and every limit is clamped into
+/// `1..=max_limit`.
+pub fn PageCursor.window(c: PageCursor, total: u64, fallback_limit: u64, max_limit: u64) -> PageWindow {
+    let cap = std.num.max<u64>(1u64, max_limit)
+    let fallback = std.num.max<u64>(1u64, fallback_limit)
+    let asked = if c.limit == 0u64 { fallback } else { c.limit }
+    let limit = std.num.clamp<u64>(asked, 1u64, cap)
+    let start = if c.offset > total { total } else { c.offset }
+    let remaining = total - start
+    let end = if remaining > limit { start + limit } else { total }
+    PageWindow { start, end, limit }
+}
+
+/// The cursor for the page after `w`, or `.None` when `w` reaches `total`.
+pub fn PageWindow.next(w: PageWindow, total: u64) -> Option<PageCursor> {
+    if w.end < total { .Some(PageCursor { offset: w.end, limit: w.limit }) } else { .None }
+}

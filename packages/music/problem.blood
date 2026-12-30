@@ -1,0 +1,43 @@
+﻿/// The one failure value services report, mapped from HTTP, network and local errors.
+namespace music
+
+/// What went wrong, in terms the interface can explain and act on.
+@derive(Eq, Show)
+pub enum Problem {
+    /// No connection, DNS failure, timeout or TLS failure. Tokens and caches stay; retry later.
+    Offline { detail: str = "" }
+    /// HTTP 429. Wait `retry_after_ms` before trying again; background work pauses first.
+    RateLimited { retry_after_ms: u64 = 0 }
+    /// HTTP 403 from a Personal app: this account is not on the app's allow list (up to six
+    /// people per registration).
+    NotAllowed { detail: str = "" }
+    /// The refresh token was rejected or expired. Tokens are deleted; the user signs in again.
+    SessionExpired
+    /// HTTP 404 or a missing local item.
+    NotFound { detail: str = "" }
+    /// Anything else worth a short detail for logs, never for credentials or tokens.
+    Unexpected { detail: str }
+}
+
+/// Maps an HTTP error status to a [[Problem]]. 401 means the session must be renewed, 403 is the
+/// Personal-app allow list, 404 is a missing item and 429 carries the wait. Everything else keeps
+/// its status in the detail.
+pub fn Problem.from_http(status: u16, detail: str, retry_after_ms: u64) -> Problem {
+    match status {
+        401u16 => .SessionExpired
+        403u16 => .NotAllowed { detail: detail.clone() }
+        404u16 => .NotFound { detail: detail.clone() }
+        429u16 => .RateLimited { retry_after_ms }
+        other => .Unexpected { detail: "HTTP ${other}: ${detail}" }
+    }
+}
+
+/// True for failures worth retrying on their own: no connection or a rate limit that clears.
+pub fn Problem.is_transient(p: Problem) -> bool {
+    p is .Offline { .. } | .RateLimited { .. }
+}
+
+/// True when the user has to sign in again.
+pub fn Problem.needs_sign_in(p: Problem) -> bool {
+    p is .SessionExpired
+}

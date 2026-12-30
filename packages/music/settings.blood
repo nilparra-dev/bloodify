@@ -1,0 +1,76 @@
+﻿/// Preferences, theme selection, setup progress and the cached library snapshot.
+namespace music
+
+/// Theme choice. `FollowWindows` reads the Windows app theme and picks dark or light.
+@derive(Copy, Eq, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+    FollowWindows
+}
+
+/// Steps of the first-run guide, saved so closing the app loses nothing.
+@derive(Copy, Eq, Show)
+pub enum SetupStep {
+    Account
+    Player
+    Pairing
+    Done
+}
+
+/// User preferences saved between runs.
+@derive(Eq, Show)
+pub struct Preferences {
+    /// The user's Spotify client ID from a Personal app registration. Never a constant.
+    pub client_id: str = ""
+    pub theme: ThemeMode = .FollowWindows
+    pub start_with_windows: bool = false
+    pub close_to_tray: bool = true
+    /// Preferred output volume, 0..=100.
+    pub volume: u8 = 70
+    /// Artwork disk cache limit in megabytes.
+    pub cache_limit_mb: u64 = 512
+    /// False until the first-run guide reaches the library.
+    pub setup_done: bool = false
+    pub setup_step: SetupStep = .Account
+}
+
+/// Preferences for a fresh install.
+pub fn Preferences.defaults() -> Preferences {
+    Preferences {}
+}
+
+/// Clamps values that must stay in range, so reading a hand-edited file cannot produce a
+/// nonsensical volume or cache limit.
+pub fn Preferences.sanitized(s: Preferences) -> Preferences {
+    let volume = if s.volume > 100u8 { 100u8 } else { s.volume }
+    let cache = std.num.clamp<u64>(s.cache_limit_mb, 64u64, 16_384u64)
+    Preferences { volume, cache_limit_mb: cache, ..s.clone() }
+}
+
+/// The last known library, kept on disk so the window can show something at once. Liked
+/// content stays in memory only, so it is not part of this snapshot.
+@derive(Eq, Show)
+pub struct CachedLibrary {
+    pub playlists: Vec<Playlist> = []
+    pub saved_albums: Vec<Album> = []
+    pub followed_artists: Vec<Artist> = []
+    /// Unix milliseconds when the snapshot was written; 0 when never written.
+    pub saved_at_ms: u64 = 0
+    /// Cache format version. 0 means "no snapshot".
+    pub version: u32 = 0
+}
+
+/// Versions of the cache format this build understands.
+pub const CACHE_VERSION: u32 = 1
+
+/// True when the snapshot holds nothing worth drawing.
+pub fn CachedLibrary.is_empty(c: CachedLibrary) -> bool {
+    c.version == 0u32 && c.playlists.is_empty() && c.saved_albums.is_empty() && c.followed_artists.is_empty()
+}
+
+/// Age of the snapshot in milliseconds at `now_ms`, saturating at 0 when the clock is behind
+/// the snapshot time.
+pub fn CachedLibrary.age_ms(c: CachedLibrary, now_ms: u64) -> u64 {
+    if c.saved_at_ms == 0u64 || now_ms <= c.saved_at_ms { 0u64 } else { now_ms - c.saved_at_ms }
+}

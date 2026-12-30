@@ -1,0 +1,169 @@
+﻿/// Playback state, queue, Soloist setup state and the account session.
+namespace music
+
+/// Transport state reported by Soloist.
+@derive(Copy, Eq, Show)
+pub enum PlaybackStatus {
+    Idle
+    Playing
+    Paused
+}
+
+/// Repeat setting.
+@derive(Copy, Eq, Show)
+pub enum RepeatMode {
+    Off
+    Context
+    Track
+}
+
+/// What Soloist can do right now. Controls that are not available are disabled instead of
+/// sending a command that will be refused.
+@derive(Copy, Eq, Show)
+pub struct AvailableActions {
+    pub play: bool = false
+    pub pause: bool = false
+    pub skip_next: bool = false
+    pub skip_prev: bool = false
+    pub seek: bool = false
+    pub set_volume: bool = false
+    pub set_shuffle: bool = false
+    pub set_repeat: bool = false
+    pub add_to_queue: bool = false
+    pub activate: bool = false
+    pub deactivate: bool = false
+}
+
+/// True when Soloist reported any transport action.
+pub fn AvailableActions.any(a: AvailableActions) -> bool {
+    a.play || a.pause || a.skip_next || a.skip_prev || a.seek || a.set_volume || a.set_shuffle || a.set_repeat || a.add_to_queue || a.activate || a.deactivate
+}
+
+/// What the current item is playing within (an album, playlist or other context).
+@derive(Eq, Show)
+pub struct PlaybackContext {
+    pub uri: Option<Uri> = .None
+    pub name: str = ""
+}
+
+/// Soloist is the truth for playback. `position_ms` is the position at `synced_at_ms`, a
+/// monotonic timestamp in milliseconds; while playing, the current position at `now_ms` is
+/// [[Playback.position_at]].
+@derive(Eq, Show)
+pub struct Playback {
+    pub status: PlaybackStatus = .Idle
+    /// The current song, or `.None` when nothing is loaded or the item is not a track.
+    pub item: Option<Track> = .None
+    pub context: Option<PlaybackContext> = .None
+    pub position_ms: u64 = 0
+    /// Monotonic milliseconds when `position_ms` was read. 0 means unknown; do not extrapolate.
+    pub synced_at_ms: u64 = 0
+    /// Playback rate: 1.0 while playing, 0.0 while paused. Used to extrapolate the position.
+    pub speed: f32 = 1.0
+    /// Output volume, 0..=100.
+    pub volume: u8 = 0
+    pub shuffle: bool = false
+    pub repeat: RepeatMode = .Off
+    pub actions: AvailableActions = AvailableActions {}
+    /// Name of the Soloist device, as shown in the Spotify app.
+    pub device_name: str = ""
+}
+
+/// Position in milliseconds at `now_ms`, extrapolated from the last sync and its speed. Never
+/// moves while paused or when the sync timestamp is unknown.
+pub fn Playback.position_at(p: Playback, now_ms: u64) -> u64 {
+    if p.synced_at_ms == 0u64 || now_ms <= p.synced_at_ms { return p.position_ms }
+    let elapsed = now_ms - p.synced_at_ms
+    let rate = if std.f32.is_finite(p.speed) && p.speed > 0.0 { p.speed } else { 0.0 }
+    let advance = (elapsed.to_f64() * rate.to_f64()).to_u64()
+    p.position_ms.saturating_add(advance)
+}
+
+/// True while position should be extrapolated between syncs.
+pub fn Playback.is_advancing(p: Playback) -> bool {
+    p.status == .Playing && p.synced_at_ms != 0u64 && p.speed > 0.0
+}
+
+/// Soloist shares at most this many previous and upcoming queue items.
+pub const QUEUE_SHARED_LIMIT: u64 = 10
+
+/// The queue as Soloist reports it: the current track, up to [[QUEUE_SHARED_LIMIT]] previous
+/// items (most recent first) and up to [[QUEUE_SHARED_LIMIT]] upcoming items (next first).
+/// There is no command to reorder or remove queue items.
+@derive(Eq, Show)
+pub struct Queue {
+    pub current: Option<Track> = .None
+    pub previous: Vec<Track> = []
+    pub upcoming: Vec<Track> = []
+    pub context: Option<PlaybackContext> = .None
+}
+
+/// State of the Soloist installation, key, pairing and process.
+@derive(Eq, Show)
+pub enum PlayerSetup {
+    NotInstalled
+    /// Downloading Soloist. `received_bytes` and `total_bytes` give progress; `total_bytes` is
+    /// 0 when the server did not send a length.
+    Downloading { received_bytes: u64 = 0, total_bytes: u64 = 0 }
+    /// Soloist is installed but no API key has been saved yet.
+    NeedsKey
+    /// Soloist is running and waiting for the user to pick `device_name` in the Spotify app.
+    NeedsPairing { device_name: str }
+    Starting
+    Ready
+    /// The Soloist build is past its 90-day limit and a fresh one must be downloaded.
+    BuildExpired
+    Failed { problem: Problem }
+}
+
+/// Download progress in `0..=1`, or `.None` when not downloading or the total is unknown.
+pub fn PlayerSetup.download_progress(s: PlayerSetup) -> Option<f32> {
+    if s is .Downloading { received_bytes, total_bytes } {
+        if total_bytes == 0u64 { return .None }
+        let done = received_bytes.to_f32()
+        let all = total_bytes.to_f32()
+        let frac = done / all
+        .Some(std.num.clamp<f32>(frac, 0.0, 1.0))
+    } else {
+        .None
+    }
+}
+
+/// True when the player is ready to accept playback commands.
+pub fn PlayerSetup.is_ready(s: PlayerSetup) -> bool {
+    s is .Ready
+}
+
+/// True when the setup is busy and the user should wait rather than click again.
+pub fn PlayerSetup.is_busy(s: PlayerSetup) -> bool {
+    s is .Downloading { .. } | .Starting
+}
+
+/// The account session. `Active` carries who is signed in; `SigningIn` carries the Spotify page
+/// to open in the browser.
+@derive(Eq, Show)
+pub enum Session {
+    /// No Spotify client ID is saved yet.
+    NeedsClientId
+    /// A client ID is saved but nobody is signed in.
+    SignedOut
+    /// Browser sign-in is in progress. `url` is the Spotify authorize page for this attempt.
+    SigningIn { url: str }
+    /// Signed in. `account_id` is the Spotify user id and `display_name` is shown in settings.
+    Active { account_id: str, display_name: str }
+    /// The refresh token was rejected or expired. The user must sign in again.
+    Expired
+}
+
+/// True when the session can call the Spotify Web API.
+pub fn Session.is_active(s: Session) -> bool {
+    s is .Active { .. }
+}
+
+/// The Spotify user id when signed in, otherwise `""`.
+pub fn Session.account_id(s: Session) -> str {
+    match s {
+        .Active { account_id, .. } => account_id.clone()
+        _ => ""
+    }
+}

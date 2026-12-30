@@ -1,0 +1,439 @@
+﻿/// The twelve services the app builds on, with their request and event types.
+///
+/// The six services the interface talks to (`Account`, `Catalog`, `Player`, `Settings`,
+/// `LibraryCache`, `ArtworkStore`) are asynchronous: a call returns a [[RequestId]] at once and
+/// never blocks. Its answer arrives later as an event from `poll`, tagged with that request and
+/// its [[OwnerId]]. `cancel(owner)` drops every queued answer for that page visit; answers that
+/// were already delivered are ignored by checking the owner.
+///
+/// The other six (`Http`, `Secrets`, `Hashing`, `Processes`, `Archives`, `Desktop`) are the
+/// system primitives live layers use. `Http` and `Processes` deliver results on a sink the
+/// caller owns, so two layers never compete for each other's answers; the rest are synchronous
+/// calls made from background work, except `Desktop`, whose user events are polled.
+namespace music
+
+/// One account answer: the session after a request, or a failure that left the session as it
+/// was. `request` is `.None` for an unprompted change such as a refresh token being rejected.
+@derive(Eq, Show)
+pub struct AccountEvent {
+    pub request: Option<RequestId>
+    pub outcome: Result<Session, Problem>
+}
+
+/// One catalog answer. Each variant names the call it answers and carries that call's result.
+@derive(Eq, Show)
+pub enum CatalogEvent {
+    Playlists { request: RequestId, outcome: Result<Page<Playlist>, Problem> }
+    LikedSongs { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    SavedAlbums { request: RequestId, outcome: Result<Page<Album>, Problem> }
+    FollowedArtists { request: RequestId, outcome: Result<Page<Artist>, Problem> }
+    RecentlyPlayed { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    Playlist { request: RequestId, outcome: Result<Playlist, Problem> }
+    PlaylistTracks { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    Album { request: RequestId, outcome: Result<Album, Problem> }
+    AlbumTracks { request: RequestId, outcome: Result<Page<Track>, Problem> }
+    Artist { request: RequestId, outcome: Result<Artist, Problem> }
+    ArtistAlbums { request: RequestId, outcome: Result<Page<Album>, Problem> }
+    Search { request: RequestId, outcome: Result<SearchResults, Problem> }
+    TrackSaved { request: RequestId, uri: Uri, saved: bool, outcome: Result<(), Problem> }
+    AlbumSaved { request: RequestId, uri: Uri, saved: bool, outcome: Result<(), Problem> }
+    ArtistFollowed { request: RequestId, uri: Uri, followed: bool, outcome: Result<(), Problem> }
+    PlaylistCreated { request: RequestId, outcome: Result<Playlist, Problem> }
+    PlaylistChanged { request: RequestId, playlist: Uri, outcome: Result<Playlist, Problem> }
+}
+
+/// A command sent to the player; a refused command comes back with this name so the interface
+/// can undo the change it showed at once.
+@derive(Copy, Eq, Show)
+pub enum PlayerCommand {
+    Play
+    Pause
+    SkipNext
+    SkipPrev
+    Seek
+    SetVolume
+    SetShuffle
+    SetRepeat
+    AddToQueue
+    Activate
+    Deactivate
+    Setup
+    Install
+    SubmitKey
+    Start
+    Retry
+    PlaybackQuery
+    QueueQuery
+}
+
+/// A player event: a full playback snapshot, a queue snapshot, the setup state, the answer to a
+/// command, or a connection failure. Playback and queue events have no owner because Soloist
+/// reports them on its own; command answers keep the owner of the call.
+@derive(Eq, Show)
+pub enum PlayerEvent {
+    Playback { playback: Playback }
+    Queue { queue: Queue }
+    Setup { setup: PlayerSetup }
+    Command { request: RequestId, command: PlayerCommand, outcome: Result<(), Problem> }
+    Failed { problem: Problem }
+}
+
+/// One settings answer.
+@derive(Eq, Show)
+pub enum SettingsEvent {
+    Loaded { request: RequestId, outcome: Result<Preferences, Problem> }
+    Saved { request: RequestId, settings: Preferences, outcome: Result<(), Problem> }
+}
+
+/// One library cache answer. `Loaded` carries `.None` when nothing has been cached yet.
+@derive(Eq, Show)
+pub enum LibraryCacheEvent {
+    Loaded { request: RequestId, outcome: Result<Option<CachedLibrary>, Problem> }
+    Stored { request: RequestId, outcome: Result<(), Problem> }
+    Cleared { request: RequestId, outcome: Result<(), Problem> }
+}
+
+/// Decoded artwork ready to upload to the GPU: RGBA8 pixels, row-major, `width * height * 4`
+/// bytes.
+@derive(Eq, Show)
+pub struct ArtworkBitmap {
+    pub url: str
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+/// One artwork answer.
+@derive(Eq, Show)
+pub enum ArtworkStoreEvent {
+    Ready { request: RequestId, url: str, outcome: Result<ArtworkBitmap, Problem> }
+}
+
+/// One outbound HTTP header line. Names match `[A-Za-z0-9-]+`; values contain no CR, LF or NUL.
+@derive(Eq, Show)
+pub struct HttpHeader {
+    pub name: str
+    pub value: str
+}
+
+/// Time limit and size limit used when a request leaves them unset.
+pub const HTTP_DEFAULT_TIMEOUT_MS: u64 = 15_000
+pub const HTTP_DEFAULT_MAX_BYTES: u64 = 1_048_576
+
+/// One HTTP request. `max_bytes` caps the response body and `timeout_ms` caps the exchange.
+@derive(Eq, Show)
+pub struct HttpRequest {
+    pub method: str = "GET"
+    pub url: str
+    pub headers: Vec<HttpHeader> = []
+    pub body: Vec<u8> = []
+    pub timeout_ms: u64 = HTTP_DEFAULT_TIMEOUT_MS
+    pub max_bytes: u64 = HTTP_DEFAULT_MAX_BYTES
+}
+
+/// One HTTP response. `truncated` is true when the body stopped at `max_bytes`.
+@derive(Eq, Show)
+pub struct HttpResponse {
+    pub status: u16
+    pub headers: Vec<HttpHeader> = []
+    pub body: Vec<u8> = []
+    pub truncated: bool = false
+}
+
+/// What `Http.send` delivers on the caller's sink: exactly one event per request.
+@derive(Eq, Show)
+pub struct HttpEvent {
+    pub request: RequestId
+    pub outcome: Result<HttpResponse, Problem>
+}
+
+/// A process to start. `program` is an absolute path or a name looked up on PATH.
+@derive(Eq, Show)
+pub struct ProcessSpec {
+    pub program: str
+    pub args: Vec<str> = []
+    pub cwd: Option<str> = .None
+    /// True to create stdin, stdout and stderr pipes.
+    pub piped: bool = true
+}
+
+/// Identifies a process started through `Processes.start`.
+@derive(Copy, Eq, Hash, Show)
+pub struct ProcessId {
+    pub raw: u64
+}
+
+/// Events a started process reports on the sink passed to `Processes.start`.
+@derive(Eq, Show)
+pub enum ProcessEvent {
+    Started { pid: u32 }
+    Stdout { data: Vec<u8> }
+    Stderr { data: Vec<u8> }
+    /// The process exited. `code` is the exit status; Soloist's 10 means the build expired.
+    Exited { code: i32 }
+    Failed { problem: Problem }
+}
+
+/// Soloist's build expiry exit code.
+pub const SOLOIST_EXIT_EXPIRED: i32 = 10
+
+/// One entry of the tray menu.
+@derive(Eq, Show)
+pub struct TrayItem {
+    /// Identifier sent back in `DesktopEvent.TrayCommand`.
+    pub id: str
+    pub label: str
+    pub enabled: bool = true
+}
+
+/// State for the Windows system media controls.
+@derive(Eq, Show)
+pub struct MediaState {
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub playing: bool = false
+    pub can_next: bool = false
+    pub can_previous: bool = false
+}
+
+/// Things the desktop sends to the app: tray commands, media keys and second launches.
+@derive(Eq, Show)
+pub enum DesktopEvent {
+    TrayCommand { id: str }
+    MediaPlayPause
+    MediaNext
+    MediaPrevious
+    MediaStop
+    /// Another launch asked this instance to show its window.
+    SecondInstance
+}
+
+/// Sign in, sign out and the current Spotify session. Implemented by `spotify`.
+pub service Account {
+    /// Answers with the current session. `client_id` is the saved Spotify client ID, or `""`
+    /// when none is saved: tokens absent plus an empty client ID yields
+    /// `Session.NeedsClientId`.
+    fn session(owner: OwnerId, client_id: str) -> RequestId;
+    /// Starts PKCE sign-in with `client_id`. Answers with `Session.SigningIn { url }` first, then
+    /// `Active` or a [[Problem]] that explains the failure. An empty client ID answers
+    /// `NeedsClientId`.
+    fn sign_in(owner: OwnerId, client_id: str) -> RequestId;
+    /// Cancels an in-progress sign-in, deletes the stored tokens and answers `SignedOut`.
+    fn sign_out(owner: OwnerId) -> RequestId;
+    /// Cancels every pending request of `owner`; their answers are dropped.
+    fn cancel(owner: OwnerId);
+    /// Cancels one pending request; its answer is dropped.
+    fn cancel_request(id: RequestId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<AccountEvent>;
+}
+
+/// Library, playlists, albums, artists and search. Implemented by `spotify`.
+pub service Catalog {
+    /// First page of the user's playlists.
+    fn playlists(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// Liked songs, paged. Kept in memory only by the live layer.
+    fn liked_songs(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// Saved albums, paged.
+    fn saved_albums(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// Followed artists, paged.
+    fn followed_artists(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// Recently played tracks, paged, most recent first.
+    fn recently_played(owner: OwnerId, cursor: PageCursor) -> RequestId;
+    /// One playlist's summary.
+    fn playlist(owner: OwnerId, playlist: Uri) -> RequestId;
+    /// One playlist's tracks, paged. Fails with `NotFound` when the playlist does not exist and
+    /// answers an empty page when its contents are not available.
+    fn playlist_tracks(owner: OwnerId, playlist: Uri, cursor: PageCursor) -> RequestId;
+    /// One album's summary.
+    fn album(owner: OwnerId, album: Uri) -> RequestId;
+    /// One album's tracks, paged in album order.
+    fn album_tracks(owner: OwnerId, album: Uri, cursor: PageCursor) -> RequestId;
+    /// One artist's summary.
+    fn artist(owner: OwnerId, artist: Uri) -> RequestId;
+    /// An artist's albums and singles, paged, newest first. There is no top-tracks call.
+    fn artist_albums(owner: OwnerId, artist: Uri, cursor: PageCursor) -> RequestId;
+    /// Searches tracks, albums, artists and playlists. Each kind is paged to at most
+    /// [[SEARCH_PAGE_SIZE]] items per call, whatever the cursor's limit asks for.
+    fn search(owner: OwnerId, query: str, cursor: PageCursor) -> RequestId;
+    /// Saves or removes a track from liked songs.
+    fn set_track_saved(owner: OwnerId, track: Uri, saved: bool) -> RequestId;
+    /// Saves or removes an album from the library.
+    fn set_album_saved(owner: OwnerId, album: Uri, saved: bool) -> RequestId;
+    /// Follows or unfollows an artist.
+    fn set_artist_followed(owner: OwnerId, artist: Uri, followed: bool) -> RequestId;
+    /// Creates an empty playlist owned by the user.
+    fn create_playlist(owner: OwnerId, name: str) -> RequestId;
+    /// Renames a playlist the user owns.
+    fn rename_playlist(owner: OwnerId, playlist: Uri, name: str) -> RequestId;
+    /// Adds a track to a playlist the user owns, at `position` or at the end.
+    fn add_to_playlist(owner: OwnerId, playlist: Uri, track: Uri, position: Option<u64>) -> RequestId;
+    /// Removes the first occurrence of a track from a playlist the user owns.
+    fn remove_from_playlist(owner: OwnerId, playlist: Uri, track: Uri) -> RequestId;
+    /// Moves the item at `from` to index `to` in a playlist the user owns.
+    fn move_playlist_item(owner: OwnerId, playlist: Uri, from: u64, to: u64) -> RequestId;
+    /// Cancels every pending request of `owner`; their answers are dropped.
+    fn cancel(owner: OwnerId);
+    /// Cancels one pending request; its answer is dropped.
+    fn cancel_request(id: RequestId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<CatalogEvent>;
+}
+
+/// Playback commands, playback, queue and Soloist setup. Implemented by `soloist`.
+pub service Player {
+    /// Asks for the current setup state.
+    fn setup(owner: OwnerId) -> RequestId;
+    /// Downloads and installs Soloist if needed, reporting progress through `PlayerEvent.Setup`.
+    fn install(owner: OwnerId) -> RequestId;
+    /// Saves the Soloist API key through standard input and starts Soloist if needed.
+    fn submit_key(owner: OwnerId, key: str) -> RequestId;
+    /// Starts Soloist and connects to its WebSocket.
+    fn start(owner: OwnerId) -> RequestId;
+    /// Retries the failed or expired setup step.
+    fn retry(owner: OwnerId) -> RequestId;
+    /// Stops Soloist on app exit. Not tied to an owner.
+    fn shutdown() -> ();
+    /// Asks for the current playback snapshot.
+    fn playback(owner: OwnerId) -> RequestId;
+    /// Asks for the current queue.
+    fn queue(owner: OwnerId) -> RequestId;
+    /// Plays, optionally starting a specific track or context URI.
+    fn play(owner: OwnerId, uri: Option<Uri>) -> RequestId;
+    /// Pauses playback.
+    fn pause(owner: OwnerId) -> RequestId;
+    /// Skips to the next queue item.
+    fn skip_next(owner: OwnerId) -> RequestId;
+    /// Skips to the previous item.
+    fn skip_prev(owner: OwnerId) -> RequestId;
+    /// Seeks to `position_ms` within the current track.
+    fn seek(owner: OwnerId, position_ms: u64) -> RequestId;
+    /// Sets output volume, clamped to 0..=100.
+    fn set_volume(owner: OwnerId, volume: u8) -> RequestId;
+    /// Turns shuffle on or off.
+    fn set_shuffle(owner: OwnerId, shuffle: bool) -> RequestId;
+    /// Sets repeat to off, context or track.
+    fn set_repeat(owner: OwnerId, mode: RepeatMode) -> RequestId;
+    /// Appends a track to the queue.
+    fn add_to_queue(owner: OwnerId, uri: Uri) -> RequestId;
+    /// Makes this device the active Spotify Connect device.
+    fn activate(owner: OwnerId) -> RequestId;
+    /// Releases the active device.
+    fn deactivate(owner: OwnerId) -> RequestId;
+    /// Cancels every pending request of `owner`; playback events are not affected.
+    fn cancel(owner: OwnerId);
+    /// Cancels one pending request; its answer is dropped.
+    fn cancel_request(id: RequestId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<PlayerEvent>;
+}
+
+/// Preferences. Implemented by `storage`.
+pub service Settings {
+    /// Reads the saved preferences, or defaults when the file is missing or damaged.
+    fn load(owner: OwnerId) -> RequestId;
+    /// Replaces the saved preferences with `settings`, sanitized.
+    fn save(owner: OwnerId, settings: Preferences) -> RequestId;
+    /// Cancels every pending request of `owner`.
+    fn cancel(owner: OwnerId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<SettingsEvent>;
+}
+
+/// The last known library, with its age. Implemented by `storage`.
+pub service LibraryCache {
+    /// Reads the stored snapshot; `.None` when nothing valid is stored.
+    fn load(owner: OwnerId) -> RequestId;
+    /// Writes a new snapshot, stamped and versioned by the layer.
+    fn store(owner: OwnerId, library: CachedLibrary) -> RequestId;
+    /// Removes the stored snapshot (sign-out, account switch).
+    fn clear(owner: OwnerId) -> RequestId;
+    /// Cancels every pending request of `owner`.
+    fn cancel(owner: OwnerId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<LibraryCacheEvent>;
+}
+
+/// Artwork ready to draw, by URL and size. Implemented by `storage`.
+pub service ArtworkStore {
+    /// Asks for `url` decoded and scaled to at least `want_px`; an already cached size answers
+    /// at once. The answer is an [[ArtworkBitmap]] with RGBA8 pixels.
+    fn get(owner: OwnerId, url: str, want_px: u64) -> RequestId;
+    /// Cancels every pending request of `owner`.
+    fn cancel(owner: OwnerId);
+    /// Takes up to `max` events, oldest first.
+    fn poll(max: u64) -> Vec<ArtworkStoreEvent>;
+}
+
+/// Internet transfers. Implemented by `windows_host` over WinHTTP.
+pub service Http {
+    /// Starts one request on background work and returns its id at once. The result is written
+    /// to `sink` as one [[HttpEvent]]; the caller owns the receiving channel and its bound.
+    /// Cancels the request when the sink is closed or `cancel` is called.
+    fn send(request: HttpRequest, sink: std.sync.Sink<HttpEvent>) -> RequestId;
+    /// Cancels a pending request; its sink receives nothing further.
+    fn cancel(id: RequestId);
+}
+
+/// Stored credentials. Implemented by `windows_host` over Windows Credential Manager.
+pub service Secrets {
+    /// Saves or replaces the credential stored under `target`.
+    fn save(target: str, secret: str) -> Result<(), Problem>;
+    /// Reads the credential under `target`, or `.None` when none is stored.
+    fn read(target: str) -> Result<Option<str>, Problem>;
+    /// Deletes the credential under `target`; deleting a missing one succeeds.
+    fn delete(target: str) -> Result<(), Problem>;
+}
+
+/// SHA-256 and random bytes. Implemented by `windows_host` over Windows CNG.
+pub service Hashing {
+    /// SHA-256 digest of `data`.
+    fn sha256(data: [u8]) -> [u8; 32];
+    /// `count` cryptographically random bytes.
+    fn random_bytes(count: u64) -> Result<Vec<u8>, Problem>;
+}
+
+/// Child processes. Implemented by `windows_host` over Win32 job objects.
+pub service Processes {
+    /// Starts a process in a job object so it cannot outlive the app. Events arrive on `sink`.
+    fn start(spec: ProcessSpec, sink: std.sync.Sink<ProcessEvent>) -> Result<ProcessId, Problem>;
+    /// Writes bytes to the process's standard input.
+    fn write_stdin(id: ProcessId, data: [u8]) -> Result<(), Problem>;
+    /// Closes the process's standard input.
+    fn close_stdin(id: ProcessId) -> ();
+    /// Asks the process to exit, then kills it if it does not.
+    fn stop(id: ProcessId) -> ();
+    /// Terminates the process and closes its handles.
+    fn kill(id: ProcessId) -> ();
+}
+
+/// Zip archives. Implemented by `windows_host`.
+pub service Archives {
+    /// Reads one named entry from the zip at `archive_path` and returns its bytes, refusing
+    /// entries larger than `max_bytes` and anything that is not a regular file.
+    fn extract(archive_path: str, entry_name: str, max_bytes: u64) -> Result<Vec<u8>, Problem>;
+}
+
+/// Windows shell integration: browser, single instance, tray and media controls. Implemented by
+/// `windows_host`.
+pub service Desktop {
+    /// Opens an `https` URL in the default browser. Other schemes are refused.
+    fn open_url(url: str) -> Result<(), Problem>;
+    /// Takes the single-instance lock for `app_id`. Returns `false` when another instance holds
+    /// it (after asking that instance to show its window); release with
+    /// `release_single_instance`.
+    fn claim_single_instance(app_id: str) -> Result<bool, Problem>;
+    /// Releases the single-instance lock.
+    fn release_single_instance() -> ();
+    /// Shows or updates the tray icon and its menu.
+    fn show_tray(tooltip: str, menu: Vec<TrayItem>, sink: std.sync.Sink<DesktopEvent>) -> Result<(), Problem>;
+    /// Hides the tray icon.
+    fn hide_tray() -> ();
+    /// Updates the system media controls; an empty title clears them.
+    fn update_media(media: MediaState) -> Result<(), Problem>;
+    /// Clears the system media controls.
+    fn clear_media() -> ();
+    /// Takes up to `max` user events (tray commands, media keys, second launches), oldest first.
+    fn poll_events(max: u64) -> Vec<DesktopEvent>;
+}
