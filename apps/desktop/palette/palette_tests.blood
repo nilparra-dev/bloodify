@@ -1,0 +1,434 @@
+namespace desktop.palette_tests
+
+priv struct Effects {
+    pub sent: Vec<desktop.Msg> = []
+    pub after_gens: Vec<u64> = []
+    pub focus: Option<ui.Id> = .None
+}
+
+priv fn drain_effects(mut cmds: ui.Cmds<desktop.Msg>) -> Effects {
+    let out = Effects {}
+    cmds.drain { move eff => match eff {
+        .Send { msg } => out.sent.push(msg)
+        .After { delay_ns, msg } => match msg {
+            desktop.Msg.Palette(desktop.palette.Msg.Debounced(gen)) => out.after_gens.push(gen)
+            _ => { let _ = delay_ns }
+        }
+        .Focus { key } => out.focus = .Some(key)
+        _ => {}
+    } }
+    out
+}
+
+priv fn ctx_for(owner: music.OwnerId) -> desktop.shell.Ctx {
+    desktop.shell.Ctx { owner, window_w: 1120.0, window_h: 720.0 }
+}
+
+priv fn p_on(mut state: desktop.palette.State, move msg: desktop.palette.Msg, ctx: desktop.shell.Ctx) -> (desktop.shell.Outcome, Effects)
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let cmds = ui.Cmds.new<desktop.Msg>()
+    let o = desktop.palette.on(mut state, move msg, ctx, mut cmds)
+    (o, drain_effects(mut cmds))
+}
+
+priv fn open_palette(mut state: desktop.palette.State, ctx: desktop.shell.Ctx)
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let (_, e) = p_on(mut state, desktop.palette.Msg.Open, ctx)
+    assert e.focus == .Some(desktop.palette.field_id())
+}
+
+priv fn type_query(mut state: desktop.palette.State, text: str, ctx: desktop.shell.Ctx) -> u64
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let (_, e) = p_on(mut state, desktop.palette.Msg.Typed(text.clone()), ctx)
+    if e.after_gens.len() > 0u64 { e.after_gens[0] } else { 0u64 }
+}
+
+priv fn feed_cache(mut state: desktop.palette.State, ctx: desktop.shell.Ctx)
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let events = music.LibraryCache.poll(16u64)
+    for ev in move events {
+        let _ = p_on(mut state, desktop.palette.Msg.Service(desktop.shell.ServiceAnswer.LibraryCache(ev)), ctx)
+    }
+}
+
+priv fn deliver_spotify(mut state: desktop.palette.State, query: str, ctx: desktop.shell.Ctx)
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let gen = type_query(mut state, query, ctx)
+    let (o, _) = p_on(mut state, desktop.palette.Msg.Debounced(gen), ctx)
+    assert o.requests == 1u64
+    let events = music.Catalog.poll(16u64)
+    for ev in move events {
+        let _ = p_on(mut state, desktop.palette.Msg.Service(desktop.shell.ServiceAnswer.Catalog(ev)), ctx)
+    }
+}
+
+priv fn key_for_title(state: desktop.palette.State, title: str) -> Option<str> {
+    for entry in state.entries {
+        if entry.title == title { return .Some(entry.key.clone()) }
+    }
+    .None
+}
+
+priv fn key_for_kind(state: desktop.palette.State, kind: desktop.palette.EntryKind) -> Option<str> {
+    for entry in state.entries {
+        if entry.kind == kind { return .Some(entry.key.clone()) }
+    }
+    .None
+}
+
+priv fn key_index(state: desktop.palette.State, key: str) -> Option<u64> {
+    let i = 0u64
+    while i < state.entries.len() {
+        if state.entries[i].key == key { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn entry_uri(state: desktop.palette.State, key: str) -> Option<music.Uri> {
+    for entry in state.entries {
+        if entry.key == key { return entry.uri.clone() }
+    }
+    .None
+}
+
+priv fn select_key(mut state: desktop.palette.State, target: str, ctx: desktop.shell.Ctx)
+    needs { music.Catalog, music.Player, music.Settings, music.Account, music.LibraryCache, music.ArtworkStore } {
+    let guard: u64 = 0u64
+    while state.selected_key != target && guard <= state.entries.len() + 2u64 {
+        let (_, _) = p_on(mut state, desktop.palette.Msg.Down, ctx)
+        guard += 1u64
+    }
+}
+
+priv fn playback_uri(owner: music.OwnerId) -> Option<music.Uri> needs { music.Player } {
+    let _ = owner
+    let found: Option<music.Uri> = .None
+    let events = music.Player.poll(64u64)
+    for ev in events {
+        match ev {
+            .Playback { playback } => match playback.item {
+                .Some(track) => found = .Some(track.uri.clone())
+                .None => {}
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+priv fn queue_has_upcoming(uri: music.Uri) -> bool needs { music.Player } {
+    let found = false
+    let events = music.Player.poll(64u64)
+    for ev in events {
+        match ev {
+            .Queue { queue } => {
+                for item in queue.upcoming {
+                    if item.uri == uri { found = true }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+priv fn player_is_playing() -> bool needs { music.Player } {
+    let found = false
+    let events = music.Player.poll(64u64)
+    for ev in events {
+        match ev {
+            .Playback { playback } => {
+                if playback.status == .Playing { found = true }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+priv fn signed_out() -> bool needs { music.Account } {
+    let found = false
+    let events = music.Account.poll(16u64)
+    for ev in events {
+        match ev.outcome {
+            .Ok(session) => {
+                if session is .SignedOut { found = true }
+            }
+            .Err(_) => {}
+        }
+    }
+    found
+}
+
+priv fn theme_saved_dark() -> bool needs { music.Settings } {
+    let found = false
+    let events = music.Settings.poll(16u64)
+    for ev in events {
+        match ev {
+            .Saved { settings, outcome, .. } => match outcome {
+                .Ok(_) => {
+                    if settings.theme == .Dark { found = true }
+                }
+                .Err(_) => {}
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+priv fn sent_go_settings(msgs: Vec<desktop.Msg>) -> bool {
+    for msg in msgs {
+        match msg {
+            desktop.Msg.Shell(desktop.ShellMsg.Go(route)) => match route {
+                desktop.shell.Route.Settings => return true,
+                _ => {}
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+priv fn sent_go_setup(msgs: Vec<desktop.Msg>) -> bool {
+    for msg in msgs {
+        match msg {
+            desktop.Msg.Shell(desktop.ShellMsg.Go(route)) => match route {
+                desktop.shell.Route.Setup => return true,
+                _ => {}
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+priv fn sent_player_next(msgs: Vec<desktop.Msg>) -> bool {
+    for msg in msgs {
+        match msg {
+            desktop.Msg.Player(desktop.player.Msg.Next) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+priv fn sent_go_playlist(msgs: Vec<desktop.Msg>, expected: music.Uri) -> bool {
+    for msg in msgs {
+        match msg {
+            desktop.Msg.Shell(desktop.ShellMsg.Go(route)) => match route {
+                desktop.shell.Route.Playlist { uri } => {
+                    if uri == expected { return true }
+                }
+                _ => {}
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+test "palette shows cached results at once and keeps the selection when spotify appends" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.palette.State.new()
+        let (o, e) = p_on(mut state, desktop.palette.Msg.Open, ctx)
+        assert o.requests == 2u64
+        assert e.focus == .Some(desktop.palette.field_id())
+        feed_cache(mut state, ctx)
+        assert state.cached is .Some(_)
+
+        // The cached library filters locally as soon as the query changes.
+        let gen = type_query(mut state, "s", ctx)
+        assert state.spotify_request is .None
+        let target = match key_for_title(state, "Paper Moons") {
+            .Some(key) => key,
+            .None => { assert false; return }
+        }
+        assert state.entries.len() > 1u64
+        assert key_index(state, "cmd:settings") is .Some(_)
+        select_key(mut state, target, ctx)
+        let index_before = match key_index(state, target) {
+            .Some(i) => i,
+            .None => { assert false; return }
+        }
+        assert index_before > 0u64
+        let len_before = state.entries.len()
+
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Debounced(gen), ctx)
+        assert o.requests == 1u64
+        let req = match state.spotify_request {
+            .Some(r) => r,
+            .None => { assert false; return }
+        }
+        let events = music.Catalog.poll(16u64)
+        assert events.len() == 1u64
+        assert music.memory.catalog_event_request(events[0]) == req
+        let ev = events[0].clone()
+        let _ = p_on(mut state, desktop.palette.Msg.Service(desktop.shell.ServiceAnswer.Catalog(ev)), ctx)
+
+        // Spotify rows are appended after the existing ones and the highlight stays put.
+        assert state.entries.len() > len_before
+        assert state.selected_key == target
+        assert key_index(state, target) == .Some(index_before)
+        assert state.entries[index_before].title == "Paper Moons"
+        assert state.spotify_pending == false
+
+        // The overlay draws headlessly over the window without a trap.
+        let scene = ui.Scene.open<desktop.Msg>(256u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let pal = design.dark()
+        let screen = desktop.shell.Screen { win_w: 1120.0, win_h: 720.0 }
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, { s, mut v => desktop.palette.draw(s, pal, screen, mut v) })
+    }
+}
+
+test "palette enter plays or opens and ctrl+enter queues the selected track" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.palette.State.new()
+
+        open_palette(mut state, ctx)
+        deliver_spotify(mut state, "amber", ctx)
+        let track_key = match key_for_kind(state, .Track) {
+            .Some(key) => key,
+            .None => { assert false; return }
+        }
+        let track_uri = match entry_uri(state, track_key) {
+            .Some(uri) => uri,
+            .None => { assert false; return }
+        }
+        select_key(mut state, track_key, ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 1u64
+        assert !state.open
+        assert state.query == ""
+        assert playback_uri(owner) == .Some(track_uri.clone())
+
+        // Ctrl+Enter adds the same selected track to the queue instead of playing it.
+        open_palette(mut state, ctx)
+        deliver_spotify(mut state, "amber", ctx)
+        select_key(mut state, track_key, ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.QueueSelected, ctx)
+        assert o.requests == 1u64
+        assert !state.open
+        assert queue_has_upcoming(track_uri)
+
+        // Enter on a cached playlist opens its route.
+        open_palette(mut state, ctx)
+        feed_cache(mut state, ctx)
+        let _ = type_query(mut state, "paper moons", ctx)
+        let playlist_key = match key_for_title(state, "Paper Moons") {
+            .Some(key) => key,
+            .None => { assert false; return }
+        }
+        let playlist_uri = match entry_uri(state, playlist_key) {
+            .Some(uri) => uri,
+            .None => { assert false; return }
+        }
+        select_key(mut state, playlist_key, ctx)
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let o = desktop.palette.on(mut state, desktop.palette.Msg.Activate, ctx, mut cmds)
+        let e = drain_effects(mut cmds)
+        assert o.requests == 0u64
+        assert !state.open
+        assert sent_go_playlist(e.sent, playlist_uri)
+    }
+}
+
+test "palette escape clears state, drops focus and cancels only its own request ids" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.palette.State.new()
+        let (_, e) = p_on(mut state, desktop.palette.Msg.Open, ctx)
+        assert e.focus == .Some(desktop.palette.field_id())
+
+        let gen1 = type_query(mut state, "a", ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Debounced(gen1), ctx)
+        assert o.requests == 1u64
+        let other = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: 10u64 })
+        let gen2 = type_query(mut state, "ab", ctx)
+        assert gen2 != gen1
+        let events = music.Catalog.poll(16u64)
+        assert events.len() == 1u64
+        assert music.memory.catalog_event_request(events[0]) == other
+
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Debounced(gen2), ctx)
+        assert o.requests == 1u64
+        let other2 = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: 10u64 })
+        let (o, e) = p_on(mut state, desktop.palette.Msg.Close, ctx)
+        assert o.requests == 0u64
+        assert e.focus == .Some(ui.Id.none())
+        assert !state.open
+        assert state.query == ""
+        assert state.selected_key == ""
+        assert state.entries.len() == 0u64
+        assert state.spotify_request is .None
+        assert !state.spotify_pending
+        assert state.tracks.len() == 0u64 && state.albums.len() == 0u64 && state.artists.len() == 0u64 && state.playlists.len() == 0u64
+        let events2 = music.Catalog.poll(16u64)
+        assert events2.len() == 1u64
+        assert music.memory.catalog_event_request(events2[0]) == other2
+    }
+}
+
+test "palette commands dispatch desktop messages and service actions" {
+    provide { music.memory.Demo } {
+        let owner = music.new_owner()
+        let ctx = ctx_for(owner)
+        let state = desktop.palette.State.new()
+
+        open_palette(mut state, ctx)
+        let _ = type_query(mut state, "settings", ctx)
+        select_key(mut state, "cmd:settings", ctx)
+        let (o, e) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 0u64
+        assert sent_go_settings(e.sent)
+        assert !state.open
+
+        open_palette(mut state, ctx)
+        let _ = type_query(mut state, "setup", ctx)
+        select_key(mut state, "cmd:setup", ctx)
+        let (o, e) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 0u64
+        assert sent_go_setup(e.sent)
+
+        open_palette(mut state, ctx)
+        let _ = type_query(mut state, "next", ctx)
+        select_key(mut state, "cmd:next", ctx)
+        let (o, e) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 0u64
+        assert sent_player_next(e.sent)
+
+        // Feed the preferences answer, then the dark theme command saves it.
+        open_palette(mut state, ctx)
+        let settings_events = music.Settings.poll(16u64)
+        for ev in move settings_events {
+            let _ = p_on(mut state, desktop.palette.Msg.Service(desktop.shell.ServiceAnswer.Settings(ev)), ctx)
+        }
+        assert state.prefs is .Some(_)
+        let _ = type_query(mut state, "dark", ctx)
+        select_key(mut state, "cmd:theme_dark", ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 1u64
+        assert theme_saved_dark()
+
+        open_palette(mut state, ctx)
+        let _ = type_query(mut state, "sign out", ctx)
+        select_key(mut state, "cmd:sign_out", ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 1u64
+        assert signed_out()
+
+        open_palette(mut state, ctx)
+        let _ = type_query(mut state, "play", ctx)
+        select_key(mut state, "cmd:play", ctx)
+        let (o, _) = p_on(mut state, desktop.palette.Msg.Activate, ctx)
+        assert o.requests == 1u64
+        assert player_is_playing()
+    }
+}

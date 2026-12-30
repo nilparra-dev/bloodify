@@ -224,3 +224,47 @@ pub fn player_device_named(device: str) -> str { "Playing on ${device}" }
 pub fn queue_now_playing() -> str { "Now playing" }
 pub fn queue_previous() -> str { "Previous" }
 pub fn queue_up_next() -> str { "Next up" }
+
+// --- search text ---
+
+pub fn search_query_label() -> str { "Search songs, albums, artists and playlists" }
+pub fn search_loading() -> str { "Searching…" }
+pub fn search_failed_title() -> str { "Search could not be loaded" }
+pub fn search_retry() -> str { "Try again" }
+pub fn search_no_results_title(query: str) -> str { "No results for \"${query}\"" }
+pub fn search_no_results_body() -> str { "Check the spelling or try a shorter word." }
+pub fn search_section_songs() -> str { "Songs" }
+pub fn search_section_albums() -> str { "Albums" }
+pub fn search_section_artists() -> str { "Artists" }
+pub fn search_section_playlists() -> str { "Playlists" }
+pub fn search_load_more_songs() -> str { "Load more songs" }
+pub fn search_load_more_albums() -> str { "Load more albums" }
+pub fn search_load_more_artists() -> str { "Load more artists" }
+pub fn search_load_more_playlists() -> str { "Load more playlists" }
+pub fn search_loading_more() -> str { "Loading more…" }
+pub fn search_kind_artist() -> str { "Artist" }
+pub fn search_kind_playlist() -> str { "Playlist" }
+
+// --- palette text ---
+
+pub fn palette_field_label() -> str { "Search your library and Spotify, or run a command" }
+pub fn palette_no_results_title() -> str { "Nothing matches" }
+pub fn palette_no_results_body() -> str { "Try another word or command." }
+pub fn palette_hints() -> str { "Up/Down move, Enter plays or opens, Ctrl+Enter queues, Esc closes" }
+pub fn palette_kind_command() -> str { "Command" }
+pub fn palette_kind_song() -> str { "Song" }
+pub fn palette_kind_album() -> str { "Album" }
+pub fn palette_kind_artist() -> str { "Artist" }
+pub fn palette_kind_playlist() -> str { "Playlist" }
+pub fn palette_cmd_play() -> str { "Play" }
+pub fn palette_cmd_pause() -> str { "Pause" }
+pub fn palette_cmd_next() -> str { "Next song" }
+pub fn palette_cmd_shuffle_on() -> str { "Turn shuffle on" }
+pub fn palette_cmd_shuffle_off() -> str { "Turn shuffle off" }
+pub fn palette_cmd_theme_dark() -> str { "Use dark theme" }
+pub fn palette_cmd_theme_light() -> str { "Use light theme" }
+pub fn palette_cmd_theme_system() -> str { "Follow Windows theme" }
+pub fn palette_cmd_settings() -> str { "Open settings" }
+pub fn palette_cmd_setup() -> str { "Set up playback" }
+pub fn palette_cmd_sign_out() -> str { "Sign out" }
+
