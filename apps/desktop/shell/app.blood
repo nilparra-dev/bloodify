@@ -1188,6 +1188,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
         }
     }
     let fonts_started = std.perf.now_ns()
+    windows_host.use_plain_text()
     let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
     defer runner.close()
     install_app_fonts(mut runner)

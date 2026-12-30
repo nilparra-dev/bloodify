@@ -103,6 +103,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - Resize the open window with `windows_host.place_window`, never with `ui.Window.set_logical_size`: the toolkit stretches the native window without telling the interface, which keeps drawing at the old size.
 - Draw edges `pal.hair` wide, one physical pixel at any scale. `BORDER_W` only reserves room in layouts.
 - The logo comes from `assets/logo/master.png`; `assets/make-icon.py` makes the icon and `logo.png` from it. The shell uploads it at the window's scale and pages read it from `Screen.logo`, drawing it with `design.logo`.
+- Text is drawn without ClearType: `windows_host.use_plain_text()` runs before the window opens and saves about 50 MB. Set `BLOOD_UI_CLEARTYPE=1` to compare.
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
 - `Screen.now` says what plays. Mark songs with `now.is_song` and lists with `now.plays_list`, and send `Player.Msg.PlayOrPause` or `Player.Msg.ToggleList` from anything that shows a pause symbol, so a click does what the symbol says.
 - A play button over a card is a sibling drawn on top, never a child of the clickable card. `design.cover_card` does it.

@@ -530,6 +530,14 @@ uint32_t wh_desktop_input_state(uint32_t *presses) {
 // Simple desktop actions
 // ---------------------------------------------------------------------------
 
+/// Turns off ClearType in the ui toolkit, which reads this variable when it opens a window and
+/// when Windows' settings change. A value set by the user stays, so BLOOD_UI_CLEARTYPE=1 brings it
+/// back for a comparison.
+void wh_desktop_use_plain_text(void) {
+    if (GetEnvironmentVariableW(L"BLOOD_UI_CLEARTYPE", NULL, 0u) != 0u) return;
+    (void)SetEnvironmentVariableW(L"BLOOD_UI_CLEARTYPE", L"0");
+}
+
 /// 1 when Windows apps use the dark theme, 0 for light or when the value is absent.
 uint32_t wh_desktop_system_prefers_dark(void) {
     DWORD value = 1u;

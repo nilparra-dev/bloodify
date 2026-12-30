@@ -65,6 +65,7 @@ Package {
             "wh_desktop_app_window",
             "wh_desktop_wake",
             "wh_desktop_take_wake",
+            "wh_desktop_use_plain_text",
             "wh_taskbar_update",
             "wh_taskbar_set_tasks",
             "wh_taskbar_send_command"

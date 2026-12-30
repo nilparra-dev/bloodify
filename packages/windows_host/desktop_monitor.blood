@@ -67,6 +67,12 @@ pub fn place_window(handle: u64, rect: WindowRect) -> bool needs { NativeSys } {
     NativeSys.wh_desktop_place_window(handle, rect.x.to_i64(), rect.y.to_i64(), rect.width.to_i64(), rect.height.to_i64()) != 0u64
 }
 
+/// Draws text without ClearType, whose colour glyph buffers take about 50 MB of memory. Call it
+/// before the window opens.
+pub fn use_plain_text() needs { NativeSys } {
+    NativeSys.wh_desktop_use_plain_text()
+}
+
 /// Outer rectangle of the native window behind `handle`, in physical pixels. `.None` while it is
 /// minimized.
 pub fn window_rect(handle: u64) -> Option<WindowRect> needs { NativeSys } {
