@@ -1,5 +1,0 @@
-/// The Soloist process, WebSocket client and playback.
-namespace soloist
-
-/// The package is present; the `Player` layer arrives later.
-pub fn placeholder() -> str { "soloist" }
