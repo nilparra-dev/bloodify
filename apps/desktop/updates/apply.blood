@@ -126,6 +126,11 @@ priv fn current_exe_path() -> str needs { std.sys.Env } {
 /// normal launch.
 pub fn apply_pending_on_startup() -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, music.Hashing } {
     let paths = paths_from_env()
+    let pending_exists = match try std.sys.Fs.exists(paths.pending_file) {
+        .Ok(found) => found
+        .Err(_) => false
+    }
+    if !pending_exists { return .None }
     let marker = match read_pending(paths) {
         .Some(m) => m
         .None => {
@@ -135,7 +140,7 @@ pub fn apply_pending_on_startup() -> Option<u8> needs { std.sys.Fs, std.sys.Env,
     }
     if !is_newer_version(marker.version, music.product.VERSION) {
         let _ = remove_file(paths.pending_file)
-        let _ = remove_file(marker.installer_path.clone())
+        let _ = remove_file(marker.installer_path)
         return .None
     }
     let bytes = match read_small_bytes(marker.installer_path, marker.size_bytes) {
