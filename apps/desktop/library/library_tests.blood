@@ -1,0 +1,82 @@
+namespace desktop.library
+
+/// Delivers `msg` and every message the shell sends while handling it, in order.
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+test "library loads its tabs, filters folded names, sorts and opens a new playlist" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Library)))
+        assert app.library.playlist_meta.status is .Ready
+        assert app.library.playlists.len() == PAGE_SIZE
+        assert app.library.playlist_meta.total == 40u64
+        assert app.library.album_meta.status is .Ready
+        assert app.library.albums.len() == 10u64
+        assert app.library.artist_meta.status is .Ready
+        assert app.library.artists.len() == 5u64
+        assert app.library.liked_meta.status is .Ready
+        assert app.library.liked.len() == PAGE_SIZE
+        assert app.library.liked_meta.total == music.demo.LIKED_COUNT
+        assert app.library.view.len() == PAGE_SIZE
+
+        deliver(mut app, desktop.Msg.Library(Msg.LoadMore))
+        assert app.library.playlists.len() == 40u64
+        assert app.library.view.len() == 40u64
+
+        deliver(mut app, desktop.Msg.Library(Msg.Tab(3u64)))
+        assert app.library.tab == 3u64
+        assert app.library.view.len() == PAGE_SIZE + 1u64
+        assert app.library.view[0] == LIKED_ENTRY
+
+        deliver(mut app, desktop.Msg.Library(Msg.Tab(0u64)))
+        deliver(mut app, desktop.Msg.Library(Msg.Filter("nuria")))
+        assert app.library.view.len() == 1u64
+        assert app.library.playlists[app.library.view[0]].name == "Núria i el mar"
+
+        deliver(mut app, desktop.Msg.Library(Msg.Filter("zzz")))
+        assert app.library.view.is_empty()
+
+        deliver(mut app, desktop.Msg.Library(Msg.Filter("")))
+        deliver(mut app, desktop.Msg.Library(Msg.Sort(1u64)))
+        assert app.library.view.len() == 40u64
+        assert app.library.playlists[app.library.view[0]].name == "Acoustic Covers"
+
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 40u64
+
+        deliver(mut app, desktop.Msg.Library(Msg.OpenCreate))
+        assert app.library.create_open
+        let shell2 = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell2, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        deliver(mut app, desktop.Msg.Library(Msg.CreateName("Road tripping")))
+        deliver(mut app, desktop.Msg.Library(Msg.CreateConfirm))
+        assert !app.library.create_open
+        match app.nav.current {
+            .Playlist { uri } => {
+                assert uri.kind() == .Playlist
+            }
+            _ => assert false
+        }
+        assert app.collection.kind == .Playlist
+        assert app.collection.status is .Empty
+        match app.collection.playlist {
+            .Some(info) => assert info.name == "Road tripping"
+            .None => assert false
+        }
+    }
+}

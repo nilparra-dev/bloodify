@@ -378,3 +378,136 @@ pub fn setup_saving() -> str { "Saving your progress…" }
 pub fn setup_save_failed() -> str { "Your progress could not be saved. Try again." }
 pub fn setup_save_retry() -> str { "Save and continue" }
 pub fn setup_open_library_anyway() -> str { "Open the library anyway" }
+
+// --- library text ---
+
+pub fn library_tab_playlists() -> str { "Playlists" }
+pub fn library_tab_albums() -> str { "Albums" }
+pub fn library_tab_artists() -> str { "Artists" }
+pub fn library_tab_liked() -> str { "Liked" }
+pub fn library_filter() -> str { "Filter" }
+pub fn library_filter_label() -> str { "Filter library" }
+pub fn library_sort_added() -> str { "Added" }
+pub fn library_sort_name() -> str { "Name" }
+pub fn library_sort_owner() -> str { "Owner" }
+pub fn library_sort_artist() -> str { "Artist" }
+pub fn library_new_playlist() -> str { "New playlist" }
+pub fn library_create_title() -> str { "New playlist" }
+pub fn library_create_label() -> str { "Playlist name" }
+pub fn library_create_confirm() -> str { "Create" }
+pub fn library_cancel() -> str { "Cancel" }
+pub fn library_name_required() -> str { "Enter a name for the playlist." }
+pub fn library_retry() -> str { "Try again" }
+pub fn library_failed_title() -> str { "This list could not be loaded" }
+pub fn library_no_matches() -> str { "Nothing matches this filter. Try another name." }
+pub fn library_load_more() -> str { "Load more" }
+pub fn library_liked_title() -> str { "Liked Songs" }
+pub fn library_empty_playlists_title() -> str { "No playlists yet" }
+pub fn library_empty_playlists_body() -> str { "Create a playlist to start it." }
+pub fn library_empty_albums_title() -> str { "No saved albums" }
+pub fn library_empty_albums_body() -> str { "Albums you save show up here." }
+pub fn library_empty_artists_title() -> str { "No followed artists" }
+pub fn library_empty_artists_body() -> str { "Artists you follow show up here." }
+pub fn library_empty_liked_title() -> str { "No liked songs" }
+pub fn library_empty_liked_body() -> str { "Songs you like show up here." }
+
+/// Playlist subtitle in the library list. Falls back to "Playlist" when the owner is unknown.
+pub fn library_meta_owner(owner: str) -> str {
+    let name = owner.trim()
+    if name.is_empty() { "Playlist" } else { name.clone() }
+}
+
+/// Album subtitle in the library list: artist and release year when known.
+pub fn library_meta_album(artist: str, year: u32) -> str {
+    if year == 0u32 {
+        artist.clone()
+    } else if artist.is_empty() {
+        "${year}"
+    } else {
+        "${artist} · ${year}"
+    }
+}
+
+/// "1 follower" or "12,000 followers".
+pub fn library_meta_followers(n: u64) -> str {
+    if n == 1u64 { "1 follower" } else { "${music.format_count(n)} followers" }
+}
+
+/// Row subtitle of a liked song: its album, or its artist when no album is known.
+pub fn library_meta_track(album: str, artist: str) -> str {
+    if album.is_empty() { artist.clone() } else { album.clone() }
+}
+
+// --- collection text ---
+
+pub fn collection_play() -> str { "Play" }
+pub fn collection_rename() -> str { "Rename" }
+pub fn collection_rename_title() -> str { "Rename playlist" }
+pub fn collection_rename_label() -> str { "Playlist name" }
+pub fn collection_save() -> str { "Save" }
+pub fn collection_cancel() -> str { "Cancel" }
+pub fn collection_retry() -> str { "Try again" }
+pub fn collection_name_required() -> str { "Enter a playlist name." }
+pub fn collection_failed_generic() -> str { "This could not be loaded" }
+pub fn collection_kind_playlist() -> str { "Playlist" }
+pub fn collection_kind_album() -> str { "Album" }
+pub fn collection_kind_liked() -> str { "Collection" }
+pub fn collection_empty_album_title() -> str { "This album is empty" }
+pub fn collection_empty_album_body() -> str { "Songs on this album appear here." }
+pub fn collection_empty_liked_title() -> str { "No liked songs yet" }
+pub fn collection_empty_liked_body() -> str { "Songs you like show up here." }
+pub fn collection_meta_owner_count(owner: str, count: str) -> str {
+    let name = owner.trim()
+    if name.is_empty() { count.clone() } else { "${name} · ${count}" }
+}
+pub fn collection_meta_album(artist: str, year: u32, count: str) -> str {
+    if year == 0u32 {
+        if artist.is_empty() { count.clone() } else { "${artist} · ${count}" }
+    } else if artist.is_empty() {
+        "${year} · ${count}"
+    } else {
+        "${artist} · ${year} · ${count}"
+    }
+}
+pub fn collection_menu_play() -> str { "Play" }
+pub fn collection_menu_queue() -> str { "Add to queue" }
+pub fn collection_menu_save() -> str { "Save to Liked Songs" }
+pub fn collection_menu_unsave() -> str { "Remove from Liked Songs" }
+pub fn collection_menu_add_to_playlist() -> str { "Add to playlist" }
+pub fn collection_menu_go_album() -> str { "Go to album" }
+pub fn collection_menu_go_artist() -> str { "Go to artist" }
+pub fn collection_menu_remove() -> str { "Remove from this playlist" }
+pub fn collection_menu_move_up() -> str { "Move up" }
+pub fn collection_menu_move_down() -> str { "Move down" }
+pub fn collection_menu_copy() -> str { "Copy link" }
+pub fn collection_added_to_queue() -> str { "Added to queue" }
+pub fn collection_link_copied() -> str { "Link copied" }
+pub fn collection_unplayable() -> str { "This song can't be played." }
+pub fn collection_unavailable_tag() -> str { "unavailable" }
+pub fn collection_removed(name: str) -> str { "Removed ${name}" }
+pub fn collection_added(name: str) -> str { "Added to ${name}" }
+pub fn collection_undo() -> str { "Undo" }
+pub fn collection_dismiss() -> str { "Dismiss" }
+pub fn collection_picker_title() -> str { "Add to playlist" }
+pub fn collection_picker_empty() -> str { "No playlists you own yet. Create one from Your Library." }
+pub fn collection_queue_failed(problem: str) -> str { problem.clone() }
+
+// --- artist text ---
+
+pub fn artist_follow() -> str { "Follow" }
+pub fn artist_unfollow() -> str { "Unfollow" }
+pub fn artist_retry() -> str { "Try again" }
+pub fn artist_failed_title() -> str { "This artist could not be loaded" }
+pub fn artist_no_albums_title() -> str { "No albums or singles yet" }
+pub fn artist_no_albums_body() -> str { "Releases by this artist are listed here." }
+pub fn artist_album_kind(kind: music.AlbumKind) -> str {
+    match kind {
+        .Album => "Album"
+        .Single => "Single"
+        .Compilation => "Compilation"
+    }
+}
+pub fn artist_album_meta(kind: music.AlbumKind, year: u32) -> str {
+    let label = artist_album_kind(kind)
+    if year == 0u32 { label } else { "${label} · ${year}" }
+}

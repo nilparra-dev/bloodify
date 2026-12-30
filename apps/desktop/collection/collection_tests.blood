@@ -1,0 +1,230 @@
+namespace desktop.collection
+
+/// Delivers `msg` and every message the shell sends while handling it, in order.
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    let queue = std.VecDeque.new<desktop.Msg>()
+    queue.push_back(move msg)
+    while queue.pop_front() is .Some(m) {
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, move m, mut cmds)
+        cmds.drain { move eff => match eff {
+            .Send { msg: next } => queue.push_back(next)
+            _ => ()
+        } }
+    }
+}
+
+test "owned playlist edits undo removals, refuse edits on others and roll back a failed save" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let owned = music.Uri.trusted(.Playlist, "pl16")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: owned })))
+        assert app.collection.status is .Ready
+        assert desktop.collection.is_owned(app.collection)
+        let original_len = app.collection.tracks.len()
+        let original_first = app.collection.tracks[0].uri.clone()
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RemoveTrack(0u64)))
+        assert app.collection.tracks.len() == original_len - 1u64
+        assert app.collection.total == original_len - 1u64
+        assert app.collection.toast_undo
+        assert app.collection.toast_message.len() > 0u64
+
+        // The toast with Undo and the song menu both draw headlessly.
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 40u64
+        deliver(mut app, desktop.Msg.Collection(Msg.MenuOpen(0u64)))
+        let shell2 = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell2, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 40u64
+        deliver(mut app, desktop.Msg.Collection(Msg.MenuClose))
+
+        deliver(mut app, desktop.Msg.Collection(Msg.ToastUndo))
+        assert app.collection.tracks.len() == original_len
+        assert app.collection.tracks[0].uri == original_first
+        assert !app.collection.toast_undo
+
+        deliver(mut app, desktop.Msg.Collection(Msg.MoveTrack { from: 1u64, to: 0u64 }))
+        assert app.collection.tracks[0].uri != original_first
+        assert app.collection.tracks[1].uri == original_first
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RenameOpen))
+        assert app.collection.rename_open
+        let shell3 = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell3, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > 40u64
+        deliver(mut app, desktop.Msg.Collection(Msg.RenameText("Renamed by hand")))
+        deliver(mut app, desktop.Msg.Collection(Msg.RenameConfirm))
+        assert !app.collection.rename_open
+        match app.collection.playlist {
+            .Some(info) => assert info.name == "Renamed by hand"
+            .None => assert false
+        }
+
+        // Another user's playlist ignores edit intents.
+        let other = music.Uri.trusted(.Playlist, "pl02")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: other })))
+        assert app.collection.status is .Ready
+        assert !desktop.collection.is_owned(app.collection)
+        let locked_len = app.collection.tracks.len()
+        let locked_first = app.collection.tracks[0].uri.clone()
+        deliver(mut app, desktop.Msg.Collection(Msg.RemoveTrack(0u64)))
+        deliver(mut app, desktop.Msg.Collection(Msg.MoveTrack { from: 0u64, to: 1u64 }))
+        deliver(mut app, desktop.Msg.Collection(Msg.RenameOpen))
+        assert app.collection.tracks.len() == locked_len
+        assert app.collection.tracks[0].uri == locked_first
+        assert app.collection.toast_message.len() == 0u64
+        assert !app.collection.rename_open
+
+        // A failed save answer puts the heart back and tells the user what happened.
+        let uri = app.collection.tracks[0].uri.clone()
+        let ctx = desktop.shell.Ctx { owner: app.nav.owner, window_w: app.window_w, window_h: app.window_h }
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let out = desktop.collection.on(mut app.collection, desktop.collection.Msg.ToggleSave(0u64), ctx, mut cmds)
+        assert out.requests == 1u64
+        assert app.collection.save_pending.len() == 1u64
+        let pending = app.collection.save_pending[0].clone()
+        assert is_saved(app.collection, uri)
+        let problem = music.Problem.Offline { detail: "test" }
+        let ev = music.CatalogEvent.TrackSaved {
+            request: pending.request
+            uri: pending.uri.clone()
+            saved: true
+            outcome: .Err(problem.clone())
+        }
+        let cmds2 = ui.Cmds.new<desktop.Msg>()
+        let answer = desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(ev))
+        let out2 = desktop.collection.on(mut app.collection, desktop.collection.Msg.Page(answer), ctx, mut cmds2)
+        assert out2.requests == 0u64
+        assert !is_saved(app.collection, uri)
+        assert app.collection.toast_message == desktop.text.problem_line(problem)
+        assert app.collection.save_pending.is_empty()
+    }
+}
+
+test "Ctrl and Shift select ranges and Enter or double-click plays from that song" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let mega = music.Uri.trusted(.Playlist, "pl01")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: mega })))
+        assert app.collection.status is .Ready
+        assert app.collection.tracks.len() == PAGE_SIZE
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: 2u64, ctrl: false, shift: false, double: false }))
+        assert app.collection.selected.len() == 1u64 && app.collection.selected[0] == 2u64
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: 5u64, ctrl: false, shift: true, double: false }))
+        assert app.collection.selected.len() == 4u64
+        assert is_selected(app.collection, 2u64) && is_selected(app.collection, 3u64) && is_selected(app.collection, 4u64) && is_selected(app.collection, 5u64)
+        assert !is_selected(app.collection, 6u64)
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: 4u64, ctrl: true, shift: false, double: false }))
+        assert app.collection.selected.len() == 3u64
+        assert !is_selected(app.collection, 4u64) && is_selected(app.collection, 5u64)
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: 4u64, ctrl: true, shift: false, double: false }))
+        assert app.collection.selected.len() == 4u64
+        assert is_selected(app.collection, 4u64)
+
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: 2u64, ctrl: false, shift: false, double: false }))
+        assert app.collection.selected.len() == 1u64 && app.collection.selected[0] == 2u64
+
+        // Enter plays the selected track in its playlist context.
+        deliver(mut app, desktop.Msg.Collection(Msg.KeyEnter))
+        let expected = app.collection.tracks[2].uri.clone()
+        match app.collection.playback.item {
+            .Some(item) => assert item.uri == expected
+            .None => assert false
+        }
+
+        // Double-clicking another playable row plays that row.
+        let target = 0u64
+        let found = false
+        for i in 0..8u64 {
+            if app.collection.tracks[i].is_playable() { target = i; found = true }
+        }
+        assert found
+        deliver(mut app, desktop.Msg.Collection(Msg.RowClick { ix: target, ctrl: false, shift: false, double: true }))
+        let expected2 = app.collection.tracks[target].uri.clone()
+        match app.collection.playback.item {
+            .Some(item) => assert item.uri == expected2
+            .None => assert false
+        }
+        let _ = is_selected(app.collection, target)
+    }
+}
+
+test "albums, liked songs and unavailable playlists open with their own header and empty state" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let album = music.Uri.trusted(.Album, "al001")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: album })))
+        assert app.collection.kind == .Album
+        assert app.collection.status is .Ready
+        assert app.collection.total == 10u64
+        assert app.collection.tracks.len() == 10u64
+        match app.collection.album {
+            .Some(info) => assert info.name == "Blue Moons"
+            .None => assert false
+        }
+
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.LikedSongs)))
+        assert app.collection.kind == .Liked
+        assert app.collection.status is .Ready
+        assert app.collection.total == music.demo.LIKED_COUNT
+        assert app.collection.tracks.len() == music.demo.LIKED_COUNT
+
+        let unavailable = music.Uri.trusted(.Playlist, "pl40")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: unavailable })))
+        assert app.collection.contents_unavailable
+        assert app.collection.status is .Empty
+        assert app.collection.tracks.is_empty()
+        assert app.collection.total == 0u64
+    }
+}
+
+test "scroll offset returns on re-entry and a late answer for an old playlist is ignored" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        let mega = music.Uri.trusted(.Playlist, "pl01")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: mega.clone() })))
+        assert app.collection.status is .Ready
+        deliver(mut app, desktop.Msg.Collection(Msg.Scrolled(360.0)))
+        deliver(mut app, desktop.Msg.Collection(Msg.Scrolled(360.0)))
+        let saved = app.collection.list.offset()
+        assert saved > 0i64
+
+        let album = music.Uri.trusted(.Album, "al001")
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: album })))
+        assert app.collection.kind == .Album
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Back))
+        assert app.collection.kind == .Playlist
+        match app.collection.uri {
+            .Some(u) => assert u == mega
+            .None => assert false
+        }
+        assert app.collection.status is .Ready
+        assert app.collection.list.offset() == saved
+
+        // A late page answer carrying an old request id changes nothing.
+        let len_before = app.collection.tracks.len()
+        let total_before = app.collection.total
+        let old_request = music.new_request(music.new_owner())
+        let items: Vec<music.Track> = []
+        items.push(music.demo.track(0u64))
+        let ev = music.CatalogEvent.PlaylistTracks {
+            request: old_request
+            outcome: .Ok(music.Page<music.Track> { items, total: 1u64 })
+        }
+        deliver(mut app, desktop.Msg.Collection(Msg.Page(desktop.shell.PageMsg.Answer(desktop.shell.ServiceAnswer.Catalog(ev)))))
+        assert app.collection.tracks.len() == len_before
+        assert app.collection.total == total_before
+    }
+}
