@@ -1,0 +1,3 @@
+/// Domain types, service contracts and in-memory layers for Bloodify.
+namespace music
+

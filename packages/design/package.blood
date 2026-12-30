@@ -1,0 +1,8 @@
+/// design: colour, type, spacing, radii and layout tokens for the Bloodify interface.
+Package {
+    name: "design"
+    caps: []
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

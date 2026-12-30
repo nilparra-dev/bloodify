@@ -1,0 +1,5 @@
+/// Native Windows services: HTTP, credentials, hashing, processes, archives and the desktop.
+namespace windows_host
+
+/// The package is present; the live Windows layers and their C code arrive later.
+pub fn placeholder() -> str { "windows_host" }

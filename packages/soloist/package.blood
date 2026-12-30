@@ -1,0 +1,9 @@
+/// soloist: the Soloist process, its local WebSocket and playback. It implements `Player`
+/// from music over `Processes`, `Archives`, `Http`, `Hashing`, `Secrets` and `Desktop`.
+Package {
+    name: "soloist"
+    caps: []
+    deps: [
+        Dep { name: "music" }
+    ]
+}

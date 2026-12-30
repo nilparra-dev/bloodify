@@ -1,0 +1,9 @@
+/// spotify: sign-in and the Spotify Web API. It implements `Account` and `Catalog` from
+/// music over the `Http`, `Secrets` and `Hashing` services.
+Package {
+    name: "spotify"
+    caps: []
+    deps: [
+        Dep { name: "music" }
+    ]
+}

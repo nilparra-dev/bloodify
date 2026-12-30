@@ -1,0 +1,41 @@
+/// Product identity: the one place for the product name, its IDs and its URLs. A rename edits
+/// this file, the package manifest and the installer.
+namespace music.product
+
+/// The name shown to the user and reported to Spotify as the Soloist device.
+pub const NAME: str = "Bloodify"
+
+/// Windows AppUserModelID used for taskbar grouping, notifications and the tray.
+pub const APP_ID: str = "Bloodify.Desktop"
+
+/// Folder name under the user's app data directory and the default settings file.
+pub const DATA_DIR_NAME: str = "Bloodify"
+pub const SETTINGS_FILE: str = "settings.json"
+pub const LIBRARY_CACHE_FILE: str = "library.cache"
+pub const ARTWORK_DIR: str = "artwork"
+
+/// Credential Manager target holding the Spotify tokens. The Soloist API key is not ours to
+/// store: Soloist keeps it in its own data directory.
+pub const SPOTIFY_CREDENTIAL_TARGET: str = "Bloodify.SpotifyTokens"
+
+/// Spotify sign-in. `localhost` is refused by Spotify, so the redirect uses the loopback address.
+pub const OAUTH_REDIRECT_PORT: u16 = 8989u16
+pub const OAUTH_REDIRECT_PATH: str = "/callback"
+pub const OAUTH_REDIRECT_URI: str = "http://127.0.0.1:8989/callback"
+pub const SPOTIFY_AUTHORIZE_URL: str = "https://accounts.spotify.com/authorize"
+pub const SPOTIFY_TOKEN_URL: str = "https://accounts.spotify.com/api/token"
+pub const SPOTIFY_API_BASE: str = "https://api.spotify.com/v1"
+pub const SPOTIFY_DASHBOARD_URL: str = "https://developer.spotify.com/dashboard"
+
+/// Soloist. It is downloaded from Spotify on the user's PC, never bundled.
+pub const SOLOIST_DOWNLOAD_HOST: str = "soloist-builds.spotifycdn.com"
+pub const SOLOIST_DOWNLOAD_URL: str = "https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip"
+pub const SOLOIST_KEY_PAGE_URL: str = "https://developer.spotify.com/dashboard/soloist"
+pub const SOLOIST_EXECUTABLE: str = "soloist.exe"
+pub const SOLOIST_PORT_FILE: str = "ws.port"
+pub const SOLOIST_BIND_HOST: str = "127.0.0.1"
+pub const SOLOIST_DATA_DIR: str = "soloist"
+pub const SOLOIST_CACHE_DIR: str = "soloist-cache"
+
+/// The GitHub release feed the update check reads.
+pub const RELEASES_URL: str = "https://api.github.com/repos/nilparra-dev/bloodify/releases"

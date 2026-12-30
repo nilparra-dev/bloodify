@@ -1,0 +1,18 @@
+/// desktop: the Bloodify desktop program: startup, interface text, shell and feature pages.
+Package {
+    name: "desktop"
+    version: "0.1.0"
+    entry: "desktop.main"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "music" }
+        Dep { name: "design" }
+        Dep { name: "spotify" }
+        Dep { name: "soloist" }
+        Dep { name: "storage" }
+        Dep { name: "windows_host" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

@@ -1,0 +1,8 @@
+/// Bloodify desktop entry point.
+namespace desktop
+
+/// Temporary entry point while the workspace base is put together.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Bloodify is not wired yet.")
+    1u8
+}

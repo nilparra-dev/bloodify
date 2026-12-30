@@ -1,0 +1,9 @@
+/// storage: settings, the library cache and artwork. It implements `Settings`,
+/// `LibraryCache` and `ArtworkStore` from music over `Processes`, `Http` and `Hashing`.
+Package {
+    name: "storage"
+    caps: []
+    deps: [
+        Dep { name: "music" }
+    ]
+}

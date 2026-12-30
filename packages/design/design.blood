@@ -1,0 +1,5 @@
+/// Design tokens for Bloodify. Colours, type, spacing, radii and layout sizes.
+namespace design
+
+/// The package is present; tokens arrive in `tokens.blood`.
+pub fn placeholder() -> str { "design" }

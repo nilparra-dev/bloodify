@@ -1,0 +1,6 @@
+/// music: Bloodify's domain types and service contracts, plus the in-memory layers used by
+/// demo mode and tests. It has no I/O and no host access.
+Package {
+    name: "music"
+    caps: []
+}

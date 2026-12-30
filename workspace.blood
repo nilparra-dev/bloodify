@@ -1,0 +1,5 @@
+/// Bloodify workspace: the desktop app and the packages it builds on.
+Workspace {
+    members: ["packages/*", "apps/*"]
+    toolchain: "0.0.26"
+}

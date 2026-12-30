@@ -1,0 +1,5 @@
+/// Sign-in and the Spotify Web API.
+namespace spotify
+
+/// The package is present; `Account` and `Catalog` layers arrive later.
+pub fn placeholder() -> str { "spotify" }
