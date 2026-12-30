@@ -2,7 +2,7 @@ namespace desktop.library
 
 /// Delivers `msg` and every message the shell sends while handling it, in order.
 priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
-    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let queue = std.VecDeque.new<desktop.Msg>()
     queue.push_back(move msg)
     while queue.pop_front() is .Some(m) {
@@ -16,7 +16,7 @@ priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
 }
 
 test "library loads its tabs, filters folded names, sorts and opens a new playlist" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Library)))

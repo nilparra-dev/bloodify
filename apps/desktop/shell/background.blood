@@ -363,6 +363,7 @@ priv fn send_chrome(mut cmds: ui.Cmds<desktop.Msg>, answer: ServiceAnswer) {
     cmds.send(desktop.Msg.Player(desktop.player.Msg.Service(answer.clone())))
     cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Service(answer.clone())))
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Service(answer.clone())))
+    cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Service(answer.clone())))
 }
 
 /// Sends `page` to every routed page feature.
@@ -382,4 +383,5 @@ pub fn send_image_ready(mut cmds: ui.Cmds<desktop.Msg>, ready: ImageReady) {
     cmds.send(desktop.Msg.Player(desktop.player.Msg.Image(ready)))
     cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Image(ready)))
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Image(ready)))
+    cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Image(ready)))
 }

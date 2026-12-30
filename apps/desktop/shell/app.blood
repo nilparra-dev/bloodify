@@ -7,6 +7,10 @@ namespace desktop.shell
 pub const WINDOW_W: f32 = 1120.0
 pub const WINDOW_H: f32 = 720.0
 
+/// Wake interval for the updater's daily check in live mode. The updater itself decides when a
+/// check is due, so waking hourly keeps an idle window able to check on time.
+pub const UPDATES_TICK_INTERVAL_MS: i64 = 3_600_000i64
+
 /// Everything the window holds.
 pub struct App {
     pub window_w: f32
@@ -40,6 +44,7 @@ pub struct App {
     pub palette: desktop.palette.State
     pub setup: desktop.setup.State
     pub settings: desktop.settings.State
+    pub updates: desktop.updates.State
 }
 
 /// Builds the initial state for `--demo` and headless tests and starts the window-wide
@@ -90,6 +95,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         palette: desktop.palette.State.new()
         setup: desktop.setup.State.new()
         settings: desktop.settings.State.new()
+        updates: desktop.updates.State.new()
     }
     let owner = app.background.shell_owner
     let _ = music.Settings.load(owner)
@@ -173,6 +179,9 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
     if pump_interval_ms(s) is .Some(ms) {
         sh.every("background", std.time.millis(ms), desktop.Msg.Shell(desktop.ShellMsg.Pump))
     }
+    if s.live {
+        sh.every("updates", std.time.millis(UPDATES_TICK_INTERVAL_MS), desktop.Msg.Updates(desktop.updates.Msg.Tick))
+    }
     if s.placement.visible {
         sh.every("geometry", std.time.millis(GEOMETRY_POLL_MS), desktop.Msg.Shell(desktop.ShellMsg.GeometryTick))
     }
@@ -181,7 +190,7 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
 /// Handles one message. Each feature gets its own arm; `finish` records the requests it
 /// started and asks for a pump in the same turn.
 pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>) -> ()
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let page_ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let shell_ctx = Ctx { owner: s.background.shell_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     match msg {
@@ -196,6 +205,16 @@ pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>)
         .Palette(m) => { let o = desktop.palette.on(mut s.palette, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Setup(m) => { let o = desktop.setup.on(mut s.setup, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
         .Settings(m) => { let o = desktop.settings.on(mut s.settings, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
+        .Updates(m) => {
+            let o = desktop.updates.on(mut s.updates, move m, shell_ctx, mut cmds)
+            let settled = s.updates.take_settled()
+            let done = 0u64
+            while done < settled {
+                s.background.complete(music.RequestId { raw: 0u64, owner: shell_ctx.owner })
+                done += 1u64
+            }
+            finish(mut s, shell_ctx.owner, o, mut cmds)
+        }
     }
 }
 
@@ -232,6 +251,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
                     if dark != s.windows_dark { s.windows_dark = dark }
                 }
             }
+            cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))
         }
         .Resized(info) => {
             let w = info.w
@@ -752,7 +772,7 @@ priv fn apply_placement(mut runner: ui.app.Runner<ui.app.Main, desktop.Msg>, pla
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
 pub fn launch(live: bool) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, windows_host.NativeSys, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Process } {
     let claimed = false
     if live {
         match music.Desktop.claim_single_instance(music.product.NAME) {
@@ -777,12 +797,23 @@ pub fn launch(live: bool) -> u8
         tray_generation = state.tray.generation
         state.placement.tray_available = shown.is_ok()
     }
+    let healthy_marked = false
     while runner.next(
         mut state,
         declare,
         draw,
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
     ) {
+        if live && !healthy_marked {
+            healthy_marked = true
+            let _ = desktop.updates.mark_healthy()
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Updates(desktop.updates.Msg.Tick),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
+        }
         while state.pending_uploads.take() is .Some(upload) {
             let existing = registry.find(upload.url, upload.width, upload.height)
             let image = match existing {

@@ -10,7 +10,7 @@ Package {
         company: "Bloodify"
         copyright: "Copyright (c) 2026 Bloodify contributors"
     }
-    caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
     deps: [
         Dep { name: "music" }
         Dep { name: "design" }

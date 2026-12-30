@@ -1,7 +1,7 @@
 namespace desktop.tests
 
 /// Delivers `msg` and every message the shell sends while handling it, in order.
-priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let queue = std.VecDeque.new<desktop.Msg>()
     queue.push_back(move msg)
     while queue.pop_front() is .Some(m) {
@@ -15,7 +15,7 @@ priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { music
 }
 
 test "demo opens the 10,000-song playlist from the sidebar, pages ahead and draws only visible rows" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.sidebar.playlists.len() == 40u64
@@ -67,7 +67,7 @@ test "demo opens the 10,000-song playlist from the sidebar, pages ahead and draw
 }
 
 test "an ownerless player snapshot does not complete a pending request" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert !app.background.busy()
@@ -161,7 +161,7 @@ priv fn set_test_root(path: str) needs { std.sys.Env.TestControl } {
 }
 
 test "live pump ticks while online or signing in and rests otherwise" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert desktop.shell.pump_interval_ms(app) is .None
@@ -186,7 +186,7 @@ test "live pump ticks while online or signing in and rests otherwise" {
 }
 
 test "notices rise from failures, clear on recovery and pick the next step" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         app.live = true
@@ -249,6 +249,9 @@ test "cached playlists show before the account session answers" {
         music.memory.Desktop.Memory,
         std.sys.MemFs,
         std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+        desktop.updates.Transport.Live,
     } {
         let app = desktop.shell.App.new()
         app.live = true
@@ -263,7 +266,7 @@ test "cached playlists show before the account session answers" {
 }
 
 test "settings toggles save preferences and refresh the shell" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)))
@@ -296,7 +299,7 @@ test "settings toggles save preferences and refresh the shell" {
 }
 
 test "signing out clears the shell session, library cache and account files" {
-    provide { music.memory.Demo, std.sys.SystemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("desktop-signout")?
         defer std.r#test.TempDir.close_quiet(move temp)
         set_test_root(std.r#test.TempDir.path(temp))
@@ -333,7 +336,7 @@ priv fn sample_playback(playing: bool) -> music.Playback {
 }
 
 priv fn collect_quit(mut app: desktop.shell.App, move msg: desktop.Msg) -> bool
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let quit = false
     let cmds = ui.Cmds.new<desktop.Msg>()
     desktop.shell.update(mut app, move msg, mut cmds)
@@ -430,7 +433,7 @@ test "desktop events map to player commands and window actions" {
 }
 
 test "close to tray hides the window and tray open restores it" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         app.live = true
@@ -523,7 +526,7 @@ test "startup entry sync runs once and resume gap is detected" {
 }
 
 test "home loads recently played and playlists and plays a recent song" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.home.recent_status is .Ready
@@ -545,5 +548,87 @@ test "home loads recently played and playlists and plays a recent song" {
             .Some(track) => assert track.uri == first_uri,
             .None => assert false
         }
+    }
+}
+
+@derive(Copy)
+priv struct ShellTransportState {
+    has_pending: bool
+    get_calls: u64
+}
+
+priv layer ShellTransport(state: std.sync.Shared<std.sync.Mutex<ShellTransportState>>): desktop.updates.Transport {
+    fn get(owner: music.OwnerId, request: music.HttpRequest) -> Result<(), music.Problem> {
+        let _ = owner
+        let _ = request.url.len()
+        std.sync.Shared.with_mutex(state, |mut st: ShellTransportState| {
+            st.get_calls += 1u64
+            st.has_pending = true
+        })
+        .Ok(())
+    }
+
+    fn poll() -> Option<Result<music.HttpResponse, music.Problem>> {
+        let had = std.sync.Shared.with_mutex(state, |mut st: ShellTransportState| -> bool {
+            let out = st.has_pending
+            st.has_pending = false
+            out
+        })
+        if had {
+            .Some(.Ok(music.HttpResponse { status: 200u16, body: std.bytes.of_str("[]"), truncated: false }))
+        } else {
+            .None
+        }
+    }
+
+    fn busy() -> bool {
+        std.sync.Shared.with_mutex(state, |mut st: ShellTransportState| -> bool { st.has_pending })
+    }
+
+    fn cancel() {
+        std.sync.Shared.with_mutex(state, |mut st: ShellTransportState| { st.has_pending = false })
+    }
+}
+
+test "update tick runs through the shell and settles its tracked request" {
+    let transport = std.sync.Shared.new_mutex<ShellTransportState>(ShellTransportState { has_pending: false, get_calls: 0u64 })
+    defer std.sync.Shared.release_mutex(move transport)
+    provide {
+        music.memory.Demo,
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+        ShellTransport(transport),
+    } {
+        set_test_root("C:\\updates-shell-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let app = desktop.shell.App.new()
+        app.live = true
+        deliver(mut app, desktop.Msg.Updates(desktop.updates.Msg.Tick))
+        assert app.updates.phase is .UpToDate
+        assert app.background.pending() == 0u64
+        assert !app.background.busy()
+        std.sync.Shared.with_mutex(transport, |mut st: ShellTransportState| {
+            assert st.get_calls == 1u64
+        })
+    }
+}
+
+test "demo update tick is inert and playback snapshots reach the updater" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        set_test_root("C:\\updates-shell-demo")
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.updates.phase is .Idle
+        assert app.background.pending() == 0u64
+        assert !app.updates.playing
+        let owner = app.background.shell_owner
+        let _ = music.Player.play(owner, .None)
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert app.updates.playing
+        let _ = music.Player.pause(owner)
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        assert !app.updates.playing
     }
 }

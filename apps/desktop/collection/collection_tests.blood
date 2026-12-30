@@ -2,7 +2,7 @@ namespace desktop.collection
 
 /// Delivers `msg` and every message the shell sends while handling it, in order.
 priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
-    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let queue = std.VecDeque.new<desktop.Msg>()
     queue.push_back(move msg)
     while queue.pop_front() is .Some(m) {
@@ -16,7 +16,7 @@ priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg)
 }
 
 test "owned playlist edits undo removals, refuse edits on others and roll back a failed save" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         let owned = music.Uri.trusted(.Playlist, "pl16")
@@ -107,7 +107,7 @@ test "owned playlist edits undo removals, refuse edits on others and roll back a
 }
 
 test "Ctrl and Shift select ranges and Enter or double-click plays from that song" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         let mega = music.Uri.trusted(.Playlist, "pl01")
@@ -160,7 +160,7 @@ test "Ctrl and Shift select ranges and Enter or double-click plays from that son
 }
 
 test "albums, liked songs and unavailable playlists open with their own header and empty state" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         let album = music.Uri.trusted(.Album, "al001")
@@ -190,7 +190,7 @@ test "albums, liked songs and unavailable playlists open with their own header a
 }
 
 test "scroll offset returns on re-entry and a late answer for an old playlist is ignored" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         let mega = music.Uri.trusted(.Playlist, "pl01")

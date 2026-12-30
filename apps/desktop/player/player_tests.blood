@@ -6,7 +6,7 @@ priv fn test_ctx() -> desktop.shell.Ctx {
     desktop.shell.Ctx { owner: music.OwnerId { raw: 7u64 }, window_w: 1120.0, window_h: 720.0 }
 }
 
-priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+priv fn deliver(mut app: desktop.shell.App, move msg: desktop.Msg) needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     let queue = std.VecDeque.new<desktop.Msg>()
     queue.push_back(move msg)
     while queue.pop_front() is .Some(m) {
@@ -242,7 +242,7 @@ test "unavailable actions disable controls and missing setup offers a way out" {
 }
 
 test "global shortcuts drive playback on the page and yield to a focused text field" {
-    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.player.playback.status == .Paused
@@ -404,7 +404,7 @@ priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
     desktop.shell.draw(ui.app.MAIN, s, mut v)
 }
 
-priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg> needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop } {
+priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg> needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
     desktop.shell.update(mut s, move msg, mut cmds)
     cmds
 }

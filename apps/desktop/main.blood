@@ -4,8 +4,14 @@ namespace desktop
 /// Runs the app. `--demo` opens the library on the in-memory services; without it the app runs
 /// on the live Spotify, Soloist, storage and Windows services.
 pub fn main() -> u8 needs { std.sys.Env } {
+    if desktop.updates.is_update_probe() {
+        provide { std.sys.Host } {
+            let _ = desktop.updates.mark_healthy()
+        }
+        return 0u8
+    }
     if has_demo_flag() {
-        provide { ui.WindowHost, std.sys.Host, windows_host.NativeSys, music.memory.Demo } {
+        provide { ui.WindowHost, std.sys.Host, windows_host.NativeSys, desktop.updates.Transport.Live, music.memory.Demo } {
             desktop.shell.launch(false)
         }
     } else {
@@ -20,11 +26,15 @@ pub fn main() -> u8 needs { std.sys.Env } {
             windows_host.Processes.Win32,
             windows_host.Archives.Zip,
             windows_host.Desktop.Windows,
+            desktop.updates.Transport.Live,
             spotify.Live,
             soloist.Player.Live,
             storage.Live,
         } {
-            desktop.shell.launch(true)
+            match desktop.updates.apply_pending_on_startup() {
+                .Some(code) => code
+                .None => desktop.shell.launch(true)
+            }
         }
     }
 }

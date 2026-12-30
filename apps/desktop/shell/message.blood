@@ -16,6 +16,7 @@ pub enum Msg {
     Palette(desktop.palette.Msg)
     Setup(desktop.setup.Msg)
     Settings(desktop.settings.Msg)
+    Updates(desktop.updates.Msg)
 }
 
 /// Messages the shell handles itself.

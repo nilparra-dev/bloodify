@@ -120,7 +120,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { desktop.updates.Transport, music.Hashing, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
-    if !state.booted { boot(mut state) }
+    if ctx.live && !state.booted { boot(mut state) }
     match msg {
         .Tick => tick(mut state, ctx, mut cmds),
         .ApplyNow => apply_now(mut state, ctx, mut cmds),

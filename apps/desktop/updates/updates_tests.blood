@@ -549,3 +549,22 @@ test "apply plan cleans up on health and restores the previous version on failur
     assert args.contains("-ProbeFlag") && args.contains("--update-probe")
     assert args.contains(paths.pending_file) && args.contains(paths.healthy_file) && args.contains(paths.result_file)
 }
+
+test "mark healthy writes the running version and startup apply skips without a pending marker" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+        music.memory.Hashing.Memory,
+    } {
+        set_root("C:\\updates-healthy-test")
+        assert mark_healthy() is .Ok(())
+        let paths = paths_from_env()
+        match read_healthy(paths) {
+            .Some(marker) => assert marker.version == music.product.VERSION,
+            .None => assert false
+        }
+        assert apply_pending_on_startup() is .None
+    }
+}

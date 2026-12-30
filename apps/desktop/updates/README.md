@@ -102,7 +102,7 @@ The helper:
 
 The probe process writes `healthy.json` from `mark_healthy()` in `--update-probe` mode and returns 0 without opening a window. Main also calls `mark_healthy()` once after the first healthy normal launch turn.
 
-The installer is expected to place the app at `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe`. If it chooses another folder, change `installed_exe_path()` in `apply.blood` and the installer together.
+The installer places the app at `%LOCALAPPDATA%\Programs\Bloodify\Bloodify.exe` and `assets\fonts` next to it, matching `installed_exe_path()` in `apply.blood`. If it chooses another folder, change `installed_exe_path()` and the installer together. Update state lives in `%LOCALAPPDATA%\Bloodify`; the uninstaller keeps it when settings are kept and removes it with `/REMOVEDATA=1`.
 
 ## Shell wiring
 
@@ -137,12 +137,12 @@ match desktop.updates.apply_pending_on_startup() {
 }
 ```
 
-In the demo `provide` block add `desktop.updates.Transport.Live` so the feature has its transport in demo and tests. Demo ticks return early without network.
+In the demo `provide` block add `desktop.updates.Transport.Live` so the feature has its transport in demo and tests. Demo messages skip the disk boot and ticks return early without network or file writes.
 
 `apps/desktop/shell/app.blood`:
 
 - add `pub updates: desktop.updates.State` to `App` and `updates: desktop.updates.State.new()` to `App.new_for`;
-- add `desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process` to the `needs` rows of `update` and `update`'s callers in `shell/app.blood` (the live root already provides `std.sys.Clock`, `std.sys.Process`, `music.Hashing` and `windows_host.Http.WinHttp`);
+- add `desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process` to the `needs` rows of `update` and its callers (`launch` and the test helpers that call `update`), and the matching layers to `launch`'s root providers (`std.sys.Host` already provides `std.sys.Clock` and `std.sys.Process`, `windows_host.Hashing.Cng` provides `music.Hashing` and `windows_host.Http.WinHttp` provides `music.Http`); add `.Process` to the `caps` of `apps/desktop/package.blood` because the updater spawns the helper and probe process;
 - add one match arm in `update`:
 
 ```blood
@@ -159,9 +159,10 @@ In the demo `provide` block add `desktop.updates.Transport.Live` so the feature 
 ```
 
 - in the `.Pump` arm send `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))`;
+- in `declare`, declare `sh.every("updates", std.time.millis(UPDATES_TICK_INTERVAL_MS), desktop.Msg.Updates(desktop.updates.Msg.Tick))` when `s.live` so an idle live window still checks once a day; the shell does not declare it in demo, and the updater's `ctx.live` guard returns before any request;
 - in `send_chrome` add `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Service(answer.clone())))`;
 - in `send_image_ready` add `cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Image(ready)))`;
-- in `launch`, after the first `runner.next(...)` returns true, call `let _ = desktop.updates.mark_healthy()` once.
+- in `launch`, after the first `runner.next(...)` returns true in live mode, call `let _ = desktop.updates.mark_healthy()` once and send one startup `desktop.Msg.Updates(desktop.updates.Msg.Tick)` so the first daily check does not wait for the hourly timer.
 
 Why the completion loop: update requests use `music.Http` through `Transport`, not one of the six interface services routed as `ServiceAnswer`, so the shell would otherwise keep the request tracked forever and the pump timer running at 16 ms. `take_settled()` reports finished transport requests and `Background.complete` removes one shell-owner entry each.
 
@@ -172,6 +173,6 @@ Why the completion loop: update requests use `music.Http` through `Transport`, n
 3. The workflow runs `scripts\check.cmd`, `scripts\build.ps1`, `installer\build-installer.ps1`, optional installer signing, then generates `update.json` and `update.json.sig` and creates a **draft** GitHub Release with the installer and both manifest files. It never publishes.
 4. Review the installer, manifest and signature, write user notes, then publish the draft. Published non-prerelease releases become visible to the updater; keep test releases as drafts or prereleases.
 
-The installer script interface expected by the workflow: run from the repository root with no arguments, read the app version from the manifests, exit 0, and leave one installer executable under `build\installer\` (prefer `Bloodify-Setup-<version>.exe`).
+The installer script interface used by the workflow: run from the repository root with no required arguments (`powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1`). `installer\build-installer.ps1` reads `product.blood`, builds `build\Bloodify.exe` when missing, signs the app, installer and uninstaller when `BLOODIFY_SIGN_CERT_PFX` and `BLOODIFY_SIGN_CERT_PASSWORD` (or `BLOODIFY_SIGNTOOL_CMD`) are set, and writes `build\installer\Bloodify-<version>-setup.exe`. The workflow passes the optional `WINDOWS_CODESIGN_PFX_BASE64` and `WINDOWS_CODESIGN_PFX_PASSWORD` secrets to that interface, copies the produced file to `dist\Bloodify-Setup-<version>.exe`, and puts the same asset name in `update.json` and the draft release.
 
 **Limits:** GitHub Actions billing is currently blocked on this account, so the release workflow is unverified until the owner fixes billing. No real release, signing secret, installer run or rollback on a real Windows install has been exercised from this folder. The helper needs PowerShell 5.1 or newer. Windows SmartScreen warnings are expected when no code-signing certificate is configured.
