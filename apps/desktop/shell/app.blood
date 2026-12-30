@@ -716,15 +716,27 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                         v.spacer("right_margin", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
                     }
                 }
-                if s.queue.open && !queue_beside(s.window_w) {
-                    // Below the breakpoint the queue covers the content instead of sitting beside it.
-                    v.row("queue_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, design.PANEL_MARGIN) }) { mut v =>
-                        desktop.queue.draw_panel(s.queue, pal, screen, mut v)
-                        v.spacer("queue_edge", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
-                    }
-                }
             }
             desktop.player.draw_bar(s.player, pal, screen, mut v)
+        }
+        if s.queue.open && !queue_beside(s.window_w) {
+            // Below the breakpoint the queue is a modal overlay covering the whole window, so
+            // Tab and global player shortcuts stay with the queue until it closes.
+            let overlay_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(pal.scrim) })
+            v.stack("queue_overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }, |mut v| {
+                let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+                v.on_click(desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+                v.decorative()
+                v.row("queue_layer", ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    justify: .End
+                    pad: ui.Insets { left: 0.0, top: design.PANEL_MARGIN, right: design.PANEL_MARGIN, bottom: design.PLAYER_BAR_H + design.PANEL_MARGIN }
+                }) { mut v =>
+                    desktop.queue.draw_panel(s.queue, pal, screen, mut v)
+                }
+            })
         }
         desktop.palette.draw(s.palette, pal, screen, mut v)
     }

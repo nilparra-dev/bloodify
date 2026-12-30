@@ -28,6 +28,35 @@ priv fn shell_draw(s: desktop.shell.App, mut v: ui.View<desktop.Msg>) {
     desktop.shell.draw(ui.app.MAIN, s, mut v)
 }
 
+priv fn shell_on(mut s: desktop.shell.App, move msg: desktop.Msg, move cmds: ui.Cmds<desktop.Msg>) -> ui.Cmds<desktop.Msg>
+    needs { std.sys.Env, std.sys.Fs, music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
+    desktop.shell.update(mut s, move msg, mut cmds)
+    cmds
+}
+
+test "queue overlay below the breakpoint blocks playback shortcuts until escape" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        app.window_w = 880.0
+        deliver(mut app, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+        assert app.queue.open
+        assert app.player.playback.status == .Paused
+        let scene = ui.Scene.open<desktop.Msg>(512u64, 880.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        let panel = ui.key("root").child("queue_overlay").child("queue_layer").child("queue_panel")
+        assert scene.a11y.speak(panel.child("queue_header").child("title")).contains(desktop.text.queue_title())
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == .Paused
+        scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert !app.queue.open
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
+        scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
+        assert app.player.playback.status == .Playing
+    }
+}
+
 test "queue panel renders current, previous and upcoming rows with the shared-limit note" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
