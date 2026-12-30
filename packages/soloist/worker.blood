@@ -1,0 +1,2087 @@
+/// The single worker thread behind `soloist.Player.Live`: it supervises Soloist, downloads and
+/// installs builds, saves the API key and owns the local WebSocket session. Everything it touches
+/// besides `std.sys.Fs`, `std.sys.Net` and `std.sys.Clock` goes through the host-call inbox.
+namespace soloist
+
+@derive(Eq, Show)
+pub struct Pending {
+    pub request: music.RequestId
+    pub command: music.PlayerCommand
+    pub soloist_name: str
+    pub finish: bool
+    pub sent_at_ms: u64
+}
+
+@derive(Show)
+pub struct Worker {
+    pub paths: Paths
+    pub fold: soloist.protocol.FoldState
+    pub setup: music.PlayerSetup
+    pub failures: u32 = 0u32
+    pub restart_at_ms: Option<u64> = .None
+    pub pending: Vec<Pending> = []
+    pub build_day: Option<i64> = .None
+    pub attempted_build_day: Option<i64> = .None
+    pub setup_waiters: Vec<music.RequestId> = []
+    pub mask_seed: u64 = 1u64
+    pub mask_counter: u64 = 0u64
+    pub auth_seen: bool = false
+}
+
+pub fn Worker.new(move paths: Paths) -> Worker {
+    Worker {
+        paths
+        fold: soloist.protocol.FoldState.new()
+        setup: .NotInstalled
+    }
+}
+
+// ---- small clock and filesystem helpers ----
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000u64
+}
+
+priv fn now_day() -> i64 needs { std.sys.Clock } {
+    soloist.rules.day_of_timestamp(std.sys.Clock.wall())
+}
+
+priv fn sleep_ms(ms: u64) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+}
+
+priv fn stopping(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>) -> bool {
+    runtime.with_mutex { mut s => s.stop }
+}
+
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.len() == 0u64 { return false }
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+priv fn fs_remove_quiet(path: str) needs { std.sys.Fs } {
+    if path.len() == 0u64 { return }
+    let removed: Result<(), std.sys.IoError> = try std.sys.Fs.remove(path)
+    match removed {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+}
+
+priv fn fs_make_dir(path: str) -> bool needs { std.sys.Fs } {
+    if path.len() == 0u64 { return false }
+    let res: Result<(), std.sys.IoError> = try std.sys.Fs.make_dir_all(path)
+    res.is_ok()
+}
+
+priv fn fs_write_file(path: str, data: Vec<u8>, what: str) -> Result<(), music.Problem> needs { std.sys.Fs } {
+    let res: Result<(), std.sys.IoError> = try std.sys.Fs.write(path, data)
+    match res {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(.Unexpected { detail: "could not write ${what}" })
+    }
+}
+
+priv fn key_marker_exists(paths: Paths) -> bool needs { std.sys.Fs } {
+    fs_exists(paths.key_marker)
+}
+
+priv fn read_port(paths: Paths) -> Option<u16> needs { std.sys.Fs } {
+    if !fs_exists(paths.port_file) { return .None }
+    let text = std.sys.Fs.read_text(paths.port_file) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None
+    }
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 { return .None }
+    let n: u64 = std.num.parse_u64(trimmed) ?? 0u64
+    if n == 0u64 || n > 65535u64 { return .None }
+    .Some(n.to_u16())
+}
+
+priv fn append_bounded(mut dest: std.bytes.Bytes, data: Vec<u8>, cap: u64) {
+    let have: u64 = dest.len()
+    if have >= cap { return }
+    let room: u64 = cap - have
+    let n: u64 = std.num.min<u64>(data.len(), room)
+    if n > 0u64 {
+        let view: [u8] = data.view_of()
+        dest.push_bytes(view[0..n])
+    }
+}
+
+// ---- publishing state to the caller ----
+
+priv fn layer_event(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, move ev: music.PlayerEvent) {
+    runtime.with_mutex { mut s => layer_push(mut s, move ev) }
+}
+
+priv fn publish_setup(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, next: music.PlayerSetup) {
+    if w.setup == next { return }
+    w.setup = next.clone()
+    runtime.with_mutex { mut s =>
+        s.setup = next.clone()
+        layer_push(mut s, music.PlayerEvent.Setup { setup: next.clone() })
+    }
+}
+
+priv fn publish_playback(w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>) {
+    let pb = w.fold.playback.clone()
+    runtime.with_mutex { mut s =>
+        s.playback = pb.clone()
+        layer_push(mut s, music.PlayerEvent.Playback { playback: pb.clone() })
+    }
+}
+
+priv fn publish_queue(w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>) {
+    let q = w.fold.queue.clone()
+    runtime.with_mutex { mut s =>
+        s.queue = q.clone()
+        layer_push(mut s, music.PlayerEvent.Queue { queue: q.clone() })
+    }
+}
+
+priv fn emit_failed(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, problem: music.Problem) {
+    layer_event(runtime, music.PlayerEvent.Failed { problem: problem.clone() })
+}
+
+priv fn set_proc(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, id: Option<music.ProcessId>) {
+    runtime.with_mutex { mut s => { s.proc = id } }
+}
+
+priv fn restore_setup_for_files(paths: Paths) -> music.PlayerSetup needs { std.sys.Fs } {
+    if !fs_exists(paths.exe) { return .NotInstalled }
+    if !key_marker_exists(paths) { return .NeedsKey }
+    .Starting
+}
+
+/// Answers the held `setup` queries once the worker has reached a resting state.
+priv fn flush_setup_waiters(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>) {
+    if w.setup_waiters.is_empty() { return }
+    let waiters = std.mem.take(mut w.setup_waiters)
+    for req in waiters {
+        if is_cancelled(runtime, req.raw) {
+            complete_command(runtime, req, .Setup, .Err(busy_problem("cancelled")))
+        } else {
+            runtime.with_mutex { mut s =>
+                layer_push(mut s, music.PlayerEvent.Setup { setup: s.setup.clone() })
+            }
+            complete_command(runtime, req, .Setup, .Ok(()))
+        }
+    }
+}
+
+// ---- host-call round trip ----
+
+/// Posts one host call and waits for `poll` to answer it. On shutdown it clears the inbox so a
+/// pending call never starts work after the app is closing.
+pub fn host_rpc(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    move call: HostCall,
+) -> HostReply {
+    let reply_ch = std.sync.Channel.new<HostReply>(1u64)
+    let req = HostRequest { call: move call, reply: reply_ch.sink() }
+    host.with_mutex { mut s => {
+        let old = std.mem.replace(mut s.pending, .Some(move req))
+        match old {
+            .Some(previous) => release_host_request(move previous),
+            .None => {}
+        }
+    } }
+    let received: Option<HostReply> = .None
+    while true {
+        if stopping(runtime) {
+            clear_host_slot(host)
+            break
+        }
+        let waited: Result<HostReply, std.sync.RecvTimeoutError> = reply_ch.recv_timeout(20_000_000u64)
+        match move waited {
+            .Ok(reply) => {
+                received = .Some(reply.clone())
+                break
+            },
+            .Err(std.sync.RecvTimeoutError.Timeout) => {},
+            .Err(std.sync.RecvTimeoutError.Closed) => break
+        }
+    }
+    std.sync.Channel.release(move reply_ch)
+    match received {
+        .Some(reply) => reply,
+        .None => .Done
+    }
+}
+
+// ---- job rejection while a blocking step runs ----
+
+/// Handles a job that arrives while a setup step is running. Setup queries wait for the resting
+/// state; every other request is refused as busy so one worker step never overlaps another.
+pub fn absorb_job(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, job: Job, detail: str) {
+    match job {
+        .SetupQuery { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Setup, .Err(busy_problem(detail)))
+            } else {
+                w.setup_waiters.push(request)
+            }
+        },
+        .Install { request } => fail_command(runtime, request, .Install, busy_problem(detail)),
+        .SubmitKey { request, key: _ } => fail_command(runtime, request, .SubmitKey, busy_problem(detail)),
+        .Start { request } => fail_command(runtime, request, .Start, busy_problem(detail)),
+        .Retry { request } => fail_command(runtime, request, .Retry, busy_problem(detail)),
+        .Playback { request, uri: _ } => fail_command(runtime, request, .Play, busy_problem(detail)),
+        .Pause { request } => fail_command(runtime, request, .Pause, busy_problem(detail)),
+        .SkipNext { request } => fail_command(runtime, request, .SkipNext, busy_problem(detail)),
+        .SkipPrev { request } => fail_command(runtime, request, .SkipPrev, busy_problem(detail)),
+        .Seek { request, position_ms: _ } => fail_command(runtime, request, .Seek, busy_problem(detail)),
+        .SetVolume { request, volume: _ } => fail_command(runtime, request, .SetVolume, busy_problem(detail)),
+        .SetShuffle { request, enabled: _ } => fail_command(runtime, request, .SetShuffle, busy_problem(detail)),
+        .SetRepeat { request, mode: _ } => fail_command(runtime, request, .SetRepeat, busy_problem(detail)),
+        .AddToQueue { request, uri: _ } => fail_command(runtime, request, .AddToQueue, busy_problem(detail)),
+        .Activate { request } => fail_command(runtime, request, .Activate, busy_problem(detail)),
+        .Deactivate { request } => fail_command(runtime, request, .Deactivate, busy_problem(detail)),
+        .RefreshPlayback | .RefreshQueue | .Shutdown => {}
+    }
+}
+
+pub fn drain_jobs(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, job_ch: std.sync.Channel<Job>, detail: str) {
+    while true {
+        match job_ch.try_recv() {
+            .Ok(job) => absorb_job(mut w, runtime, job, detail),
+            .Err(_) => break
+        }
+    }
+}
+
+// ---- short lived processes: --version and setup-api-key ----
+
+priv enum ProbeOutcome {
+    Done { code: i32, output: str }
+    StartFailed { problem: music.Problem }
+    TimedOut
+    Stopped
+}
+
+priv fn run_probe(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+) -> ProbeOutcome needs { std.sys.Clock } {
+    let proc_ch = std.sync.Channel.new<music.ProcessEvent>(64u64)
+    defer std.sync.Channel.release(move proc_ch)
+    let spec = music.ProcessSpec { program: w.paths.exe.clone(), args: ["-V"], cwd: .None, piped: true }
+    let started = host_rpc(runtime, host, .ProcessStart { spec, sink: proc_ch.sink() })
+    let pid: music.ProcessId = match started {
+        .ProcessStarted { outcome } => match outcome {
+            .Ok(id) => id,
+            .Err(problem) => return .StartFailed { problem }
+        },
+        _ => return .StartFailed { problem: busy_problem("the process service did not answer") }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    let exited: bool = false
+    let code: i32 = 0i32
+    let deadline: u64 = now_ms() + PROBE_TIMEOUT_MS
+    while !exited {
+        if stopping(runtime) {
+            set_proc(runtime, .None)
+            return .Stopped
+        }
+        let more: bool = true
+        while more {
+            match proc_ch.try_recv() {
+                .Ok(ev) => match ev {
+                    .Stdout { data } => append_bounded(mut out, data, 4096u64),
+                    .Stderr { data: _ } => {},
+                    .Exited { code: c } => {
+                        exited = true
+                        code = c
+                    },
+                    .Started { pid: _ } => {},
+                    .Failed { problem: _ } => {
+                        exited = true
+                        code = -1i32
+                    }
+                },
+                .Err(_) => more = false
+            }
+        }
+        drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
+        if !exited && now_ms() >= deadline {
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+            return .TimedOut
+        }
+        if !exited { sleep_ms(5u64) }
+    }
+    let output: str = std.bytes.Bytes.into_str_lossy(out)
+    .Done { code, output }
+}
+
+@derive(Copy, Eq, Show)
+priv enum KeyOutcome {
+    Saved
+    Failed { code: i32 }
+    Cancelled
+    Stopped
+    TimedOut
+}
+
+priv fn run_key_process(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    request: music.RequestId,
+    key: str,
+) -> KeyOutcome needs { std.sys.Fs, std.sys.Clock } {
+    let proc_ch = std.sync.Channel.new<music.ProcessEvent>(64u64)
+    defer std.sync.Channel.release(move proc_ch)
+    let spec = music.ProcessSpec {
+        program: w.paths.exe.clone()
+        args: ["setup-api-key", "-D", w.paths.data_dir.clone()]
+        cwd: .None
+        piped: true
+    }
+    let started = host_rpc(runtime, host, .ProcessStart { spec, sink: proc_ch.sink() })
+    let pid: music.ProcessId = match started {
+        .ProcessStarted { outcome } => match outcome {
+            .Ok(id) => id,
+            .Err(problem) => {
+                complete_command(runtime, request, .SubmitKey, .Err(problem.clone()))
+                publish_setup(mut w, runtime, .Failed { problem })
+                return .Failed { code: -1i32 }
+            }
+        },
+        _ => {
+            let problem = busy_problem("the process service did not answer")
+            complete_command(runtime, request, .SubmitKey, .Err(problem.clone()))
+            publish_setup(mut w, runtime, .Failed { problem })
+            return .Failed { code: -1i32 }
+        }
+    }
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(key.len() + 1u64)
+    bytes.push_str(key)
+    bytes.push_byte(10u8)
+    let line: Vec<u8> = std.bytes.Bytes.into_vec(bytes)
+    let wrote = host_rpc(runtime, host, .ProcessWriteStdin { id: pid, data: line })
+    let write_ok: bool = match wrote {
+        .ProcessIo { outcome } => outcome is .Ok(()),
+        _ => false
+    }
+    let _ = host_rpc(runtime, host, .ProcessCloseStdin { id: pid })
+    if !write_ok {
+        let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+        let problem = busy_problem("the API key could not be written to Soloist")
+        complete_command(runtime, request, .SubmitKey, .Err(problem.clone()))
+        publish_setup(mut w, runtime, .Failed { problem })
+        return .Failed { code: -1i32 }
+    }
+    let exited: bool = false
+    let code: i32 = 0i32
+    let deadline: u64 = now_ms() + KEY_TIMEOUT_MS
+    while !exited {
+        if stopping(runtime) {
+            set_proc(runtime, .None)
+            return .Stopped
+        }
+        if is_cancelled(runtime, request.raw) {
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+            complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
+            return .Cancelled
+        }
+        let more: bool = true
+        while more {
+            match proc_ch.try_recv() {
+                .Ok(ev) => match ev {
+                    .Stdout { data: _ } => {},
+                    .Stderr { data: _ } => {},
+                    .Exited { code: c } => {
+                        exited = true
+                        code = c
+                    },
+                    .Started { pid: _ } => {},
+                    .Failed { problem: _ } => {
+                        exited = true
+                        code = -1i32
+                    }
+                },
+                .Err(_) => more = false
+            }
+        }
+        drain_jobs(mut w, runtime, job_ch, "Soloist is saving the API key")
+        if !exited && now_ms() >= deadline {
+            let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+            return .TimedOut
+        }
+        if !exited { sleep_ms(5u64) }
+    }
+    if code == 0 {
+        let marker: Vec<u8> = [49u8]
+        let res = fs_write_file(w.paths.key_marker, marker, "the key marker")
+        match res {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+        .Saved
+    } else {
+        .Failed { code }
+    }
+}
+
+// ---- install: download, extract, verify, swap ----
+
+@derive(Copy, Eq, Show)
+priv enum InstallOutcome {
+    Installed
+    Failed
+    Cancelled
+    Stopped
+}
+
+priv fn install_fail(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    request: Option<music.RequestId>,
+    command: music.PlayerCommand,
+    problem: music.Problem,
+) -> InstallOutcome needs { std.sys.Fs } {
+    fs_remove_quiet(w.paths.new_exe)
+    fs_remove_quiet(w.paths.zip)
+    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+    match request {
+        .Some(req) => complete_command(runtime, req, command, .Err(problem.clone())),
+        .None => {}
+    }
+    .Failed
+}
+
+priv fn parse_retry_after_ms(resp: music.HttpResponse) -> u64 {
+    for h in resp.headers {
+        if std.text.eq_ignore_ascii_case(h.name, "retry-after") {
+            let secs: u64 = std.num.parse_u64(h.value.trim()) ?? 0u64
+            return secs * 1000u64
+        }
+    }
+    0u64
+}
+
+priv fn run_install(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    request: Option<music.RequestId>,
+    command: music.PlayerCommand,
+) -> InstallOutcome needs { std.sys.Fs, std.sys.Clock } {
+    let previous: music.PlayerSetup = w.setup.clone()
+    let url: str = music.product.SOLOIST_DOWNLOAD_URL.clone()
+    if !soloist.rules.allowed_download_url(url) {
+        return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the Soloist download URL is not on the approved host" })
+    }
+    if w.paths.root.len() == 0u64 {
+        return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the app data folder is not available (LOCALAPPDATA is not set)" })
+    }
+    if !fs_make_dir(w.paths.root) {
+        return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the app data folder could not be created" })
+    }
+    publish_setup(mut w, runtime, .Downloading { received_bytes: 0u64, total_bytes: 0u64 })
+
+    let http_ch = std.sync.Channel.new<music.HttpEvent>(2u64)
+    defer std.sync.Channel.release(move http_ch)
+    let http_request = music.HttpRequest {
+        method: "GET"
+        url
+        timeout_ms: DOWNLOAD_TIMEOUT_MS
+        max_bytes: MAX_SOLOIST_BYTES
+    }
+    let started = host_rpc(runtime, host, .HttpSend { request: http_request, sink: http_ch.sink() })
+    let http_req: music.RequestId = match started {
+        .HttpStarted { outcome } => match outcome {
+            .Ok(id) => id,
+            .Err(problem) => return install_fail(mut w, runtime, request, command, problem)
+        },
+        _ => return install_fail(mut w, runtime, request, command, busy_problem("the HTTP service did not answer"))
+    }
+    let response: Option<music.HttpResponse> = .None
+    let download_error: Option<music.Problem> = .None
+    let deadline: u64 = now_ms() + DOWNLOAD_TIMEOUT_MS + 30_000u64
+    while response is .None && download_error is .None {
+        if stopping(runtime) {
+            let _ = host_rpc(runtime, host, .HttpCancel { id: http_req })
+            return .Stopped
+        }
+        if request is .Some(req) {
+            if is_cancelled(runtime, req.raw) {
+                let _ = host_rpc(runtime, host, .HttpCancel { id: http_req })
+                fs_remove_quiet(w.paths.zip)
+                publish_setup(mut w, runtime, previous)
+                complete_command(runtime, req, command, .Err(busy_problem("cancelled")))
+                return .Cancelled
+            }
+        }
+        let mut_events: bool = true
+        while mut_events {
+            match http_ch.try_recv() {
+                .Ok(ev) => match ev.outcome {
+                    .Ok(resp) => {
+                        response = .Some(resp)
+                        mut_events = false
+                    },
+                    .Err(problem) => {
+                        download_error = .Some(problem)
+                        mut_events = false
+                    }
+                },
+                .Err(_) => mut_events = false
+            }
+        }
+        drain_jobs(mut w, runtime, job_ch, "Soloist is being downloaded")
+        if response is .None && download_error is .None && now_ms() >= deadline {
+            let _ = host_rpc(runtime, host, .HttpCancel { id: http_req })
+            return install_fail(mut w, runtime, request, command, .Offline { detail: "the Soloist download did not finish in time" })
+        }
+        if response is .None && download_error is .None { sleep_ms(5u64) }
+    }
+    if download_error is .Some(problem) {
+        return install_fail(mut w, runtime, request, command, problem)
+    }
+    let resp: music.HttpResponse = match response {
+        .Some(r) => r,
+        .None => return install_fail(mut w, runtime, request, command, busy_problem("the download did not return a response"))
+    }
+    if resp.status != 200u16 {
+        let problem: music.Problem = match resp.status {
+            429u16 => .RateLimited { retry_after_ms: parse_retry_after_ms(resp) },
+            other => music.Problem.from_http(other, "while downloading Soloist", 0u64)
+        }
+        return install_fail(mut w, runtime, request, command, problem)
+    }
+    if resp.truncated {
+        return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the Soloist download is larger than allowed" })
+    }
+    if resp.body.is_empty() {
+        return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the Soloist download was empty" })
+    }
+    let body: Vec<u8> = resp.body
+    match fs_write_file(w.paths.zip, body, "the downloaded archive") {
+        .Ok(_) => {}
+        .Err(problem) => return install_fail(mut w, runtime, request, command, problem)
+    }
+
+    let extracted = host_rpc(runtime, host, .Extract {
+        archive_path: w.paths.zip.clone(),
+        entry_name: music.product.SOLOIST_EXECUTABLE.clone(),
+        max_bytes: MAX_SOLOIST_BYTES
+    })
+    let exe_bytes: Vec<u8> = match extracted {
+        .Extracted { outcome } => match outcome {
+            .Ok(bytes) => bytes,
+            .Err(problem) => {
+                fs_remove_quiet(w.paths.zip)
+                return install_fail(mut w, runtime, request, command, problem)
+            }
+        },
+        _ => {
+            fs_remove_quiet(w.paths.zip)
+            return install_fail(mut w, runtime, request, command, busy_problem("the archive service did not answer"))
+        }
+    }
+    fs_remove_quiet(w.paths.zip)
+    if request is .Some(req) {
+        if is_cancelled(runtime, req.raw) {
+            publish_setup(mut w, runtime, previous)
+            complete_command(runtime, req, command, .Err(busy_problem("cancelled")))
+            return .Cancelled
+        }
+    }
+    match fs_write_file(w.paths.new_exe, exe_bytes, "the new Soloist executable") {
+        .Ok(_) => {}
+        .Err(problem) => return install_fail(mut w, runtime, request, command, problem)
+    }
+    if music.product.SOLOIST_REQUIRES_SIGNATURE {
+        let verified = host_rpc(runtime, host, .VerifyAuthenticode { path: w.paths.new_exe.clone() })
+        let status: music.AuthenticodeStatus = match verified {
+            .Signature { outcome } => match outcome {
+                .Ok(s) => s,
+                .Err(problem) => return install_fail(mut w, runtime, request, command, problem)
+            },
+            _ => return install_fail(mut w, runtime, request, command, busy_problem("the desktop service did not answer"))
+        }
+        if !(status is .Valid) {
+            return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the downloaded Soloist executable does not have a valid Spotify signature" })
+        }
+    }
+    // Swap only now that the new executable is complete, verified and ready.
+    let had_old: bool = fs_exists(w.paths.exe)
+    if had_old {
+        fs_remove_quiet(w.paths.old_exe)
+        let moved: Result<(), std.sys.IoError> = try std.sys.Fs.rename(w.paths.exe, w.paths.old_exe)
+        match moved {
+            .Ok(_) => {}
+            .Err(_) => return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the previous Soloist executable could not be moved aside" })
+        }
+    }
+    let installed: Result<(), std.sys.IoError> = try std.sys.Fs.rename(w.paths.new_exe, w.paths.exe)
+    match installed {
+        .Ok(_) => {
+            if had_old { fs_remove_quiet(w.paths.old_exe) }
+        },
+        .Err(_) => {
+            if had_old {
+                let restored: Result<(), std.sys.IoError> = try std.sys.Fs.rename(w.paths.old_exe, w.paths.exe)
+                match restored {
+                    .Ok(_) => {}
+                    .Err(_) => {}
+                }
+            }
+            return install_fail(mut w, runtime, request, command, .Unexpected { detail: "the new Soloist executable could not be installed" })
+        }
+    }
+    w.build_day = .None
+    match request {
+        .Some(req) => complete_command(runtime, req, command, .Ok(())),
+        .None => {}
+    }
+    if key_marker_exists(w.paths) {
+        publish_setup(mut w, runtime, .Starting)
+    } else {
+        publish_setup(mut w, runtime, .NeedsKey)
+    }
+    .Installed
+}
+
+// ---- WebSocket session ----
+
+@derive(Eq, Show)
+pub enum SessionEnd {
+    Stopped
+    KeyNeeded { request: music.RequestId, key: str }
+    UpdateAvailable
+    Expired
+    Crashed { detail: str, stable: bool }
+    Failed
+}
+
+priv fn offline(detail: str) -> music.Problem {
+    .Offline { detail: detail.clone() }
+}
+
+priv fn send_bytes(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
+    let res: Result<(), std.sys.IoError> = try std.sys.Net.send(fd, data)
+    res.is_ok()
+}
+
+@overflow(wrap)
+priv fn make_mask(seed: u64, counter: u64) -> [u8; 4] {
+    let mut_x: u64 = seed ^ (counter * 0x9e37_79b9_7f4a_7c15u64 + 0xbf58_476d_1ce4_e5b9u64)
+    mut_x = (mut_x ^ (mut_x >> 30u64)) * 0xbf58_476d_1ce4_e5b9u64
+    mut_x = (mut_x ^ (mut_x >> 27u64)) * 0x94d0_49bb_1331_11ebu64
+    mut_x = mut_x ^ (mut_x >> 31u64)
+    let mask: [u8; 4] = [0u8; 4]
+    mask[0] = ((mut_x >> 24u64) & 0xffu64).to_u8()
+    mask[1] = ((mut_x >> 16u64) & 0xffu64).to_u8()
+    mask[2] = ((mut_x >> 8u64) & 0xffu64).to_u8()
+    mask[3] = (mut_x & 0xffu64).to_u8()
+    mask
+}
+
+priv fn send_client_text(mut w: Worker, fd: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
+    let mask = make_mask(w.mask_seed, w.mask_counter)
+    w.mask_counter += 1u64
+    let frame = soloist.ws.encode_text(text, mask)
+    send_bytes(fd, frame)
+}
+
+priv fn send_client_control(mut w: Worker, fd: std.os.Fd, opcode: u8, payload: [u8]) -> bool needs { std.sys.Net } {
+    let mask = make_mask(w.mask_seed, w.mask_counter)
+    w.mask_counter += 1u64
+    let frame = soloist.ws.encode_frame(true, opcode, payload, mask)
+    send_bytes(fd, frame)
+}
+
+priv fn send_close(mut w: Worker, fd: std.os.Fd, code: u16, reason: str) -> bool needs { std.sys.Net } {
+    let mask = make_mask(w.mask_seed, w.mask_counter)
+    w.mask_counter += 1u64
+    let frame = soloist.ws.encode_close(code, reason, mask)
+    send_bytes(fd, frame)
+}
+
+priv fn push_pending(mut w: Worker, request: music.RequestId, command: music.PlayerCommand, name: str, finish: bool, now: u64) {
+    w.pending.push(Pending { request, command, soloist_name: name.clone(), finish, sent_at_ms: now })
+}
+
+priv fn remove_pending_at(mut list: Vec<Pending>, at: u64) {
+    let i = at
+    while i + 1u64 < list.len() {
+        list[i] = Pending {
+            request: list[i + 1u64].request
+            command: list[i + 1u64].command
+            soloist_name: list[i + 1u64].soloist_name.clone()
+            finish: list[i + 1u64].finish
+            sent_at_ms: list[i + 1u64].sent_at_ms
+        }
+        i += 1u64
+    }
+    list.truncate(list.len() - 1u64)
+}
+
+priv fn remove_pending_request(mut list: Vec<Pending>, raw: u64) {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].request.raw == raw {
+            remove_pending_at(mut list, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn fail_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, problem: music.Problem) {
+    while !w.pending.is_empty() {
+        let req = w.pending[0].request
+        let cmd = w.pending[0].command
+        remove_pending_request(mut w.pending, req.raw)
+        complete_command(runtime, req, cmd, .Err(problem.clone()))
+    }
+}
+
+priv fn expire_pending(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, now: u64) {
+    let idx: u64 = std.u64.MAX
+    for i in 0..w.pending.len() {
+        let sent = w.pending[i].sent_at_ms
+        if now >= sent && now - sent >= COMMAND_TIMEOUT_MS {
+            idx = i
+            break
+        }
+    }
+    if idx != std.u64.MAX {
+        let req = w.pending[idx].request
+        let cmd = w.pending[idx].command
+        remove_pending_request(mut w.pending, req.raw)
+        complete_command(runtime, req, cmd, .Err(.Unexpected { detail: "Soloist did not answer the command" }))
+    }
+}
+
+priv fn resolve_command_result(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, name: str) {
+    let found: u64 = std.u64.MAX
+    for i in 0..w.pending.len() {
+        if w.pending[i].soloist_name == name {
+            found = i
+            break
+        }
+    }
+    if found == std.u64.MAX { return }
+    let req = w.pending[found].request
+    let cmd = w.pending[found].command
+    let finish = w.pending[found].finish
+    remove_pending_at(mut w.pending, found)
+    if finish {
+        remove_pending_request(mut w.pending, req.raw)
+        complete_command(runtime, req, cmd, .Ok(()))
+    }
+}
+
+priv fn resolve_error(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, message: str) {
+    if w.pending.is_empty() {
+        emit_failed(runtime, .Unexpected { detail: soloist.protocol.truncate_detail(message) })
+        return
+    }
+    let req = w.pending[0].request
+    let cmd = w.pending[0].command
+    remove_pending_request(mut w.pending, req.raw)
+    complete_command(runtime, req, cmd, .Err(.Unexpected { detail: soloist.protocol.truncate_detail(message) }))
+}
+
+priv enum JobResult {
+    Ok
+    Lost
+    KeyNeeded { request: music.RequestId, key: str }
+}
+
+priv fn send_failed_command(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, request: music.RequestId, command: music.PlayerCommand) -> JobResult {
+    fail_command(runtime, request, command, offline("the connection to Soloist is closed"))
+    .Lost
+}
+
+priv fn online_job(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    fd: std.os.Fd,
+    move job: Job,
+    now: u64,
+) -> JobResult needs { std.sys.Net } {
+    match job {
+        .Playback { request, uri } => {
+            let text = soloist.protocol.command_play(uri)
+            if send_client_text(mut w, fd, text) {
+                push_pending(mut w, request, .Play, "play", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .Play)
+            }
+        },
+        .Pause { request } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_pause()) {
+                push_pending(mut w, request, .Pause, "pause", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .Pause)
+            }
+        },
+        .SkipNext { request } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_skip_next()) {
+                push_pending(mut w, request, .SkipNext, "skip_next", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .SkipNext)
+            }
+        },
+        .SkipPrev { request } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_skip_prev()) {
+                push_pending(mut w, request, .SkipPrev, "skip_prev", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .SkipPrev)
+            }
+        },
+        .Seek { request, position_ms } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_seek(position_ms)) {
+                push_pending(mut w, request, .Seek, "seek", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .Seek)
+            }
+        },
+        .SetVolume { request, volume } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_set_volume(volume)) {
+                push_pending(mut w, request, .SetVolume, "set_volume", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .SetVolume)
+            }
+        },
+        .SetShuffle { request, enabled } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_set_shuffle(enabled)) {
+                push_pending(mut w, request, .SetShuffle, "set_shuffle", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .SetShuffle)
+            }
+        },
+        .SetRepeat { request, mode } => {
+            let first_name = ""
+            let second_name = ""
+            let first_enabled: bool = false
+            let second_enabled: bool = false
+            if mode is .Off {
+                first_name = "set_repeat_track"
+                second_name = "set_repeat_context"
+            } else if mode is .Context {
+                first_name = "set_repeat_track"
+                second_name = "set_repeat_context"
+                second_enabled = true
+            } else {
+                first_name = "set_repeat_context"
+                second_name = "set_repeat_track"
+                second_enabled = true
+            }
+            let first_ok = if first_name == "set_repeat_track" {
+                send_client_text(mut w, fd, soloist.protocol.command_set_repeat_track(first_enabled))
+            } else {
+                send_client_text(mut w, fd, soloist.protocol.command_set_repeat_context(first_enabled))
+            }
+            let second_ok = if first_ok {
+                if second_name == "set_repeat_track" {
+                    send_client_text(mut w, fd, soloist.protocol.command_set_repeat_track(second_enabled))
+                } else {
+                    send_client_text(mut w, fd, soloist.protocol.command_set_repeat_context(second_enabled))
+                }
+            } else { false }
+            if first_ok && second_ok {
+                push_pending(mut w, request, .SetRepeat, first_name, false, now)
+                push_pending(mut w, request, .SetRepeat, second_name, true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .SetRepeat)
+            }
+        },
+        .AddToQueue { request, uri } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_add_to_queue(uri)) {
+                push_pending(mut w, request, .AddToQueue, "add_to_queue", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .AddToQueue)
+            }
+        },
+        .Activate { request } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_activate()) {
+                push_pending(mut w, request, .Activate, "activate", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .Activate)
+            }
+        },
+        .Deactivate { request } => {
+            if send_client_text(mut w, fd, soloist.protocol.command_deactivate()) {
+                push_pending(mut w, request, .Deactivate, "deactivate", true, now)
+                .Ok
+            } else {
+                send_failed_command(runtime, request, .Deactivate)
+            }
+        },
+        .Install { request } => {
+            complete_command(runtime, request, .Install, .Ok(()))
+            .Ok
+        },
+        .Retry { request } => {
+            complete_command(runtime, request, .Retry, .Ok(()))
+            .Ok
+        },
+        .Start { request } => {
+            complete_command(runtime, request, .Start, .Ok(()))
+            .Ok
+        },
+        .SubmitKey { request, key } => .KeyNeeded { request, key: key.clone() },
+        .RefreshPlayback => {
+            if w.fold.logged_in {
+                if send_client_text(mut w, fd, soloist.protocol.command_get_state()) { .Ok } else { .Lost }
+            } else { .Ok }
+        },
+        .RefreshQueue => {
+            if w.fold.logged_in {
+                if send_client_text(mut w, fd, soloist.protocol.command_get_queue()) { .Ok } else { .Lost }
+            } else { .Ok }
+        },
+        .SetupQuery { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Setup, .Err(busy_problem("cancelled")))
+            } else {
+                // Answer immediately while connected: the state is live and pushed as snapshots.
+                runtime.with_mutex { mut s =>
+                    layer_push(mut s, music.PlayerEvent.Setup { setup: s.setup.clone() })
+                }
+                complete_command(runtime, request, .Setup, .Ok(()))
+            }
+            .Ok
+        },
+        .Shutdown => .Ok
+    }
+}
+
+priv enum OnlineEnd {
+    Stopped
+    KeyNeeded { request: music.RequestId, key: str }
+    UpdateDue
+    Expired
+    Failed
+    Lost { detail: str, stable: bool }
+    Exited { code: i32, stable: bool }
+}
+
+priv fn online_loop(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    proc_ch: std.sync.Channel<music.ProcessEvent>,
+    fd: std.os.Fd,
+    start_request: Option<music.RequestId>,
+    leftover: Vec<u8>,
+) -> OnlineEnd needs { std.sys.Net, std.sys.Clock } {
+    let decoder = soloist.ws.Decoder.new(soloist.ws.MAX_MESSAGE_BYTES)
+    let start_req: Option<music.RequestId> = start_request
+    w.auth_seen = false
+    let online_since: u64 = now_ms()
+    let auth_deadline: u64 = online_since + AUTH_TIMEOUT_MS
+    let next_check: u64 = online_since + 1000u64
+    let end: Option<OnlineEnd> = .None
+    let rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192u64)
+
+    // Bytes read together with the HTTP upgrade response are the first WebSocket frames.
+    if leftover.len() > 0u64 {
+        match decoder.feed(leftover) {
+            .Ok(events) => {
+                for ev in move events {
+                    let r = handle_ws_event(mut w, runtime, host, fd, ev)
+                    match r {
+                        .Continue => {},
+                        .Stop => end = .Some(.Lost { detail: "the WebSocket closed", stable: false }),
+                        .KeyNeeded { request, key } => end = .Some(.KeyNeeded { request, key })
+                    }
+                }
+            },
+            .Err(_) => end = .Some(.Lost { detail: "Soloist sent an invalid WebSocket message", stable: false })
+        }
+        if end is .None && start_req is .Some(req) && w.auth_seen {
+            complete_command(runtime, req, .Start, .Ok(()))
+            start_req = .None
+        }
+    }
+
+    while end is .None {
+        if stopping(runtime) {
+            end = .Some(.Stopped)
+            break
+        }
+        let now = now_ms()
+        // Clear a cancelled start request: the session keeps starting, only its answer is dropped.
+        if start_req is .Some(req) {
+            if is_cancelled(runtime, req.raw) {
+                complete_command(runtime, req, .Start, .Err(busy_problem("cancelled")))
+                start_req = .None
+            }
+        }
+        // Process events: an exit ends the session with its exit code.
+        let more_proc: bool = true
+        while more_proc {
+            match proc_ch.try_recv() {
+                .Ok(ev) => match ev {
+                    .Exited { code } => {
+                        end = .Some(.Exited { code, stable: false })
+                    },
+                    .Failed { problem: _ } => {
+                        end = .Some(.Lost { detail: "Soloist stopped unexpectedly", stable: false })
+                    },
+                    .Stdout { data: _ } | .Stderr { data: _ } | .Started { pid: _ } => {}
+                },
+                .Err(_) => more_proc = false
+            }
+        }
+        if end is .Some(_) { break }
+        // Socket reads (nonblocking).
+        rx.clear()
+        let read_res: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rx, 8192u64)
+        match read_res {
+            .Ok(0u64) => {
+                end = .Some(.Lost { detail: "Soloist closed the connection", stable: false })
+            },
+            .Ok(_) => {
+                match decoder.feed(rx.view_of()) {
+                    .Ok(events) => {
+                        for ev in move events {
+                            let ev_res = handle_ws_event(mut w, runtime, host, fd, ev)
+                            match ev_res {
+                                .Continue => {},
+                                .Stop => {
+                                    end = .Some(.Lost { detail: "the WebSocket closed", stable: false })
+                                },
+                                .KeyNeeded { request, key } => {
+                                    end = .Some(.KeyNeeded { request, key })
+                                }
+                            }
+                        }
+                    },
+                    .Err(_) => {
+                        end = .Some(.Lost { detail: "Soloist sent an invalid WebSocket message", stable: false })
+                    }
+                }
+            },
+            .Err(err) => {
+                if !(err.kind is .WouldBlock) {
+                    end = .Some(.Lost { detail: "the connection to Soloist failed", stable: false })
+                }
+            }
+        }
+        if end is .Some(_) { break }
+        // First auth_state answers the pending start request, whether or not it is signed in.
+        if start_req is .Some(req) && w.auth_seen {
+            complete_command(runtime, req, .Start, .Ok(()))
+            start_req = .None
+        }
+        if !w.auth_seen && now >= auth_deadline {
+            let problem: music.Problem = .Unexpected { detail: "Soloist did not report its sign-in state" }
+            if start_req is .Some(req) {
+                complete_command(runtime, req, .Start, .Err(problem.clone()))
+                start_req = .None
+            }
+            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+            emit_failed(runtime, problem)
+            end = .Some(.Failed)
+            break
+        }
+        // Commands, queries and other jobs.
+        let mut_jobs: bool = true
+        while mut_jobs {
+            match job_ch.try_recv() {
+                .Ok(job) => {
+                    match online_job(mut w, runtime, fd, move job, now) {
+                        .Ok => {}
+                        .Lost => end = .Some(.Lost { detail: "the connection to Soloist failed", stable: false }),
+                        .KeyNeeded { request, key } => end = .Some(.KeyNeeded { request, key })
+                    }
+                    if end is .Some(_) { break }
+                },
+                .Err(_) => mut_jobs = false
+            }
+        }
+        if end is .Some(_) { break }
+        expire_pending(mut w, runtime, now)
+        // Housekeeping once a second: expiry and the prepare-update window.
+        if now >= next_check {
+            next_check = now + 1000u64
+            if w.build_day is .Some(day) {
+                let phase = soloist.rules.expiry_phase(now_day(), day)
+                if phase is .Expired {
+                    publish_setup(mut w, runtime, .BuildExpired)
+                    if start_req is .Some(req) {
+                        complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                    }
+                    end = .Some(.Expired)
+                    break
+                }
+                if phase is .PrepareUpdate && w.attempted_build_day != .Some(day) && w.fold.playback.status != .Playing {
+                    w.attempted_build_day = .Some(day)
+                    end = .Some(.UpdateDue)
+                    break
+                }
+            }
+        }
+        sleep_ms(4u64)
+    }
+
+    // Fail every command still waiting on the connection.
+    fail_pending(mut w, runtime, offline("the connection to Soloist closed"))
+    if start_req is .Some(req) {
+        if end is .Some(.Exited { code, .. }) {
+            let code_at_exit: i32 = match end {
+                .Some(.Exited { code, .. }) => code,
+                _ => 0i32
+            }
+            if code_at_exit == music.SOLOIST_EXIT_EXPIRED {
+                complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" }))
+                return .Expired
+            }
+            let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code_at_exit})" }
+            complete_command(runtime, req, .Start, .Err(problem.clone()))
+            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+            emit_failed(runtime, problem)
+            return .Failed
+        }
+        let problem: music.Problem = offline("Soloist stopped before it was ready")
+        complete_command(runtime, req, .Start, .Err(problem.clone()))
+        publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+        emit_failed(runtime, problem)
+        return .Failed
+    }
+    match end {
+        .Some(.Exited { code, .. }) => .Exited { code, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
+        .Some(.Lost { detail, .. }) => .Lost { detail, stable: now_ms() - online_since >= STABLE_SESSION_MS && w.fold.logged_in },
+        .Some(e) => e,
+        .None => .Lost { detail: "the connection to Soloist closed", stable: false }
+    }
+}
+
+priv enum EventResult {
+    Continue
+    Stop
+    KeyNeeded { request: music.RequestId, key: str }
+}
+
+priv fn handle_ws_event(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    fd: std.os.Fd,
+    ev: soloist.ws.WsEvent,
+) -> EventResult needs { std.sys.Net, std.sys.Clock } {
+    match ev {
+        .Text { text } => {
+            let now = now_ms()
+            let delta = w.fold.apply(text, now)
+            if delta.playback_changed { publish_playback(w, runtime) }
+            if delta.queue_changed { publish_queue(w, runtime) }
+            if delta.command_result.len() > 0u64 {
+                resolve_command_result(mut w, runtime, delta.command_result)
+            }
+            if delta.error_message.len() > 0u64 {
+                resolve_error(mut w, runtime, delta.error_message)
+            }
+            if delta.auth_changed {
+                w.auth_seen = true
+                let next = soloist.rules.setup_after_auth(w.fold.logged_in, w.fold.device_name)
+                publish_setup(mut w, runtime, next)
+                flush_setup_waiters(mut w, runtime)
+            }
+            .Continue
+        },
+        .Ping { payload } => {
+            if !send_client_control(mut w, fd, soloist.ws.OPCODE_PONG, payload) {
+                return .Stop
+            }
+            .Continue
+        },
+        .Pong { payload: _ } => .Continue,
+        .Close { code: _, reason: _ } => {
+            let _ = send_close(mut w, fd, 1000u16, "");
+            .Stop
+        }
+    }
+}
+
+// ---- session bring-up and supervision ----
+
+priv fn fail_start(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    proc_ch: std.sync.Channel<music.ProcessEvent>,
+    pid: Option<music.ProcessId>,
+    start_request: Option<music.RequestId>,
+    problem: music.Problem,
+) -> SessionEnd needs { std.sys.Clock } {
+    match pid {
+        .Some(id) => {
+            stop_process_brief(runtime, host, id, proc_ch)
+            set_proc(runtime, .None)
+            if !stopping(runtime) {
+                set_proc(runtime, .None)
+            }
+        },
+        .None => {}
+    }
+    if stopping(runtime) { return .Stopped }
+    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+    match start_request {
+        .Some(req) => complete_command(runtime, req, .Start, .Err(problem.clone())),
+        .None => {}
+    }
+    emit_failed(runtime, problem)
+    .Failed
+}
+
+priv fn stop_process_brief(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    pid: music.ProcessId,
+    proc_ch: std.sync.Channel<music.ProcessEvent>,
+) needs { std.sys.Clock } {
+    let _ = host_rpc(runtime, host, .ProcessStop { id: pid })
+    let deadline = now_ms() + STOP_WAIT_MS
+    let done: bool = false
+    while !done && now_ms() < deadline {
+        let more: bool = true
+        while more {
+            match proc_ch.try_recv() {
+                .Ok(ev) => match ev {
+                    .Exited { code: _ } => {
+                        done = true
+                        more = false
+                    },
+                    _ => {}
+                },
+                .Err(_) => more = false
+            }
+        }
+        if !done { sleep_ms(5u64) }
+    }
+}
+
+priv fn run_session(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    start_request: Option<music.RequestId>,
+) -> SessionEnd needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    if stopping(runtime) { return .Stopped }
+    let start_req: Option<music.RequestId> = start_request
+    if w.paths.root.len() == 0u64 {
+        let problem: music.Problem = .Unexpected { detail: "the app data folder is not available (LOCALAPPDATA is not set)" }
+        publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+        match start_req {
+            .Some(req) => complete_command(runtime, req, .Start, .Err(problem)),
+            .None => {}
+        }
+        return .Failed
+    }
+    if !fs_exists(w.paths.exe) {
+        publish_setup(mut w, runtime, .NotInstalled)
+        match start_req {
+            .Some(req) => complete_command(runtime, req, .Start, .Err(.NotFound { detail: "Soloist is not installed" })),
+            .None => {}
+        }
+        return .Failed
+    }
+    if !key_marker_exists(w.paths) {
+        publish_setup(mut w, runtime, .NeedsKey)
+        match start_req {
+            .Some(req) => complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist API key has not been saved" })),
+            .None => {}
+        }
+        return .Failed
+    }
+    // The version probe reads the build date before anything starts.
+    match run_probe(mut w, runtime, host, job_ch) {
+        .Stopped => return .Stopped,
+        .TimedOut => {
+            let problem: music.Problem = .Unexpected { detail: "Soloist did not report its version in time" }
+            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+            match start_req {
+                .Some(req) => complete_command(runtime, req, .Start, .Err(problem)),
+                .None => {}
+            }
+            return .Failed
+        },
+        .StartFailed { problem } => {
+            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+            match start_req {
+                .Some(req) => complete_command(runtime, req, .Start, .Err(problem)),
+                .None => {}
+            }
+            return .Failed
+        },
+        .Done { code, output } => {
+            if code != 0i32 {
+                let problem: music.Problem = .Unexpected { detail: "soloist --version exited with code ${code}" }
+                publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                match start_req {
+                    .Some(req) => complete_command(runtime, req, .Start, .Err(problem)),
+                    .None => {}
+                }
+                return .Failed
+            }
+            let info = match soloist.rules.parse_version(output) {
+                .Some(b) => b,
+                .None => {
+                    let problem: music.Problem = .Unexpected { detail: "could not read the Soloist build date from its version" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    match start_req {
+                        .Some(req) => complete_command(runtime, req, .Start, .Err(problem)),
+                        .None => {}
+                    }
+                    return .Failed
+                }
+            }
+            w.build_day = .Some(info.day)
+            let phase = soloist.rules.expiry_phase(now_day(), info.day)
+            if phase is .Expired {
+                publish_setup(mut w, runtime, .BuildExpired)
+                match start_req {
+                    .Some(req) => complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" })),
+                    .None => {}
+                }
+                return .Expired
+            }
+        }
+    }
+    if stopping(runtime) { return .Stopped }
+    if start_req is .Some(req) {
+        if is_cancelled(runtime, req.raw) {
+            complete_command(runtime, req, .Start, .Err(busy_problem("cancelled")))
+            start_req = .None
+        }
+    }
+    publish_setup(mut w, runtime, .Starting)
+    fs_remove_quiet(w.paths.port_file)
+    fs_remove_quiet(w.paths.addr_file)
+
+    let proc_ch = std.sync.Channel.new<music.ProcessEvent>(64u64)
+    defer std.sync.Channel.release(move proc_ch)
+    let spec = music.ProcessSpec {
+        program: w.paths.exe.clone()
+        args: [
+            "-n", music.product.NAME.clone(),
+            "-D", w.paths.data_dir.clone(),
+            "-C", w.paths.cache_dir.clone(),
+            "-z", CACHE_SIZE_MB.clone(),
+            "--ws", "127.0.0.1:0"
+        ]
+        cwd: .None
+        piped: false
+    }
+    let started = host_rpc(runtime, host, .ProcessStart { spec, sink: proc_ch.sink() })
+    let pid: music.ProcessId = match started {
+        .ProcessStarted { outcome } => match outcome {
+            .Ok(id) => id,
+            .Err(problem) => return fail_start(mut w, runtime, host, proc_ch, .None, start_req, problem)
+        },
+        _ => return fail_start(mut w, runtime, host, proc_ch, .None, start_req, busy_problem("the process service did not answer"))
+    }
+    set_proc(runtime, .Some(pid))
+
+    // Wait for ws.port with a time limit instead of trusting the process state.
+    let port: Option<u16> = .None
+    let port_deadline: u64 = now_ms() + START_TIMEOUT_MS
+    let early_exit: Option<i32> = .None
+    while port is .None && early_exit is .None {
+        if stopping(runtime) {
+            set_proc(runtime, .None)
+            return .Stopped
+        }
+        let more: bool = true
+        while more {
+            match proc_ch.try_recv() {
+                .Ok(ev) => match ev {
+                    .Exited { code } => {
+                        early_exit = .Some(code)
+                        more = false
+                    },
+                    .Stdout { data: _ } | .Stderr { data: _ } | .Started { pid: _ } => {},
+                    .Failed { problem: _ } => {
+                        early_exit = .Some(-1i32)
+                        more = false
+                    }
+                },
+                .Err(_) => more = false
+            }
+        }
+        if early_exit is .None {
+            drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
+            port = read_port(w.paths)
+        }
+        if port is .None && early_exit is .None && now_ms() >= port_deadline {
+            return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "Soloist did not open its WebSocket in time" })
+        }
+        if port is .None && early_exit is .None { sleep_ms(5u64) }
+    }
+    match early_exit {
+        .Some(code) => {
+            set_proc(runtime, .None)
+            let verdict = soloist.rules.classify_exit(code, false)
+            if verdict is .Expired {
+                publish_setup(mut w, runtime, .BuildExpired)
+                match start_req {
+                    .Some(req) => complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" })),
+                    .None => {}
+                }
+                return .Expired
+            }
+            let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code})" }
+            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+            match start_req {
+                .Some(req) => complete_command(runtime, req, .Start, .Err(problem.clone())),
+                .None => {}
+            }
+            emit_failed(runtime, problem)
+            return .Failed
+        },
+        .None => {}
+    }
+    let chosen_port: u16 = match port {
+        .Some(p) => p,
+        .None => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("Soloist did not write its port"))
+    }
+    if stopping(runtime) {
+        set_proc(runtime, .None)
+        return .Stopped
+    }
+    if start_req is .Some(req) {
+        if is_cancelled(runtime, req.raw) {
+            complete_command(runtime, req, .Start, .Err(busy_problem("cancelled")))
+            start_req = .None
+        }
+    }
+
+    // Dial 127.0.0.1:port. The socket has no authentication, so only loopback and the random port.
+    let addr_text = "127.0.0.1:${chosen_port}"
+    let addr = std.sys.SocketAddr.parse(addr_text) catch { std.Malformed { .. } => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("Soloist wrote an invalid port")) }
+    let connected: Option<std.os.Fd> = .None
+    let connect_deadline: u64 = now_ms() + CONNECT_TIMEOUT_MS
+    while connected is .None {
+        if stopping(runtime) {
+            set_proc(runtime, .None)
+            discard_connected(move connected)
+            return .Stopped
+        }
+        match proc_ch.try_recv() {
+            .Ok(ev) => match ev {
+                .Exited { code } => {
+                    set_proc(runtime, .None)
+                    drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
+                    if code == music.SOLOIST_EXIT_EXPIRED {
+                        publish_setup(mut w, runtime, .BuildExpired)
+                        match start_req {
+                            .Some(req) => complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" })),
+                            .None => {}
+                        }
+                        discard_connected(move connected)
+                        return .Expired
+                    }
+                    let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code})" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    match start_req {
+                        .Some(req) => complete_command(runtime, req, .Start, .Err(problem.clone())),
+                        .None => {}
+                    }
+                    discard_connected(move connected)
+                    return .Failed
+                },
+                _ => {}
+            },
+            .Err(_) => {}
+        }
+        let res: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(addr, .None)
+        match res {
+            .Ok(fd) => {
+                let old = std.mem.replace(mut connected, .Some(fd))
+                match old {
+                    .Some(previous) => std.sys.Net.close_quiet(move previous),
+                    .None => {}
+                }
+            },
+            .Err(err) => {
+                let _ = err
+                if now_ms() >= connect_deadline {
+                    discard_connected(move connected)
+                    return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "could not connect to Soloist's WebSocket" })
+                }
+                drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
+                sleep_ms(20u64)
+            }
+        }
+    }
+    let fd: std.os.Fd = match connected {
+        .Some(f) => f,
+        .None => {
+            return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("no connection to Soloist"))
+        }
+    }
+    defer std.sys.Net.close_quiet(move fd)
+
+    // WebSocket handshake on the caller-owned local socket.
+    let nonce = match host_rpc(runtime, host, .RandomBytes { count: 16u64 }) {
+        .Random { outcome } => match outcome {
+            .Ok(bytes) => bytes,
+            .Err(problem) => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, problem)
+        },
+        _ => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("the hashing service did not answer"))
+    }
+    if nonce.len() < 8u64 {
+        return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("not enough random bytes for the WebSocket key"))
+    }
+    let mut_seed: u64 = 0u64
+    for i in 0..8u64 { mut_seed = (mut_seed << 8u64) | nonce[i].to_u64() }
+    w.mask_seed = mut_seed
+    w.mask_counter = 1u64
+    let key_text = soloist.ws.sec_websocket_key(nonce)
+    let request_text = soloist.ws.upgrade_request(key_text, addr_text)
+    let request_bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(request_text.len())
+    request_bytes.push_str(request_text)
+    if !send_bytes(fd, request_bytes.view_of()) {
+        return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Offline { detail: "could not send the WebSocket upgrade request" })
+    }
+    let nb: Result<(), std.sys.IoError> = try std.sys.Net.set_nonblocking(fd, true)
+    match nb {
+        .Ok(_) => {}
+        .Err(_) => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, busy_problem("the local socket could not be switched to nonblocking"))
+    }
+    let resp_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024u64)
+    let head_end: u64 = std.u64.MAX
+    let handshake_deadline: u64 = now_ms() + HANDSHAKE_TIMEOUT_MS
+    let handshake_lost: bool = false
+    while head_end == std.u64.MAX && !handshake_lost {
+        if stopping(runtime) {
+            set_proc(runtime, .None)
+            return .Stopped
+        }
+        match proc_ch.try_recv() {
+            .Ok(ev) => match ev {
+                .Exited { code } => {
+                    set_proc(runtime, .None)
+                    if code == music.SOLOIST_EXIT_EXPIRED {
+                        publish_setup(mut w, runtime, .BuildExpired)
+                        match start_req {
+                            .Some(req) => complete_command(runtime, req, .Start, .Err(.Unexpected { detail: "the Soloist build has expired" })),
+                            .None => {}
+                        }
+                        return .Expired
+                    }
+                    let problem: music.Problem = .Unexpected { detail: "Soloist exited during startup (code ${code})" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    match start_req {
+                        .Some(req) => complete_command(runtime, req, .Start, .Err(problem.clone())),
+                        .None => {}
+                    }
+                    return .Failed
+                },
+                _ => {}
+            },
+            .Err(_) => {}
+        }
+        let rr: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut resp_buf, 4096u64)
+        match rr {
+            .Ok(0u64) => handshake_lost = true,
+            .Ok(_) => {
+                head_end = find_header_end(resp_buf.view_of())
+            },
+            .Err(err) => {
+                if !(err.kind is .WouldBlock) { handshake_lost = true }
+            }
+        }
+        if head_end == std.u64.MAX && !handshake_lost {
+            if now_ms() >= handshake_deadline {
+                return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "Soloist did not answer the WebSocket upgrade in time" })
+            }
+            drain_jobs(mut w, runtime, job_ch, "Soloist is starting")
+            sleep_ms(5u64)
+        }
+    }
+    if handshake_lost || head_end == std.u64.MAX {
+        return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Offline { detail: "Soloist closed the WebSocket handshake" })
+    }
+    let wire: [u8] = resp_buf.view_of()
+    let header_bytes: Vec<u8> = wire[0..head_end].to_vec()
+    let leftover_count: u64 = if head_end < wire.len() { wire.len() - head_end } else { 0u64 }
+    let leftover: Vec<u8> = if leftover_count > 0u64 { wire[head_end..wire.len()].to_vec() } else { [] }
+    let response_text: str = std.text.from_utf8(header_bytes) catch { std.Malformed { .. } => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, .Unexpected { detail: "Soloist sent a malformed handshake response" }) }
+    match soloist.ws.verify_upgrade(response_text, key_text) {
+        .Ok(_) => {}
+        .Err(problem) => return fail_start(mut w, runtime, host, proc_ch, .Some(pid), start_req, problem)
+    }
+    // Ask for the auth state explicitly; Soloist also sends it on connect.
+    let _ = send_client_text(mut w, fd, soloist.protocol.command_get_auth_state())
+
+    match online_loop(mut w, runtime, host, job_ch, proc_ch, fd, start_req, leftover) {
+        .Stopped => {
+            set_proc(runtime, .None)
+            .Stopped
+        },
+        .KeyNeeded { request, key } => {
+            stop_process_brief(runtime, host, pid, proc_ch)
+            set_proc(runtime, .None)
+            .KeyNeeded { request, key }
+        },
+        .UpdateDue => {
+            stop_process_brief(runtime, host, pid, proc_ch)
+            set_proc(runtime, .None)
+            .UpdateAvailable
+        },
+        .Expired => {
+            stop_process_brief(runtime, host, pid, proc_ch)
+            set_proc(runtime, .None)
+            publish_setup(mut w, runtime, .BuildExpired)
+            .Expired
+        },
+        .Failed => {
+            stop_process_brief(runtime, host, pid, proc_ch)
+            set_proc(runtime, .None)
+            .Failed
+        },
+        .Lost { detail, stable } => {
+            if !stopping(runtime) {
+                stop_process_brief(runtime, host, pid, proc_ch)
+                set_proc(runtime, .None)
+                emit_failed(runtime, offline(detail))
+                .Crashed { detail, stable }
+            } else {
+                set_proc(runtime, .None)
+                .Stopped
+            }
+        },
+        .Exited { code, stable } => {
+            set_proc(runtime, .None)
+            let verdict = soloist.rules.classify_exit(code, false)
+            if verdict is .Expired {
+                publish_setup(mut w, runtime, .BuildExpired)
+                return .Expired
+            }
+            if stopping(runtime) { return .Stopped }
+            let detail = "Soloist exited unexpectedly (code ${code})"
+            emit_failed(runtime, offline(detail))
+            .Crashed { detail, stable }
+        }
+    }
+}
+
+priv fn discard_connected(move slot: Option<std.os.Fd>) needs { std.sys.Net } {
+    match slot {
+        .Some(fd) => std.sys.Net.close_quiet(move fd),
+        .None => {}
+    }
+}
+
+priv fn find_header_end(wire: [u8]) -> u64 {
+    let n: u64 = wire.len
+    if n < 4u64 { return std.u64.MAX }
+    for i in 0..n - 3u64 {
+        if wire[i] == 13u8 && wire[i + 1u64] == 10u8 && wire[i + 2u64] == 13u8 && wire[i + 3u64] == 10u8 {
+            return i + 4u64
+        }
+    }
+    std.u64.MAX
+}
+
+// ---- worker entry and main loop ----
+
+pub fn worker_main(move args: WorkerArgs) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let WorkerArgs { jobs: job_ch, runtime, host, paths } = move args
+    defer std.sync.Channel.release(move job_ch)
+    defer std.sync.Shared.release_mutex(move runtime)
+    defer std.sync.Shared.release_mutex_with(move host) { move value => drop_host_slot(move value) }
+    let mut_w: Worker = Worker.new(move paths)
+    run_worker(mut mut_w, runtime, host, job_ch)
+}
+
+priv fn run_worker(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    // Initial state from the files on disk; a saved key with an installed build starts at once
+    // so login is restored on app startup.
+    if w.paths.root.len() == 0u64 {
+        publish_setup(mut w, runtime, .Failed { problem: .Unexpected { detail: "the app data folder is not available (LOCALAPPDATA is not set)" } })
+    } else if !fs_exists(w.paths.exe) {
+        publish_setup(mut w, runtime, .NotInstalled)
+    } else if !key_marker_exists(w.paths) {
+        publish_setup(mut w, runtime, .NeedsKey)
+    }
+
+    while !stopping(runtime) {
+        let now = now_ms()
+        let mut_scheduled: bool = false
+        if w.restart_at_ms is .Some(due) {
+            if now >= due {
+                w.restart_at_ms = .None
+                let end = run_session(mut w, runtime, host, job_ch, .None)
+                handle_session_end(mut w, runtime, host, job_ch, end, now_ms())
+                continue
+            }
+            mut_scheduled = true
+        }
+        if w.restart_at_ms is .None {
+            // A setup query starts Soloist when a key and an installed build are present.
+            if w.setup is .NotInstalled || w.setup is .NeedsKey {
+                // Resting states with no pending work answer setup queries directly.
+                flush_setup_waiters(mut w, runtime)
+            }
+        }
+        if mut_scheduled {
+            match job_ch.recv_timeout(5_000_000u64) {
+                .Ok(job) => wake_job(mut w, runtime, host, job_ch, job),
+                .Err(std.sync.RecvTimeoutError.Timeout) => {}
+                .Err(std.sync.RecvTimeoutError.Closed) => break
+            }
+            continue
+        }
+        match job_ch.recv_timeout(10_000_000u64) {
+            .Ok(job) => wake_job(mut w, runtime, host, job_ch, job),
+            .Err(std.sync.RecvTimeoutError.Timeout) => {}
+            .Err(std.sync.RecvTimeoutError.Closed) => break
+        }
+    }
+    set_proc(runtime, .None)
+    clear_host_slot(host)
+}
+
+priv fn handle_session_end(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    end: SessionEnd,
+    now: u64,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    match end {
+        .Stopped => {}
+        .KeyNeeded { request, key } => {
+            w.failures = 0u32
+            w.restart_at_ms = .None
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
+                publish_setup(mut w, runtime, restore_setup_for_files(w.paths))
+                if key_marker_exists(w.paths) {
+                    publish_setup(mut w, runtime, .Starting)
+                    w.restart_at_ms = .Some(now_ms())
+                }
+                return
+            }
+            publish_setup(mut w, runtime, .Starting)
+            let outcome = run_key_process(mut w, runtime, host, job_ch, request, key)
+            match outcome {
+                .Saved => {
+                    complete_command(runtime, request, .SubmitKey, .Ok(()))
+                    if stopping(runtime) { return }
+                    let ended = run_session(mut w, runtime, host, job_ch, .None)
+                    handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                },
+                .Failed { code } => {
+                    if !(w.setup is .Failed { .. }) {
+                        if code >= 0i32 {
+                            let problem: music.Problem = .Unexpected { detail: "soloist setup-api-key exited with code ${code}" }
+                            publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                            complete_command(runtime, request, .SubmitKey, .Err(problem))
+                        }
+                    }
+                },
+                .Cancelled => {
+                    complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
+                    publish_setup(mut w, runtime, restore_setup_for_files(w.paths))
+                    if key_marker_exists(w.paths) {
+                        publish_setup(mut w, runtime, .Starting)
+                        w.restart_at_ms = .Some(now_ms())
+                    }
+                },
+                .TimedOut => {
+                    let problem: music.Problem = .Unexpected { detail: "Soloist did not save the API key in time" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    complete_command(runtime, request, .SubmitKey, .Err(problem))
+                },
+                .Stopped => {}
+            }
+        },
+        .UpdateAvailable => {
+            let prev = w.setup.clone()
+            let outcome = run_install(mut w, runtime, host, job_ch, .None, .Install)
+            if outcome is .Installed {
+                w.failures = 0u32
+                flush_setup_waiters(mut w, runtime)
+                if stopping(runtime) { return }
+                let ended = run_session(mut w, runtime, host, job_ch, .None)
+                handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+            } else if outcome is .Cancelled || outcome is .Failed {
+                if outcome is .Cancelled {
+                    publish_setup(mut w, runtime, prev)
+                }
+                w.restart_at_ms = .Some(now_ms())
+            }
+        },
+        .Expired => {
+            w.failures = 0u32
+            w.restart_at_ms = .None
+            publish_setup(mut w, runtime, .BuildExpired)
+            flush_setup_waiters(mut w, runtime)
+        },
+        .Failed => {
+            w.failures = 0u32
+            w.restart_at_ms = .None
+            flush_setup_waiters(mut w, runtime)
+        },
+        .Crashed { detail, stable } => {
+            if stopping(runtime) { return }
+            let attempt: u32 = if stable { 0u32 } else { w.failures }
+            match soloist.rules.restart_delay_ms(attempt) {
+                .Some(delay) => {
+                    w.failures = attempt + 1u32
+                    w.restart_at_ms = .Some(now + delay)
+                    publish_setup(mut w, runtime, .Starting)
+                },
+                .None => {
+                    let problem: music.Problem = .Unexpected { detail: "Soloist stopped repeatedly (${detail})" }
+                    publish_setup(mut w, runtime, .Failed { problem })
+                    w.restart_at_ms = .None
+                    flush_setup_waiters(mut w, runtime)
+                }
+            }
+        }
+    }
+}
+
+priv fn wake_job(
+    mut w: Worker,
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    host: std.sync.Shared<std.sync.Mutex<HostSlot>>,
+    job_ch: std.sync.Channel<Job>,
+    job: Job,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    match job {
+        .Shutdown => {}
+        .SetupQuery { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Setup, .Err(busy_problem("cancelled")))
+                return
+            }
+            if w.restart_at_ms is .Some(_) {
+                w.setup_waiters.push(request)
+                return
+            }
+            let resting = w.setup is .Ready || w.setup is .NeedsPairing { .. } || w.setup is .BuildExpired || w.setup is .Failed { .. } || w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
+            if resting {
+                // Refresh file facts for the file-based states, then answer unless a start is due.
+                if w.paths.root.len() > 0u64 {
+                    if !fs_exists(w.paths.exe) {
+                        publish_setup(mut w, runtime, .NotInstalled)
+                    } else if !key_marker_exists(w.paths) && (w.setup is .NotInstalled) {
+                        publish_setup(mut w, runtime, .NeedsKey)
+                    }
+                }
+                let wants_start = w.setup is .NotInstalled || w.setup is .NeedsKey || w.setup is .Starting
+                if wants_start && w.paths.root.len() > 0u64 && fs_exists(w.paths.exe) && key_marker_exists(w.paths) {
+                    w.setup_waiters.push(request)
+                    let ended = run_session(mut w, runtime, host, job_ch, .None)
+                    handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                    return
+                }
+                w.setup_waiters.push(request)
+                flush_setup_waiters(mut w, runtime)
+            } else {
+                w.setup_waiters.push(request)
+            }
+        },
+        .Install { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Install, .Err(busy_problem("cancelled")))
+                return
+            }
+            let installed_ok = w.paths.root.len() > 0u64 && fs_exists(w.paths.exe) && !(w.setup is .BuildExpired)
+            let busy_running = w.restart_at_ms is .Some(_) || w.setup is .Starting
+            if installed_ok && !busy_running {
+                let already = w.setup is .Ready || w.setup is .NeedsPairing { .. } || w.setup is .NeedsKey;
+                if already {
+                    complete_command(runtime, request, .Install, .Ok(()))
+                    flush_setup_waiters(mut w, runtime)
+                    return
+                }
+            }
+            if busy_running {
+                complete_command(runtime, request, .Install, .Err(busy_problem("Soloist is starting")))
+                return
+            }
+            let prev = w.setup.clone();
+            let outcome = run_install(mut w, runtime, host, job_ch, .Some(request), .Install)
+            match outcome {
+                .Installed => {
+                    w.failures = 0u32
+                    w.restart_at_ms = .None
+                    flush_setup_waiters(mut w, runtime)
+                    if key_marker_exists(w.paths) {
+                        if stopping(runtime) { return }
+                        let ended = run_session(mut w, runtime, host, job_ch, .None)
+                        handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                    }
+                },
+                .Cancelled => {
+                    publish_setup(mut w, runtime, prev)
+                    flush_setup_waiters(mut w, runtime)
+                },
+                .Failed => {
+                    flush_setup_waiters(mut w, runtime)
+                },
+                .Stopped => {}
+            }
+        },
+        .Retry { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Retry, .Err(busy_problem("cancelled")))
+                return
+            }
+            if w.restart_at_ms is .Some(_) {
+                w.restart_at_ms = .None
+                w.failures = 0u32
+                let ended = run_session(mut w, runtime, host, job_ch, .Some(request))
+                handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                return
+            }
+            let needs_install = w.paths.root.len() == 0u64 || !fs_exists(w.paths.exe) || w.setup is .BuildExpired
+            if needs_install {
+                if w.paths.root.len() == 0u64 {
+                    let problem: music.Problem = .Unexpected { detail: "the app data folder is not available (LOCALAPPDATA is not set)" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    complete_command(runtime, request, .Retry, .Err(problem))
+                    flush_setup_waiters(mut w, runtime)
+                    return
+                }
+                let prev = w.setup.clone();
+                let outcome = run_install(mut w, runtime, host, job_ch, .Some(request), .Retry)
+                match outcome {
+                    .Installed => {
+                        w.failures = 0u32
+                        flush_setup_waiters(mut w, runtime)
+                        if key_marker_exists(w.paths) {
+                            let ended = run_session(mut w, runtime, host, job_ch, .None)
+                            handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                        }
+                    },
+                    .Cancelled => {
+                        publish_setup(mut w, runtime, prev)
+                        flush_setup_waiters(mut w, runtime)
+                    },
+                    .Failed => {
+                        flush_setup_waiters(mut w, runtime)
+                    },
+                    .Stopped => {}
+                }
+                return
+            }
+            if !key_marker_exists(w.paths) {
+                publish_setup(mut w, runtime, .NeedsKey)
+                complete_command(runtime, request, .Retry, .Ok(()))
+                flush_setup_waiters(mut w, runtime)
+                return
+            }
+            w.failures = 0u32
+            let ended = run_session(mut w, runtime, host, job_ch, .Some(request))
+            handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+        },
+        .SubmitKey { request, key } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
+                return
+            }
+            let cleaned = match soloist.rules.clean_key(key) {
+                .Some(k) => k,
+                .None => {
+                    let problem: music.Problem = .Unexpected { detail: "the API key must be 1 to 4096 printable characters with no spaces" }
+                    complete_command(runtime, request, .SubmitKey, .Err(problem))
+                    return
+                }
+            }
+            if w.paths.root.len() == 0u64 || !fs_exists(w.paths.exe) {
+                publish_setup(mut w, runtime, .NotInstalled)
+                complete_command(runtime, request, .SubmitKey, .Err(.NotFound { detail: "Soloist is not installed" }))
+                return
+            }
+            publish_setup(mut w, runtime, .Starting)
+            let outcome = run_key_process(mut w, runtime, host, job_ch, request, cleaned)
+            match outcome {
+                .Saved => {
+                    w.failures = 0u32
+                    complete_command(runtime, request, .SubmitKey, .Ok(()))
+                    flush_setup_waiters(mut w, runtime)
+                    if stopping(runtime) { return }
+                    let ended = run_session(mut w, runtime, host, job_ch, .None)
+                    handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                },
+                .Failed { code } => {
+                    if !(w.setup is .Failed { .. }) && code >= 0i32 {
+                        let problem: music.Problem = .Unexpected { detail: "soloist setup-api-key exited with code ${code}" }
+                        publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                        complete_command(runtime, request, .SubmitKey, .Err(problem))
+                    }
+                    flush_setup_waiters(mut w, runtime)
+                },
+                .Cancelled => {
+                    complete_command(runtime, request, .SubmitKey, .Err(busy_problem("cancelled")))
+                    publish_setup(mut w, runtime, restore_setup_for_files(w.paths))
+                    flush_setup_waiters(mut w, runtime)
+                },
+                .TimedOut => {
+                    let problem: music.Problem = .Unexpected { detail: "Soloist did not save the API key in time" }
+                    publish_setup(mut w, runtime, .Failed { problem: problem.clone() })
+                    complete_command(runtime, request, .SubmitKey, .Err(problem))
+                    flush_setup_waiters(mut w, runtime)
+                },
+                .Stopped => {}
+            }
+        },
+        .Start { request } => {
+            if is_cancelled(runtime, request.raw) {
+                complete_command(runtime, request, .Start, .Err(busy_problem("cancelled")))
+                return
+            }
+            if w.restart_at_ms is .Some(_) {
+                w.restart_at_ms = .None
+                w.failures = 0u32
+                let ended = run_session(mut w, runtime, host, job_ch, .Some(request))
+                handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+                return
+            }
+            let ended = run_session(mut w, runtime, host, job_ch, .Some(request))
+            handle_session_end(mut w, runtime, host, job_ch, ended, now_ms())
+        },
+        .Playback { request, uri: _ } => fail_command(runtime, request, .Play, offline("Soloist is not connected")),
+        .Pause { request } => fail_command(runtime, request, .Pause, offline("Soloist is not connected")),
+        .SkipNext { request } => fail_command(runtime, request, .SkipNext, offline("Soloist is not connected")),
+        .SkipPrev { request } => fail_command(runtime, request, .SkipPrev, offline("Soloist is not connected")),
+        .Seek { request, position_ms: _ } => fail_command(runtime, request, .Seek, offline("Soloist is not connected")),
+        .SetVolume { request, volume: _ } => fail_command(runtime, request, .SetVolume, offline("Soloist is not connected")),
+        .SetShuffle { request, enabled: _ } => fail_command(runtime, request, .SetShuffle, offline("Soloist is not connected")),
+        .SetRepeat { request, mode: _ } => fail_command(runtime, request, .SetRepeat, offline("Soloist is not connected")),
+        .AddToQueue { request, uri: _ } => fail_command(runtime, request, .AddToQueue, offline("Soloist is not connected")),
+        .Activate { request } => fail_command(runtime, request, .Activate, offline("Soloist is not connected")),
+        .Deactivate { request } => fail_command(runtime, request, .Deactivate, offline("Soloist is not connected")),
+        .RefreshPlayback | .RefreshQueue => {}
+    }
+}

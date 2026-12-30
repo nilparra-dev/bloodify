@@ -1,0 +1,268 @@
+namespace soloist.tests
+
+priv fn str_bytes(text: str) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    b.push_str(text)
+    std.bytes.Bytes.into_vec(b)
+}
+
+priv fn server_frame(fin: bool, opcode: u8, payload: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push((if fin { 0x80u8 } else { 0u8 }) | (opcode & 0x0fu8))
+    let n: u64 = payload.len()
+    if n < 126u64 {
+        out.push(n.to_u8())
+    } else if n <= 65535u64 {
+        out.push(126u8)
+        out.push(((n >> 8u64) & 0xffu64).to_u8())
+        out.push((n & 0xffu64).to_u8())
+    } else {
+        out.push(127u8)
+        let shift: u64 = 56u64
+        while true {
+            out.push(((n >> shift) & 0xffu64).to_u8())
+            if shift == 0u64 { break }
+            shift -= 8u64
+        }
+    }
+    for i in 0..n { out.push(payload[i]) }
+    out
+}
+
+priv fn server_text(text: str) -> Vec<u8> {
+    server_frame(true, soloist.ws.OPCODE_TEXT, str_bytes(text))
+}
+
+priv fn append(mut a: Vec<u8>, b: Vec<u8>) {
+    for i in 0..b.len() { a.push(b[i]) }
+}
+
+test "websocket handshake derives the RFC accept key and rejects bad upgrades" {
+    assert soloist.ws.accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    assert std.enc.hex_str(soloist.ws.sha1(b"")) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    let key = soloist.ws.sec_websocket_key(b"0123456789abcdef")
+    assert key.len() == 24u64
+    assert soloist.ws.upgrade_request(key, "127.0.0.1:7777").contains("Sec-WebSocket-Key: ${key}")
+
+    let good = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: ${soloist.ws.accept_key(key)}\r\n\r\n"
+    assert soloist.ws.verify_upgrade(good, key) is .Ok(())
+    let wrong = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r\n\r\n"
+    assert soloist.ws.verify_upgrade(wrong, key) is .Err(_)
+    let refused = "HTTP/1.1 404 Not Found\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${soloist.ws.accept_key(key)}\r\n\r\n"
+    assert soloist.ws.verify_upgrade(refused, key) is .Err(_)
+    assert soloist.ws.verify_upgrade("HTTP/1.1 101 Switching Protocols\r\n", key) is .Err(_)
+}
+
+test "websocket frames encode masked client bytes and decode split, coalesced and control frames" {
+    let wire = soloist.ws.encode_text("hi", [1u8, 2u8, 3u8, 4u8])
+    assert wire.len() == 8u64
+    assert wire[0] == 0x81u8 && wire[1] == 0x82u8
+    assert wire[2] == 1u8 && wire[3] == 2u8 && wire[4] == 3u8 && wire[5] == 4u8
+    assert (wire[6] ^ 1u8) == 'h' && (wire[7] ^ 2u8) == 'i'
+
+    // A split text frame fed one byte at a time.
+    let d = soloist.ws.Decoder.new(1024u64)
+    let msg = server_text("hello")
+    let got: Vec<soloist.ws.WsEvent> = []
+    for i in 0..msg.len() {
+        let chunk: Vec<u8> = [msg[i]]
+        let events = d.feed(chunk)?
+        for ev in move events { got.push(move ev) }
+    }
+    assert got.len() == 1u64
+    if got[0] is .Text { text } { assert text == "hello" } else { assert false }
+
+    // Two coalesced frames in one chunk.
+    let both: Vec<u8> = []
+    append(mut both, server_text("{\"a\":1}"))
+    append(mut both, server_text("{\"b\":2}"))
+    let d2 = soloist.ws.Decoder.new(1024u64)
+    let events2 = d2.feed(both)?
+    assert events2.len() == 2u64
+    if events2[0] is .Text { text } { assert text == "{\"a\":1}" } else { assert false }
+    if events2[1] is .Text { text } { assert text == "{\"b\":2}" } else { assert false }
+
+    // A fragmented message with a ping between the fragments.
+    let frag: Vec<u8> = []
+    append(mut frag, server_frame(false, soloist.ws.OPCODE_TEXT, str_bytes("he")))
+    append(mut frag, server_frame(true, soloist.ws.OPCODE_PING, str_bytes("p")))
+    append(mut frag, server_frame(true, soloist.ws.OPCODE_CONTINUATION, str_bytes("llo")))
+    let d3 = soloist.ws.Decoder.new(1024u64)
+    let events3 = d3.feed(frag)?
+    assert events3.len() == 2u64
+    if events3[0] is .Ping { payload } { assert payload.len() == 1u64 && payload[0] == 'p' } else { assert false }
+    if events3[1] is .Text { text } { assert text == "hello" } else { assert false }
+
+    // A close frame carries its code and reason and stops the decoder.
+    let close = server_frame(true, soloist.ws.OPCODE_CLOSE, [0x03u8, 0xe8u8, 'b', 'y', 'e'])
+    let d4 = soloist.ws.Decoder.new(1024u64)
+    let events4 = d4.feed(close)?
+    assert events4.len() == 1u64
+    if events4[0] is .Close { code, reason } {
+        assert code == 1000u16 && reason == "bye"
+    } else { assert false }
+    assert (d4.feed(server_text("late"))?).is_empty()
+
+    // Pong frames echo their payload; close frames encode the code and reason.
+    let pong = soloist.ws.encode_pong(str_bytes("p"), [9u8, 9u8, 9u8, 9u8])
+    assert pong[0] == 0x8au8 && (pong[1] & 0x80u8) != 0u8
+    assert pong.len() == 7u64
+    let close_out = soloist.ws.encode_close(1000u16, "bye", [1u8, 1u8, 1u8, 1u8])
+    assert close_out[0] == 0x88u8 && close_out[1] == 0x85u8
+}
+
+test "websocket decoder rejects oversize, malformed and truncated messages" {
+    let d = soloist.ws.Decoder.new(64u64)
+    // A declared payload larger than the limit is refused from the header alone.
+    let header: Vec<u8> = [0x81u8, 126u8, 0x01u8, 0x00u8]
+    match d.feed(header) {
+        .Ok(_) => assert false,
+        .Err(err) => assert err is .TooLarge { limit: 64u64 }
+    }
+    // Reserved bits set.
+    let bad_rsv: Vec<u8> = [0xc1u8, 0x00u8]
+    let d2 = soloist.ws.Decoder.new(64u64)
+    assert d2.feed(bad_rsv) is .Err(.Malformed)
+    // Invalid UTF-8 in a text frame.
+    let d3 = soloist.ws.Decoder.new(64u64)
+    assert d3.feed(server_frame(true, soloist.ws.OPCODE_TEXT, [0xffu8])) is .Err(.Malformed)
+    // Continuation without a started message.
+    let d4 = soloist.ws.Decoder.new(64u64)
+    assert d4.feed(server_frame(true, soloist.ws.OPCODE_CONTINUATION, [65u8])) is .Err(.Malformed)
+    // Fragments that add up past the limit.
+    let d5 = soloist.ws.Decoder.new(4u64)
+    let first = d5.feed(server_frame(false, soloist.ws.OPCODE_TEXT, [65u8, 66u8, 67u8]))?
+    assert first.is_empty()
+    assert d5.feed(server_frame(true, soloist.ws.OPCODE_CONTINUATION, [68u8, 69u8])) is .Err(.TooLarge { limit: 4u64 })
+}
+
+test "protocol folds auth and playback events into snapshots and extrapolates position" {
+    let state = soloist.protocol.FoldState.new()
+    let auth = "{\"type\":\"auth_state\",\"logged_in\":true,\"is_active\":false,\"device_name\":\"Kitchen speaker\",\"future\":1}"
+    let d1 = state.apply(auth, 1000u64)
+    assert d1.auth_changed && state.logged_in && !state.is_active
+    assert state.device_name == "Kitchen speaker" && state.playback.device_name == "Kitchen speaker"
+
+    let snapshot = "{\"type\":\"playback_state\",\"status\":\"playing\",\"item\":{\"uri\":\"spotify:track:4uLU6hMCjMI75M1A2tKUQC\",\"entity_type\":\"track\",\"decorations\":{\"identity\":{\"name\":\"My Song\"},\"visual_identity\":{\"cover\":[{\"url\":\"https://img/300\",\"size\":\"default\"},{\"url\":\"https://img/640\",\"size\":\"large\"}]},\"parent\":{\"entity\":{\"uri\":\"spotify:album:4aawyAB9vmqN3uQ7FjRGTy\",\"entity_type\":\"album\",\"decorations\":{\"identity\":{\"name\":\"Album Name\"}}}},\"creators\":[{\"entity\":{\"uri\":\"spotify:artist:aaa\",\"entity_type\":\"artist\",\"decorations\":{\"identity\":{\"name\":\"First\"}}}},{\"entity\":{\"uri\":\"spotify:artist:bbb\",\"entity_type\":\"artist\",\"decorations\":{\"identity\":{\"name\":\"Second\"}}}}],\"playback\":{\"duration_ms\":210000,\"content_ratings\":[\"explicit\"]}}},\"context\":{\"uri\":\"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M\",\"entity_type\":\"playlist\",\"decorations\":{\"identity\":{\"name\":\"Today's Top Hits\"}}},\"position\":{\"position_ms\":45000,\"timestamp_ms\":1747654321000,\"speed\":1.0},\"volume\":65,\"is_active\":false,\"options\":{\"shuffle\":true,\"repeat\":\"context\",\"playback_speed\":1.0,\"modes\":{}},\"available_actions\":{\"pause\":{},\"seek\":{},\"skip_next\":{},\"skip_prev\":{},\"add_to_queue\":{},\"shuffle\":{},\"set_repeat\":{}},\"unknown_field\":{\"x\":[1,2,3]}}"
+    let d2 = state.apply(snapshot, 2000u64)
+    assert d2.playback_changed && !d2.auth_changed
+    let p = state.playback
+    assert p.status == .Playing && p.volume == 65u8 && p.shuffle && p.repeat == .Context
+    assert p.position_ms == 45000u64 && p.synced_at_ms == 2000u64 && p.speed == 1.0f32
+    assert p.actions.pause && p.actions.seek && p.actions.skip_next && p.actions.skip_prev
+    assert p.actions.set_shuffle && p.actions.set_repeat && p.actions.add_to_queue && p.actions.set_volume
+    assert !p.actions.play && p.actions.activate && !p.actions.deactivate
+    if p.item is .Some(item) {
+        assert item.name == "My Song" && item.artist_names == "First, Second"
+        assert item.artist_uris.len() == 2u64 && item.album_name == "Album Name"
+        if item.album_uri is .Some(a) { assert a.text() == "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" } else { assert false }
+        assert item.duration_ms == 210000u64 && item.explicit && item.playable
+        assert item.artwork.images.len() == 2u64
+        assert item.artwork.images[1].url == "https://img/640" && item.artwork.images[1].width == 640u64
+    } else { assert false }
+    if p.context is .Some(context) {
+        assert context.name == "Today's Top Hits"
+        if context.uri is .Some(u) { assert u.kind() == .Playlist } else { assert false }
+    } else { assert false }
+
+    // Pausing anchors the extrapolated position and stops the clock.
+    let d3 = state.apply("{\"type\":\"playback_changed\",\"status\":\"paused\"}", 6000u64)
+    assert d3.playback_changed
+    assert state.playback.status == .Paused && state.playback.position_ms == 49000u64
+    assert state.playback.synced_at_ms == 6000u64 && state.playback.speed == 0.0f32
+    assert state.playback.position_at(9000u64) == 49000u64
+
+    // position_sync re-anchors; volume and options update in place.
+    let _ = state.apply("{\"type\":\"position_sync\",\"position\":{\"position_ms\":70000,\"timestamp_ms\":1747654330000,\"speed\":1.0}}", 9000u64)
+    assert state.playback.position_ms == 70000u64 && state.playback.synced_at_ms == 9000u64
+    assert state.playback.position_at(9500u64) == 70500u64
+    let _ = state.apply("{\"type\":\"volume_changed\",\"volume\":42}", 9100u64)
+    assert state.playback.volume == 42u8
+    let _ = state.apply("{\"type\":\"options_changed\",\"options\":{\"shuffle\":false,\"repeat\":\"track\"}}", 9200u64)
+    assert !state.playback.shuffle && state.playback.repeat == .Track
+    let _ = state.apply("{\"type\":\"device_changed\",\"is_active\":true,\"device_name\":\"Desk\"}", 9300u64)
+    assert state.is_active && !state.playback.actions.activate && state.playback.actions.deactivate
+    assert state.device_name == "Desk"
+
+    // Queue snapshots cap both lists at ten, skip non-track entries and remember the current item.
+    let queue_json = "{\"type\":\"queue_changed\",\"previous\":[{\"uid\":\"u0\",\"source\":\"context\",\"item\":{\"uri\":\"spotify:track:p0\",\"entity_type\":\"track\"}},{\"uid\":\"u1\",\"item\":{\"uri\":\"spotify:track:p1\",\"entity_type\":\"track\"}},{\"uid\":\"u2\",\"item\":{\"uri\":\"spotify:track:p2\",\"entity_type\":\"track\"}},{\"uid\":\"u3\",\"item\":{\"uri\":\"spotify:track:p3\",\"entity_type\":\"track\"}},{\"uid\":\"u4\",\"item\":{\"uri\":\"spotify:track:p4\",\"entity_type\":\"track\"}},{\"uid\":\"u5\",\"item\":{\"uri\":\"spotify:track:p5\",\"entity_type\":\"track\"}},{\"uid\":\"u6\",\"item\":{\"uri\":\"spotify:track:p6\",\"entity_type\":\"track\"}},{\"uid\":\"u7\",\"item\":{\"uri\":\"spotify:track:p7\",\"entity_type\":\"track\"}},{\"uid\":\"u8\",\"item\":{\"uri\":\"spotify:track:p8\",\"entity_type\":\"track\"}},{\"uid\":\"u9\",\"item\":{\"uri\":\"spotify:track:p9\",\"entity_type\":\"track\"}},{\"uid\":\"u10\",\"item\":{\"uri\":\"spotify:track:p10\",\"entity_type\":\"track\"}},{\"uid\":\"u11\",\"item\":{\"uri\":\"spotify:track:p11\",\"entity_type\":\"track\"}}],\"upcoming\":[{\"uid\":\"n0\",\"item\":{\"uri\":\"spotify:track:n0\",\"entity_type\":\"track\"}},{\"uid\":\"n1\",\"item\":{\"uri\":\"spotify:episode:e1\",\"entity_type\":\"episode\"}},{\"uid\":\"n2\",\"item\":{\"uri\":\"spotify:track:n2\",\"entity_type\":\"track\"}}]}"
+    let d4 = state.apply(queue_json, 9400u64)
+    assert d4.queue_changed && state.queue.previous.len() == 10u64 && state.queue.upcoming.len() == 2u64
+    assert state.queue.previous[0].uri.identifier() == "p0"
+    assert state.queue.upcoming[1].uri.identifier() == "n2"
+    if state.queue.current is .Some(t) { assert t.name == "My Song" } else { assert false }
+    if state.queue.context is .Some(c) { assert c.name == "Today's Top Hits" } else { assert false }
+
+    // A null item clears the current track; malformed JSON and unknown events change nothing.
+    let _ = state.apply("{\"type\":\"track_changed\",\"item\":null}", 9500u64)
+    assert state.playback.item is .None
+    let before = state.playback.volume
+    let d_bad = state.apply("{not json", 9600u64)
+    assert !d_bad.playback_changed && !d_bad.queue_changed && !d_bad.auth_changed
+    let d_unknown = state.apply("{\"type\":\"mystery\",\"volume\":99}", 9700u64)
+    assert !d_unknown.playback_changed && state.playback.volume == before
+    // Missing fields in a known event leave the snapshot alone.
+    let d_sparse = state.apply("{\"type\":\"playback_state\",\"status\":\"playing\"}", 9800u64)
+    assert d_sparse.playback_changed && state.playback.status == .Playing
+    let d_cmd = state.apply("{\"type\":\"command_result\",\"command\":\"pause\"}", 9900u64)
+    assert d_cmd.command_result == "pause"
+    let d_err = state.apply("{\"type\":\"error\",\"message\":\"command requires authentication\"}", 10000u64)
+    assert d_err.error_message == "command requires authentication"
+    assert soloist.protocol.command_play(.None) == "{\"type\":\"command\",\"command\":\"play\"}"
+    let uri = music.Uri.trusted(.Track, "abc123")
+    assert soloist.protocol.command_play(.Some(uri.clone())) == "{\"type\":\"command\",\"command\":\"play\",\"uri\":\"spotify:track:abc123\"}"
+    assert soloist.protocol.command_set_shuffle(true) == "{\"type\":\"command\",\"command\":\"set_shuffle\",\"enabled\":true}"
+    assert soloist.protocol.command_seek(30000u64) == "{\"type\":\"command\",\"command\":\"seek\",\"position_ms\":30000}"
+    assert soloist.protocol.json_string("a\"b\\c\nd") == "\"a\\\"b\\\\c\\u000ad\""
+}
+
+test "rules read build dates, expiry windows, restart backoff, keys and the download host" {
+    let sample = "soloist 2.1.1.21 build 1798588905 (20261230) (gf827bc67b2) (windows/x86_64)\n"
+    let expected = std.time.parse_date("2026-12-30")?
+    if soloist.rules.parse_version(sample) is .Some(info) {
+        assert info.date == expected
+        assert info.day == std.time.days_from_civil(expected)
+        let build = info.day
+        assert soloist.rules.expiry_phase(build + 75i64, build) == .Fresh
+        assert soloist.rules.expiry_phase(build + 76i64, build) == .PrepareUpdate
+        assert soloist.rules.expiry_phase(build + 89i64, build) == .PrepareUpdate
+        assert soloist.rules.expiry_phase(build + 90i64, build) == .Expired
+        assert soloist.rules.expiry_phase(build - 1i64, build) == .Fresh
+    } else { assert false }
+    if soloist.rules.parse_version("soloist 2.1.0 build 1798588905 (windows/x86_64)") is .Some(b2) {
+        assert b2.date == expected
+    } else { assert false }
+    assert soloist.rules.parse_version("garbage").is_none()
+
+    assert soloist.rules.classify_exit(10i32, false) == .Expired
+    assert soloist.rules.classify_exit(10i32, true) == .Expired
+    assert soloist.rules.classify_exit(0i32, true) == .Stopped
+    assert soloist.rules.classify_exit(1i32, false) == .Crashed
+
+    assert soloist.rules.restart_delay_ms(0u32) == .Some(1000u64)
+    assert soloist.rules.restart_delay_ms(1u32) == .Some(2000u64)
+    assert soloist.rules.restart_delay_ms(4u32) == .Some(16000u64)
+    assert soloist.rules.restart_delay_ms(5u32) == .Some(30000u64)
+    assert soloist.rules.restart_delay_ms(6u32) == .None
+
+    assert soloist.rules.allowed_download_url(music.product.SOLOIST_DOWNLOAD_URL)
+    assert !soloist.rules.allowed_download_url("http://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip")
+    assert !soloist.rules.allowed_download_url("https://soloist-builds.spotifycdn.com.evil.example/x.zip")
+    assert !soloist.rules.allowed_download_url("https://user@soloist-builds.spotifycdn.com/x.zip")
+    assert !soloist.rules.allowed_download_url("https://soloist-builds.spotifycdn.com/../x.zip#frag")
+    assert !soloist.rules.allowed_download_url("https://soloist-builds.spotifycdn.com/")
+
+    if soloist.rules.clean_key("  abc-123  \r\n") is .Some(k) {
+        assert k == "abc-123"
+    } else { assert false }
+    assert soloist.rules.clean_key("").is_none()
+    assert soloist.rules.clean_key("has space").is_none()
+    assert soloist.rules.clean_key("\u{7f}del").is_none()
+    assert soloist.rules.setup_after_auth(true, "Bloodify") is .Ready
+    if soloist.rules.setup_after_auth(false, "Kitchen") is .NeedsPairing { device_name } {
+        assert device_name == "Kitchen"
+    } else { assert false }
+    if soloist.rules.setup_after_auth(false, "  ") is .NeedsPairing { device_name } {
+        assert device_name == music.product.NAME
+    } else { assert false }
+}

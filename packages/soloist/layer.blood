@@ -1,0 +1,667 @@
+/// The live `music.Player` layer: state shared with the worker thread, the host-call inbox serviced
+/// by `poll`, and the service operations.
+///
+/// Threading: every service call runs on the caller's (interface) thread and only records state or
+/// posts a job to a bounded channel, so it returns at once. One OS worker thread owns the Soloist
+/// process, the WebSocket socket, the decoder and the timers. Network, process and file services
+/// are reached from the worker through a single-slot host-call inbox that `poll` (or `shutdown`)
+/// services synchronously, because the `music` system services are not `shareable` and Blood does
+/// not let a `Thread.spawn` entry call them directly.
+namespace soloist
+
+/// Oldest events are dropped past this many, matching `music.memory.MEMORY_QUEUE_LIMIT`.
+pub const EVENT_LIMIT: u64 = 256u64
+
+/// Pending worker jobs before the layer refuses work as busy.
+pub const JOB_LIMIT: u64 = 256u64
+
+/// Largest accepted download body and extracted executable.
+pub const MAX_SOLOIST_BYTES: u64 = 128u64 * 1024u64 * 1024u64
+
+/// Soloist's `-z` cache bound in MB. Matches `Preferences.cache_limit_mb`'s default.
+pub const CACHE_SIZE_MB: str = "512"
+
+pub const DOWNLOAD_TIMEOUT_MS: u64 = 120_000u64
+pub const PROBE_TIMEOUT_MS: u64 = 10_000u64
+pub const KEY_TIMEOUT_MS: u64 = 15_000u64
+pub const START_TIMEOUT_MS: u64 = 15_000u64
+pub const CONNECT_TIMEOUT_MS: u64 = 5_000u64
+pub const HANDSHAKE_TIMEOUT_MS: u64 = 5_000u64
+pub const COMMAND_TIMEOUT_MS: u64 = 5_000u64
+pub const AUTH_TIMEOUT_MS: u64 = 15_000u64
+pub const STOP_WAIT_MS: u64 = 2_000u64
+pub const STABLE_SESSION_MS: u64 = 30_000u64
+
+/// Files and folders the layer uses under the app data folder.
+@derive(Eq, Show)
+pub struct Paths {
+    pub root: str = ""
+    pub exe: str = ""
+    pub new_exe: str = ""
+    pub old_exe: str = ""
+    pub zip: str = ""
+    pub key_marker: str = ""
+    pub data_dir: str = ""
+    pub cache_dir: str = ""
+    pub port_file: str = ""
+    pub addr_file: str = ""
+}
+
+/// Builds the paths from the `%LOCALAPPDATA%\Bloodify` root. A missing `LOCALAPPDATA` leaves the
+/// root empty so the worker reports a clear failure instead of writing to a guessed folder.
+pub fn Paths.for_root(root_base: str) -> Paths {
+    let root = ""
+    if root_base.len() > 0u64 { root = std.path.join(root_base, music.product.DATA_DIR_NAME) }
+    let data_dir = if root.len() > 0u64 { std.path.join(root, music.product.SOLOIST_DATA_DIR) } else { "" }
+    let port_file = if data_dir.len() > 0u64 { std.path.join(data_dir, music.product.SOLOIST_PORT_FILE) } else { "" }
+    let addr_file = if data_dir.len() > 0u64 { std.path.join(data_dir, "ws.addr") } else { "" }
+    Paths {
+        root: root.clone()
+        exe: if root.len() > 0u64 { std.path.join(root, music.product.SOLOIST_EXECUTABLE) } else { "" }
+        new_exe: if root.len() > 0u64 { std.path.join(root, "soloist.exe.new") } else { "" }
+        old_exe: if root.len() > 0u64 { std.path.join(root, "soloist.exe.old") } else { "" }
+        zip: if root.len() > 0u64 { std.path.join(root, "soloist.zip") } else { "" }
+        key_marker: if root.len() > 0u64 { std.path.join(root, "soloist.key.saved") } else { "" }
+        data_dir
+        cache_dir: if root.len() > 0u64 { std.path.join(root, music.product.SOLOIST_CACHE_DIR) } else { "" }
+        port_file
+        addr_file
+    }
+}
+
+/// Work the layer asks the worker to do. Jobs that expect an answer carry its request id.
+@derive(Show)
+pub enum Job {
+    Install { request: music.RequestId }
+    SubmitKey { request: music.RequestId, key: str }
+    Start { request: music.RequestId }
+    Retry { request: music.RequestId }
+    SetupQuery { request: music.RequestId }
+    Playback { request: music.RequestId, uri: Option<music.Uri> }
+    Pause { request: music.RequestId }
+    SkipNext { request: music.RequestId }
+    SkipPrev { request: music.RequestId }
+    Seek { request: music.RequestId, position_ms: u64 }
+    SetVolume { request: music.RequestId, volume: u8 }
+    SetShuffle { request: music.RequestId, enabled: bool }
+    SetRepeat { request: music.RequestId, mode: music.RepeatMode }
+    AddToQueue { request: music.RequestId, uri: music.Uri }
+    Activate { request: music.RequestId }
+    Deactivate { request: music.RequestId }
+    RefreshPlayback
+    RefreshQueue
+    Shutdown
+}
+
+/// A system-service call the worker hands to `poll`, because those services are only reachable on
+/// the caller's thread. `HttpSend` and `ProcessStart` carry the sink the worker will read.
+pub enum HostCall {
+    HttpSend { request: music.HttpRequest, sink: std.sync.Sink<music.HttpEvent> }
+    HttpCancel { id: music.RequestId }
+    ProcessStart { spec: music.ProcessSpec, sink: std.sync.Sink<music.ProcessEvent> }
+    ProcessWriteStdin { id: music.ProcessId, data: Vec<u8> }
+    ProcessCloseStdin { id: music.ProcessId }
+    ProcessStop { id: music.ProcessId }
+    Extract { archive_path: str, entry_name: str, max_bytes: u64 }
+    VerifyAuthenticode { path: str }
+    RandomBytes { count: u64 }
+}
+
+/// The result of one [[HostCall]]. Variants match the call the worker made.
+pub enum HostReply {
+    HttpStarted { outcome: Result<music.RequestId, music.Problem> }
+    ProcessStarted { outcome: Result<music.ProcessId, music.Problem> }
+    ProcessIo { outcome: Result<(), music.Problem> }
+    Extracted { outcome: Result<Vec<u8>, music.Problem> }
+    Signature { outcome: Result<music.AuthenticodeStatus, music.Problem> }
+    Random { outcome: Result<Vec<u8>, music.Problem> }
+    Done
+}
+
+/// One host call waiting for `poll`, with the sink the worker reads its reply from.
+pub struct HostRequest {
+    pub call: HostCall
+    pub reply: std.sync.Sink<HostReply>
+}
+
+pub struct HostSlot {
+    pub pending: Option<HostRequest> = .None
+}
+
+/// State shared between the caller's thread and the worker.
+pub struct LayerState {
+    pub events: std.VecDeque<music.PlayerEvent> = std.VecDeque.new<music.PlayerEvent>()
+    pub playback: music.Playback
+    pub queue: music.Queue = music.Queue {}
+    pub setup: music.PlayerSetup = .NotInstalled
+    pub outstanding: Vec<music.RequestId> = []
+    pub cancelled: Vec<u64> = []
+    pub proc: Option<music.ProcessId> = .None
+    pub stop: bool = false
+}
+
+pub fn LayerState.new() -> LayerState {
+    LayerState {
+        playback: music.Playback { speed: 0.0, device_name: music.product.NAME.clone() }
+    }
+}
+
+/// Everything the worker thread receives when it starts. No callable state is captured; the
+/// thread entry reads only these handles and the shareable standard services.
+pub struct WorkerArgs {
+    pub jobs: std.sync.Channel<Job>
+    pub runtime: std.sync.Shared<std.sync.Mutex<LayerState>>
+    pub host: std.sync.Shared<std.sync.Mutex<HostSlot>>
+    pub paths: Paths
+}
+
+/// The handles the layer keeps after starting its worker thread.
+pub struct LayerCore {
+    pub runtime: std.sync.Shared<std.sync.Mutex<LayerState>>
+    pub host: std.sync.Shared<std.sync.Mutex<HostSlot>>
+    pub jobs: std.sync.Sink<Job>
+    pub thread: Mutex<Option<std.sys.Thread<()>>>
+}
+
+// ---- shared-state helpers (plain functions, safe from either thread) ----
+
+/// Appends `ev`, dropping the oldest events while the queue is at [[EVENT_LIMIT]].
+pub fn layer_push(mut s: LayerState, move ev: music.PlayerEvent) {
+    while s.events.len() >= EVENT_LIMIT {
+        let old = s.events.pop_front()
+        match old {
+            .Some(_) => {}
+            .None => break
+        }
+    }
+    s.events.push_back(move ev)
+}
+
+pub fn remove_request_at(mut list: Vec<music.RequestId>, at: u64) {
+    let i = at
+    while i + 1u64 < list.len() {
+        list[i] = list[i + 1u64]
+        i += 1u64
+    }
+    list.truncate(list.len() - 1u64)
+}
+
+pub fn remove_raw_at(mut list: Vec<u64>, at: u64) {
+    let i = at
+    while i + 1u64 < list.len() {
+        list[i] = list[i + 1u64]
+        i += 1u64
+    }
+    list.truncate(list.len() - 1u64)
+}
+
+/// Answers one request with a tagged `Command`. A cancelled request is dropped after clearing its
+/// cancellation marker and outstanding entry.
+pub fn complete_command(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    request: music.RequestId,
+    command: music.PlayerCommand,
+    outcome: Result<(), music.Problem>,
+) {
+    runtime.with_mutex { mut s =>
+        let i: u64 = 0u64
+        while i < s.outstanding.len() {
+            if s.outstanding[i].raw == request.raw {
+                remove_request_at(mut s.outstanding, i)
+            } else {
+                i += 1u64
+            }
+        }
+        let cancelled: bool = false
+        let j: u64 = 0u64
+        while j < s.cancelled.len() {
+            if s.cancelled[j] == request.raw {
+                remove_raw_at(mut s.cancelled, j)
+                cancelled = true
+            } else {
+                j += 1u64
+            }
+        }
+        if !cancelled {
+            layer_push(mut s, music.PlayerEvent.Command { request, command, outcome: outcome.clone() })
+        }
+    }
+}
+
+/// The layer's answer for a request it cannot queue, such as one arriving after shutdown.
+pub fn fail_command(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    request: music.RequestId,
+    command: music.PlayerCommand,
+    problem: music.Problem,
+) {
+    complete_command(runtime, request, command, .Err(problem.clone()))
+}
+
+pub fn is_cancelled(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, raw: u64) -> bool {
+    runtime.with_mutex { mut s =>
+        let found: bool = false
+        let i: u64 = 0u64
+        while i < s.cancelled.len() {
+            if s.cancelled[i] == raw {
+                found = true
+                break
+            }
+            i += 1u64
+        }
+        found
+    }
+}
+
+pub fn busy_problem(what: str) -> music.Problem {
+    .Unexpected { detail: what.clone() }
+}
+
+// ---- host-call inbox ----
+
+pub fn release_host_call(move call: HostCall) {
+    match call {
+        .HttpSend { request: _, sink } => std.sync.Sink.release(move sink),
+        .ProcessStart { spec: _, sink } => std.sync.Sink.release(move sink),
+        .HttpCancel { .. } | .ProcessWriteStdin { .. } | .ProcessCloseStdin { .. } | .ProcessStop { .. } | .Extract { .. } | .VerifyAuthenticode { .. } | .RandomBytes { .. } => {}
+    }
+}
+
+pub fn release_host_request(move req: HostRequest) {
+    let HostRequest { call, reply } = move req
+    release_host_call(move call)
+    std.sync.Sink.release(move reply)
+}
+
+pub fn drop_host_slot(move slot: HostSlot) {
+    let HostSlot { pending } = move slot
+    match pending {
+        .Some(req) => release_host_request(move req),
+        .None => {}
+    }
+}
+
+/// Drops a host call nobody serviced, releasing the sinks it held. Called when the worker or the
+/// layer stops while a call is pending.
+pub fn clear_host_slot(host: std.sync.Shared<std.sync.Mutex<HostSlot>>) {
+    let pending = host.with_mutex { mut s => std.mem.take(mut s.pending) }
+    match pending {
+        .Some(req) => release_host_request(move req),
+        .None => {}
+    }
+}
+
+/// Executes one host call through the `music` system services. Runs on the caller's thread from
+/// `poll` or `shutdown`.
+pub fn execute_host_call(move call: HostCall) -> HostReply
+    needs { music.Http, music.Processes, music.Archives, music.Desktop, music.Hashing }
+{
+    match call {
+        .HttpSend { request, sink } => {
+            let owner = music.new_owner()
+            let id = music.Http.send(owner, request, move sink)
+            .HttpStarted { outcome: .Ok(id) }
+        },
+        .HttpCancel { id } => {
+            music.Http.cancel(id)
+            .Done
+        },
+        .ProcessStart { spec, sink } => {
+            let outcome = music.Processes.start(spec, move sink)
+            .ProcessStarted { outcome }
+        },
+        .ProcessWriteStdin { id, data } => {
+            let outcome = music.Processes.write_stdin(id, data)
+            .ProcessIo { outcome }
+        },
+        .ProcessCloseStdin { id } => {
+            music.Processes.close_stdin(id)
+            .Done
+        },
+        .ProcessStop { id } => {
+            music.Processes.stop(id)
+            .Done
+        },
+        .Extract { archive_path, entry_name, max_bytes } => {
+            let outcome = music.Archives.extract(archive_path, entry_name, max_bytes)
+            .Extracted { outcome }
+        },
+        .VerifyAuthenticode { path } => {
+            let outcome = music.Desktop.verify_authenticode(path)
+            .Signature { outcome }
+        },
+        .RandomBytes { count } => {
+            let outcome = music.Hashing.random_bytes(count)
+            .Random { outcome }
+        }
+    }
+}
+
+/// Runs the pending host call, if any, and sends its reply to the worker. Called at the top of
+/// `poll`, the only place where the layer may block on a system-service call.
+priv fn service_host_call(host: std.sync.Shared<std.sync.Mutex<HostSlot>>)
+    needs { music.Http, music.Processes, music.Archives, music.Desktop, music.Hashing }
+{
+    let pending = host.with_mutex { mut s => std.mem.take(mut s.pending) }
+    match pending {
+        .Some(req) => {
+            let HostRequest { call, reply } = move req
+            let answer = execute_host_call(move call)
+            let sent = reply.try_send(answer)
+            match sent {
+                .Ok(()) => {}
+                .Err(_) => {}
+            }
+            std.sync.Sink.release(move reply)
+        },
+        .None => {}
+    }
+}
+
+// ---- caller-thread operations ----
+
+/// Answers a playback or queue query with the cached snapshot and its tagged command, then posts
+/// `follow` so the worker refreshes it while connected.
+priv fn answer_query(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    jobs: std.sync.Sink<Job>,
+    owner: music.OwnerId,
+    select: u64,
+    move follow: Option<Job>,
+) -> music.RequestId {
+    let req = music.new_request(owner)
+    runtime.with_mutex { mut s =>
+        if select == 1u64 {
+            layer_push(mut s, music.PlayerEvent.Playback { playback: s.playback.clone() })
+        } else {
+            layer_push(mut s, music.PlayerEvent.Queue { queue: s.queue.clone() })
+        }
+        let command = if select == 1u64 { music.PlayerCommand.PlaybackQuery } else { music.PlayerCommand.QueueQuery }
+        let outcome: Result<(), music.Problem> = .Ok(())
+        layer_push(mut s, music.PlayerEvent.Command { request: req, command, outcome })
+    }
+    match move follow {
+        .Some(job) => {
+            let sent = jobs.try_send(move job)
+            match sent {
+                .Ok(()) => {}
+                .Err(_) => {}
+            }
+        },
+        .None => {}
+    }
+    req
+}
+
+/// Registers a request and posts its job. A full or closed job queue fails the request at once.
+priv fn submit_job(
+    runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
+    jobs: std.sync.Sink<Job>,
+    req: music.RequestId,
+    move job: Job,
+    command: music.PlayerCommand,
+) {
+    runtime.with_mutex { mut s =>
+        s.outstanding.push(req)
+    }
+    let sent = jobs.try_send(move job)
+    match sent {
+        .Ok(()) => {}
+        .Err(err) => {
+            let item = match err {
+                .Full { item } => item,
+                .Closed { item } => item
+            }
+            let _ = item
+            fail_command(runtime, req, command, busy_problem("the player queue is full"))
+        }
+    }
+}
+
+priv fn app_data_base() -> str needs { std.sys.Env } {
+    std.sys.Env.var("LOCALAPPDATA") ?? ""
+}
+
+/// Creates every handle and starts the worker thread. Called once when the layer is provided.
+priv fn launch_layer() -> LayerCore
+    needs { std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+{
+    let runtime = std.sync.Shared.new_mutex(LayerState.new())
+    let host = std.sync.Shared.new_mutex(HostSlot {})
+    let paths = Paths.for_root(app_data_base())
+    let job_ch = std.sync.Channel.new<Job>(JOB_LIMIT)
+    let jobs = job_ch.sink()
+    let args = WorkerArgs { jobs: job_ch, runtime: runtime.share(), host: host.share(), paths }
+    let spawned = std.sys.Thread.spawn(args, worker_main)
+    let worker: Option<std.sys.Thread<()>> = match spawned {
+        .Ok(thread) => .Some(thread),
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move err
+            let WorkerArgs { jobs: channel, runtime: rt, host: host_slot, paths: _ } = move arg
+            std.sync.Channel.release(move channel)
+            std.sync.Shared.release_mutex(move rt)
+            std.sync.Shared.release_mutex_with(move host_slot) { move value => drop_host_slot(move value) }
+            .None
+        }
+    }
+    LayerCore { runtime, host, jobs, thread: Mutex.new(worker) }
+}
+
+priv fn release_layer(move core: LayerCore) {
+    let LayerCore { runtime, host, jobs, thread } = move core
+    runtime.with_mutex { mut s => { s.stop = true } }
+    clear_host_slot(host)
+    let handle = std.sync.Mutex.into_inner(move thread)
+    match handle {
+        .Some(h) => {
+            let _ = std.sys.Thread.join(move h)
+        },
+        .None => {}
+    }
+    std.sync.Sink.release(move jobs)
+    std.sync.Shared.release_mutex_with(move host) { move value => drop_host_slot(move value) }
+    std.sync.Shared.release_mutex(move runtime)
+}
+
+/// The live Soloist player. Provide it with the live `music` system services, which the worker
+/// reaches through the host-call inbox; `std.sys.Host` supplies Fs, Net, Clock, Threads and Env.
+pub layer Player.Live: music.Player
+    needs { music.Http, music.Processes, music.Archives, music.Desktop, music.Hashing, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+{
+    let core: LayerCore = launch_layer()
+    defer release_layer(move core)
+
+    fn setup(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SetupQuery { request: req }, .Setup)
+        req
+    }
+
+    fn install(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Install { request: req }, .Install)
+        req
+    }
+
+    fn submit_key(owner: music.OwnerId, key: str) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SubmitKey { request: req, key: key.clone() }, .SubmitKey)
+        req
+    }
+
+    fn start(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Start { request: req }, .Start)
+        req
+    }
+
+    fn retry(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Retry { request: req }, .Retry)
+        req
+    }
+
+    fn shutdown() {
+        core.runtime.with_mutex { mut s => { s.stop = true } }
+        let pid = core.runtime.with_mutex { mut s => s.proc }
+        match pid {
+            .Some(id) => music.Processes.stop(id),
+            .None => {}
+        }
+        clear_host_slot(core.host)
+        let sent = core.jobs.try_send(.Shutdown)
+        match sent {
+            .Ok(()) => {}
+            .Err(_) => {}
+        }
+        let handle = core.thread.with { mut t => std.mem.take(mut t) }
+        match handle {
+            .Some(h) => {
+                let _ = std.sys.Thread.join(move h)
+            },
+            .None => {}
+        }
+    }
+
+    fn playback(owner: music.OwnerId) -> music.RequestId {
+        answer_query(core.runtime, core.jobs, owner, 1u64, .Some(.RefreshPlayback))
+    }
+
+    fn queue(owner: music.OwnerId) -> music.RequestId {
+        answer_query(core.runtime, core.jobs, owner, 2u64, .Some(.RefreshQueue))
+    }
+
+    fn play(owner: music.OwnerId, uri: Option<music.Uri>) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Playback { request: req, uri: uri.clone() }, .Play)
+        req
+    }
+
+    fn pause(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Pause { request: req }, .Pause)
+        req
+    }
+
+    fn skip_next(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SkipNext { request: req }, .SkipNext)
+        req
+    }
+
+    fn skip_prev(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SkipPrev { request: req }, .SkipPrev)
+        req
+    }
+
+    fn seek(owner: music.OwnerId, position_ms: u64) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Seek { request: req, position_ms }, .Seek)
+        req
+    }
+
+    fn set_volume(owner: music.OwnerId, volume: u8) -> music.RequestId {
+        let req = music.new_request(owner)
+        let clamped: u8 = if volume > 100u8 { 100u8 } else { volume }
+        submit_job(core.runtime, core.jobs, req, .SetVolume { request: req, volume: clamped }, .SetVolume)
+        req
+    }
+
+    fn set_shuffle(owner: music.OwnerId, shuffle: bool) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SetShuffle { request: req, enabled: shuffle }, .SetShuffle)
+        req
+    }
+
+    fn set_repeat(owner: music.OwnerId, mode: music.RepeatMode) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .SetRepeat { request: req, mode }, .SetRepeat)
+        req
+    }
+
+    fn add_to_queue(owner: music.OwnerId, uri: music.Uri) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .AddToQueue { request: req, uri: uri.clone() }, .AddToQueue)
+        req
+    }
+
+    fn activate(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Activate { request: req }, .Activate)
+        req
+    }
+
+    fn deactivate(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        submit_job(core.runtime, core.jobs, req, .Deactivate { request: req }, .Deactivate)
+        req
+    }
+
+    fn cancel(owner: music.OwnerId) {
+        core.runtime.with_mutex { mut s =>
+            let keep = std.VecDeque.new<music.PlayerEvent>()
+            while s.events.pop_front() is .Some(ev) {
+                let belongs = match ev {
+                    .Command { request, .. } => request.owner == owner,
+                    _ => false
+                }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { s.events.push_back(move ev) }
+            let i: u64 = 0u64
+            while i < s.outstanding.len() {
+                if s.outstanding[i].owner == owner {
+                    let raw = s.outstanding[i].raw
+                    s.cancelled.push(raw)
+                    remove_request_at(mut s.outstanding, i)
+                } else {
+                    i += 1u64
+                }
+            }
+        }
+    }
+
+    fn cancel_request(id: music.RequestId) {
+        core.runtime.with_mutex { mut s =>
+            let keep = std.VecDeque.new<music.PlayerEvent>()
+            while s.events.pop_front() is .Some(ev) {
+                let belongs = match ev {
+                    .Command { request, .. } => request.raw == id.raw && request.owner == id.owner,
+                    _ => false
+                }
+                if !belongs { keep.push_back(move ev) }
+            }
+            while keep.pop_front() is .Some(ev) { s.events.push_back(move ev) }
+            let i: u64 = 0u64
+            while i < s.outstanding.len() {
+                if s.outstanding[i].raw == id.raw && s.outstanding[i].owner == id.owner {
+                    let raw = s.outstanding[i].raw
+                    s.cancelled.push(raw)
+                    remove_request_at(mut s.outstanding, i)
+                } else {
+                    i += 1u64
+                }
+            }
+        }
+    }
+
+    fn poll(max: u64) -> Vec<music.PlayerEvent> {
+        service_host_call(core.host)
+        let out: Vec<music.PlayerEvent> = []
+        core.runtime.with_mutex { mut s =>
+            let n: u64 = 0u64
+            while n < max {
+                let next = s.events.pop_front()
+                match next {
+                    .Some(ev) => {
+                        out.push(move ev)
+                        n += 1u64
+                    },
+                    .None => break
+                }
+            }
+        }
+        out
+    }
+}

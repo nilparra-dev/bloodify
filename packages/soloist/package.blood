@@ -1,8 +1,13 @@
 /// soloist: the Soloist process, its local WebSocket and playback. It implements `Player`
-/// from music over `Processes`, `Archives`, `Http`, `Hashing`, `Secrets` and `Desktop`.
+/// from music over `Processes`, `Archives`, `Http`, `Hashing` and `Desktop`.
+///
+/// The live layer asks for Fs, Net, Clock, Threads and Env through its needs; the program root
+/// that provides `soloist.Player.Live` must declare those capabilities. The package itself
+/// provides no host service, so its caps stay empty.
 Package {
     name: "soloist"
     caps: []
+    test_caps: [.Clock, .Env, .Fs, .Net, .Scheduler]
     deps: [
         Dep { name: "music" }
     ]
