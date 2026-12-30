@@ -1,0 +1,72 @@
+# Agents
+
+Bloodify is a native Windows desktop player for Spotify Premium, written in Blood 0.0.26. `docs/architecture.md` explains the packages, the service contracts and the background path. Read it before changing contracts or the shell.
+
+## Commands
+
+The repository root is the workspace. Blood 0.0.26 is pinned in `workspace.blood`, and `scripts/toolchain.ps1` resolves it together with Clang and the Visual Studio C++ tools.
+
+```powershell
+scripts\check.cmd        # blood check, lint, fixable-lint dry run, native tests
+scripts\build.cmd        # builds build\Bloodify.exe and prints its path
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
+```
+
+- `.toolchain\` and `build\` are gitignored. `toolchain.ps1` never installs anything: if Clang 16 or newer or the Visual Studio C++ tools are missing, it names what is missing and exits non-zero.
+- Run `scripts\check.cmd` before every commit. It must pass without edits or skipped checks.
+- Do not launch the app, take screenshots or automate the screen from an agent session. The owner runs `build\Bloodify.exe --demo` and reviews it.
+- Without `--demo` the app prints a message and exits non-zero, because the live layers do not exist yet. Keep it that way until they do.
+
+## Where things live
+
+| Path | Owner and rules |
+|---|---|
+| `packages/music` | Domain types, the twelve service contracts, `product.blood`, in-memory layers (`memory_*.blood`), demo data (`demo.blood`). No I/O, `caps: []`. Every public type and service has a `///` comment. |
+| `packages/design` | `tokens.blood` only. Colours, type sizes and weights, spacing, radii, layout sizes and the focus ring. Views use these tokens, never literal colours or sizes. |
+| `packages/spotify` | Future `Account` and `Catalog` live layers. Never imports `soloist`, `storage`, `design` or `windows_host`. |
+| `packages/soloist` | Future `Player` live layer. Same import rule. |
+| `packages/storage` | Future `Settings`, `LibraryCache` and `ArtworkStore` live layers. Same import rule. |
+| `packages/windows_host` | Future live layers for the system services over Win32, WinHTTP, CNG, Credential Manager and WinRT. It is the only package allowed `ffi` with C sources. |
+| `apps/desktop/shell` | Program entry, layout, sidebar, player bar host, navigation, background pump and the one `update` and `draw`. |
+| `apps/desktop/text.blood` | Every user-facing sentence, in English. Views read strings from here. |
+| `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. |
+
+## Filling a feature folder
+
+The shell already holds one field, one `update` arm and one draw call per feature. A feature folder needs no shell edit as long as it keeps this surface:
+
+```blood
+pub struct State { ... }          // State.new() builds it
+pub enum Msg { ... }              // routed pages include Page(desktop.shell.PageMsg)
+pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>)
+pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+```
+
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) react to `Msg.Page`: `Entered { owner, route }`, `Left`, `Resized`. Ignore routes that are not yours.
+- Start requests in `on`, never in `draw`. Return `Outcome.requested(n)` with the number of requests submitted. The shell records them and pumps their answers in the same turn.
+- Pass `ctx.owner` to every service call so leaving the page cancels its requests. Use `owner` from `Entered` for the current page.
+- Keep one state enum per page (`Loading`, `Ready`, `Empty`, `Failed { problem }`) instead of separate booleans.
+- Put new sentences in `text.blood` and new colours or sizes in `design.tokens`.
+- Lists that can grow use `v.list` with a `ui.VList`, never a column of all rows. `collection/collection.blood` is the reference.
+- A feature reaches another feature only through `desktop.Msg`.
+
+## Contracts
+
+Types and services in `packages/music` are shared by every package and the tests. Treat a contract change as its own small commit with the callers and tests updated in the same commit. In-memory layers in `memory_*.blood` implement the same contracts as the future live layers, and demo mode and tests both use them.
+
+- Product name, IDs and URLs live only in `packages/music/product.blood`.
+- Failures are `music.Problem` values. Map HTTP statuses with `Problem.from_http` and turn them into sentences in `text.problem_line`.
+- All interface services answer through `poll(max)` with events tagged by `RequestId` and its `OwnerId`. Bounded queues only.
+
+## Code and commits
+
+- Blood is pre-alpha and its syntax is not Rust. Read `blood guide language` or the examples before writing new forms. Run `blood pkg search` and `blood map --sig` before writing a reusable helper.
+- Write `pub` or `priv` on every top-level item. `let` is mutable, there is no `let mut`. Use `///` comments, never `/* */`.
+- Keep packages inside their capabilities. `music` has `caps: []`. Only `windows_host` declares `ffi`.
+- Do not use Blood's TLS or cryptography for live code; HTTPS, SHA-256 and random bytes come from Windows through `windows_host`. The SHA-256 in `memory_hashing.blood` serves tests and demo mode only.
+- Tests follow `test-audit`: name a failure that would hurt before adding one, extend an existing test first, and keep the total small. No network, real clock or sleeps.
+- Commits use Conventional Commits (`type(scope): summary`), imperative and lowercase, about 70 characters or fewer. Never credit an AI tool in commits, comments or docs.
+- Keep `README.md`, `AGENTS.md` and `docs/architecture.md` in step with behaviour in the same commit.
+- There is no `LICENSE` file yet. Do not add one until the owner chooses a licence.

@@ -1,0 +1,146 @@
+# Architecture
+
+Bloodify is one desktop program over a small set of packages. `music` holds the domain types and the contracts every other package implements or uses. The other packages depend on it, never on each other.
+
+```text
+apps/desktop ──► spotify, soloist, storage, design ──► music
+      └────────► windows_host ──────────────────────► music
+      └────────► ui, ui.app (Blood, pinned at 0.0.26)
+```
+
+| Package | Holds today | May use |
+|---|---|---|
+| `packages/music` | Types, the twelve service contracts, an in-memory layer for each service, demo data | nothing of ours, `caps: []` |
+| `packages/design` | Palettes, type scale, spacing, radii, layout sizes, focus ring | `music`, `ui` for colour and font types |
+| `packages/spotify` | Manifest and namespace for the future `Account` and `Catalog` layers | `music` |
+| `packages/soloist` | Manifest and namespace for the future `Player` layer | `music` |
+| `packages/storage` | Manifest and namespace for the future `Settings`, `LibraryCache` and `ArtworkStore` layers | `music` |
+| `packages/windows_host` | Manifest with an empty `ffi` declaration and a namespace. The only package that may carry C sources | `music` |
+| `apps/desktop` | Entry point, interface text, shell and one folder per feature | all of the above, `ui`, `ui.app`, `ui.tokens` |
+
+`spotify`, `soloist`, `storage` and `windows_host` hold no live code yet. `main` therefore refuses to start without `--demo` and prints what to do instead of pretending live services exist.
+
+## Contracts
+
+`packages/music` has no I/O and no host access. Every type and service from the contracts lives there with `///` documentation:
+
+- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `ArtworkBitmap`) are in the same package.
+- **Services the interface talks to:** `Account`, `Catalog`, `Player`, `Settings`, `LibraryCache`, `ArtworkStore`.
+- **System services:** `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`, `Desktop`.
+
+Product name, IDs and URLs live once in `packages/music/product.blood`.
+
+### Requests, answers and ownership
+
+The six interface services are asynchronous without callbacks. A call submits work and returns a `RequestId` at once. The answer is queued inside the service and taken from `poll(max)`. Every request carries an `OwnerId`; a page visit allocates a new owner with `new_owner()` and passes it to each call.
+
+- **Cancellation:** `cancel(owner)` removes everything queued for that owner and tells the live layer to stop the work. `cancel_request(id)` does the same for one request. `Account` and `Catalog` also expose `cancel_request`.
+- **Late answers:** an answer carries the `RequestId` (and so the owner) it belongs to. The shell only forwards answers whose owner is the current page owner or the shell owner, so an answer that arrives after a page closed is dropped even if a live layer could not stop it in time. Each feature also keeps the owner it was opened with.
+- **Bounded queues:** the in-memory layers queue at most `MEMORY_QUEUE_LIMIT` (256) events and drop the oldest past that. `poll(max)` drains at most `max` events. Live layers are expected to keep the same bound.
+- **Ownerless events:** Soloist reports playback, queue and setup changes on its own. `PlayerEvent.Playback`, `.Queue`, `.Setup` and `.Failed` carry no owner and are always delivered. `.Command` answers carry the request and its owner.
+
+### Paging
+
+`PageCursor { offset, limit }` asks for a slice, `Page<T> { items, total, next }` carries the answer and the cursor for the next slice. `PageCursor.window(total, fallback_limit, max_limit)` is the one place limits and offsets are clamped. It enforces `MAX_PAGE_SIZE` (10,000) for catalog pages and `SEARCH_PAGE_SIZE` (10) for each kind in a search result, which is Spotify's own search maximum. A zero limit falls back to the service default (`DEFAULT_PAGE_SIZE`, 100).
+
+### Problem mapping
+
+Services fail with `Problem`, never with raw statuses or strings: `Offline`, `RateLimited { retry_after_ms }`, `NotAllowed` (the 403 that means the account is not on the Personal app's allow list), `SessionExpired`, `NotFound`, `Unexpected { detail }`. `Problem.from_http(status, detail, retry_after_ms)` maps 401, 403, 404 and 429; everything else becomes `Unexpected` with the status in its detail. `is_transient()` is true for `Offline` and `RateLimited`. Text for users lives in `apps/desktop/text.blood`, not in the error.
+
+### Playback, session and setup
+
+- `Playback` is a snapshot: status, item, context, `position_ms`, `synced_at_ms`, `speed`, volume, shuffle, repeat, `AvailableActions` and the device name. `position_at(now_ms)` extrapolates from the last sync and its speed and stops when paused or when the sync time is unknown. Soloist stays the truth: the interface may show a command at once and corrects itself from the next `.Playback` event.
+- `PlayerEvent` folds Soloist's individual events (`playback_state`, `track_changed`, `position_sync`, `volume_changed`, `options_changed` and so on) into full snapshots. The live layer is responsible for that fold; screens only read `Playback`, `Queue` and `PlayerSetup`.
+- `Queue` follows Soloist's limit: at most `QUEUE_SHARED_LIMIT` (10) previous and 10 upcoming items. There are no reorder or remove calls because Soloist has none.
+- `Session` is an enum: `NeedsClientId`, `SignedOut`, `SigningIn { url }`, `Active { account_id, display_name }`, `Expired`. `Account.session` and `Account.sign_in` take the saved client ID, so `Account` never has to read `Settings`. The shell keeps the client ID in `Preferences` and passes it in.
+- `PlayerSetup` is an enum: `NotInstalled`, `Downloading { received_bytes, total_bytes }`, `NeedsKey`, `NeedsPairing { device_name }`, `Starting`, `Ready`, `BuildExpired`, `Failed { problem }`. `download_progress()` turns the byte counts into `0..=1`.
+- `Problem` and `PlayerSetup` are the two places failures become states a person can act on. Every failure has a `PlayerSetup` or `Problem` variant that says what is needed next.
+
+### System services
+
+`Http` and `Processes` deliver their results on a `std.sync.Sink<T>` owned by the caller (`HttpEvent`, `ProcessEvent`). Each live layer creates a bounded `Channel` per need, passes `ch.sink()` to the service, and drains the channel from its own background work. Two layers never compete for each other's answers. `Secrets`, `Hashing`, `Archives` and `Desktop`'s actions are synchronous calls meant for background work; `Desktop.poll_events` drains tray, media key and second-instance events. `Desktop.system_prefers_dark()` tells the shell what `ThemeMode.FollowWindows` resolves to.
+
+## Background work to messages
+
+Nothing in `on` or `draw` blocks. Service calls do work off the interface thread in live layers (network, disk, Soloist) and queue their answers. The shell owns the only bridge from those queues back into `on`, in `apps/desktop/shell/background.blood`.
+
+**The choice.** The app uses `ui.app.Runner` directly instead of `ui.app.run`:
+
+- `ui.app.run` owns its `Shell` and only draws its own one window. It offers no way to declare a repeating wake, a minimum window size or a window change callback, and no way to inject a message from outside the event stream.
+- `Runner.next` takes our own `shell(state, mut sh)`, `draw` and `update`. The shell declares the window (`WindowSpec` with a minimum of 880 x 560, the theme and motion), `sh.on_change` for size changes, `sh.on_quit` for shutdown, and one repeating timer while requests are in flight.
+- With `Runner`, answers reach `on` as ordinary messages. Right after a feature reports started requests, the shell sends itself `.Shell(.Pump)` through `cmds.send`. `ui.app` dispatches that message in the same turn, before drawing, so answers already queued (all of demo mode) arrive without a frame of loading state. When a live layer takes longer, `Background.busy()` keeps a 16 ms `Shell.every` timer declared and the poll loop wakes for it until the answers arrive and the count reaches zero. With nothing in flight the shell declares no timer and the window sleeps on input.
+- `Shell.fd` was not used. On Windows `watch_fd` is unsupported, so `ui.app` falls back to surfacing FD wakes by polling every 4 ms for as long as any FD is declared. A real timer that is declared only while work is pending gives the same wake without pretending a fake descriptor is readable.
+
+**The queues.** Each service has its own bounded queue. One pump call drains at most `PUMP_BATCH` (32) events per service. If a service fills its batch the pump sends itself another `.Pump` so a flood cannot starve input or block one turn.
+
+**Owners and lateness.** `Background` records six in-flight requests for the shell owner at startup, and each feature reports how many requests it submitted (`Outcome.requests`); the shell adds them to the in-flight table under the owner the feature was given. Every drained event removes one entry. Navigating cancels the old owner at every service, removes its entries (`Background.forget`) and allocates a fresh owner before telling the routed pages they were entered. `poll_services` forwards a catalog answer to the collection page only when its owner is the current page owner, updates the sidebar when it is the shell owner, and drops anything else. That drop is what makes a late answer harmless.
+
+A feature never touches `Background` or the services' queues. It calls a service, returns `Outcome.requested(n)`, and the shell does the bookkeeping. Feature messages carry data or simple intents; service answers are converted to feature messages in `poll_services`.
+
+## The desktop app
+
+`apps/desktop` is one package with one application message type:
+
+- `main.blood` checks for `--demo`, prints `text.need_demo()` and returns 1 otherwise, then provides `ui.WindowHost` and `music.memory.Demo` around `shell.launch()`.
+- `text.blood` holds every user-facing sentence in English. Views read from it. `problem_line(Problem)` is the one mapping from failures to sentences.
+- `shell/message.blood` declares `desktop.Msg` (one variant per feature) and `ShellMsg` (navigation, pump, resize, palette, quit).
+- `shell/nav.blood` holds `Route` and `Nav`: current route, page owner, and back and forward stacks capped at `MAX_HISTORY` (64).
+- `shell/app.blood` holds `App`, one field per feature, `App.new()` with the six startup requests, `update` with one arm per feature, `draw` with one call per feature, and `launch`.
+- `shell/sidebar.blood`, `shell/page.blood`, `shell/layout.blood`, `shell/textfit.blood` draw the sidebar, the shared empty state, the layout arithmetic and single-line text cutting measured with `v.measure_text`.
+
+### Feature folders
+
+Every feature has the same surface, and the shell already wires it:
+
+```blood
+pub struct State { ... }        // State.new() builds it
+pub enum Msg { ... }
+pub fn draw(state: State, pal: design.Palette, screen: shell.Screen, mut v: ui.View<desktop.Msg>)
+pub fn on(mut state: State, move msg: Msg, ctx: shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> shell.Outcome
+```
+
+- Routed pages (`home`, `library`, `collection`, `artist`, `search`, `setup`, `settings`) receive `Msg.Page(PageMsg)` with `Entered { owner, route }`, `Left` and `Resized`. A page ignores the routes that are not its own.
+- Chrome features (`player`, `queue`, `palette`) are drawn by the shell's own calls (`player.draw_bar`, `queue.draw_panel`, `palette.draw`) and get the long-lived shell owner in `Ctx.owner`.
+- `Ctx` carries the request owner and window size. `Screen` carries window size for drawing. Palettes are passed as a read borrow.
+- Drawing reads state only. Anything that starts work runs in `on` and returns the number of requests in `Outcome`.
+- A feature reaches other features only through `desktop.Msg`. The player bar's Queue button sends `Msg.Queue(queue.Msg.Toggle)`; the shell routes it.
+
+Today the routed empty states draw `draw_empty_page`. `home`, `library`, `artist`, `search`, `settings`, `setup`, `palette` and `queue` keep only the state they will need. The player bar shows the demo song and sends play, pause, previous and next commands with an optimistic status change.
+
+### The demo playlist page
+
+`collection` is the one filled page, and the one the owner checkpoint exercises:
+
+- The sidebar loads `Catalog.playlists(shell_owner, 50)` at startup, so in demo mode it lists the 40 demo playlists. Clicking one sends `ShellMsg.Go(Route.Playlist { uri })`.
+- `Nav.go` changes the route. `enter_route` retires the old owner, allocates a new one, and sends every routed page `PageMsg.Entered`. `collection` opens the playlist with `Catalog.playlist` and the first `playlist_tracks` page (`PAGE_SIZE = 200`).
+- `VList` is built for the playlist's full `total` rows at `SONG_ROW_NO_ART_H` (36 pt) each, with extra rows above and below the viewport (`LIST_OVERSCAN = 96` pt). `v.list` realizes only `at.first..at.end`.
+- The list attaches `v.on_input_masked(InputMask.of(.Wheel), ...)`. A wheel event sends `Msg.Scrolled(dy)`, `on` calls `VList.scroll_by(dy)`, reads `shown().end` into `need_end`, and asks for the next page when the visible end is within `LOAD_AHEAD_ROWS` (80) of the loaded songs. Rows whose page has not arrived draw empty 36 pt rows.
+- A window resize sends `PageMsg.Resized`. `collection` rebuilds `VList` from `collection_list_h(window_h)` and restores the offset, so the scroll position survives and the end of the list stays reachable.
+- Rows draw the index in the numbers font, a truncated title, a truncated artist and the duration right-aligned. Titles and artists are cut on a character boundary with an ellipsis by `fit_text` only when longer than 28 bytes, which keeps the common row free of measuring.
+
+The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playlist from the sidebar, sends wheel input over the list, checks that pages load ahead, and checks that the realized node count stays under 600 for 10,000 rows.
+
+## Design tokens
+
+`packages/design/tokens.blood` is the only place colours, type sizes, weights, spacing, radii and layout sizes are written down.
+
+- `Palette` has the thirteen colour roles from the design: `backdrop`, `panel`, `raised`, `raised_strong`, `text`, `text_muted`, `text_faint`, `border`, `border_strong`, `hover`, `accent`, `accent_text`, `focus`. `dark()` and `light()` hold the exact values. `resolve(ThemeMode, windows_is_dark)` picks one, and `is_dark` does the same for the window chrome.
+- `on_accent()` is white for text on the accent red.
+- Type sizes are 12, 13, 14, 16, 20 and 28. Weights are 440, 530 and 670. `font_numbers` is the one token that names the font for times and durations. Nothing else names OpenMono. `numbers_font()` uses the toolkit's monospace face until the files behind the token are bundled.
+- Spacing is a 4 px scale (`SPACE_1` to `SPACE_12`, `space(steps)`). Radii are 4, 6, 8 and 12. Layout sizes are sidebar 240, sidebar item 32, panel margin 8, page edge 20, page header 52, song row 48 with artwork and 36 without, player bar 72, smallest window 880 x 560 and the queue breakpoint 1040. `focus_ring(palette, radius)` is the 2 px keyboard focus ring in the palette's focus colour.
+- The shell waits for the dark/light switch to come from `Preferences.theme`. A `SettingsEvent` changes the theme on the next frame because `draw` resolves the palette each frame.
+
+## Tests
+
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The eight tests cover only failures that would hurt:
+
+| Test | Protects |
+|---|---|
+| URI parsing | A malformed URI must never reach a service or be built from bad parts |
+| Product identity and demo library | 40 playlists, 10,000 songs, empty and unavailable playlists, accents, missing artwork, unplayable songs, every reference valid |
+| Formatting, client ID, Problem mapping, page windows | Text and numbers the interface shows, status mapping and paging bounds |
+| Playback position | Extrapolation from the last sync, pause and unknown sync time |
+| Catalog paging and closed pages | The last page of 10,000, dropped answers after `cancel(owner)`, answers for another owner |
+| Catalog edits and search | Owned playlists only, unavailable playlist contents, accent-folded search capped at 10 |
+| In-memory services round trip | Account states, player commands, sanitized preferences, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
+| Demo playlist headless | Sidebar to playlist, wheel scrolling, pages ahead of the scroll, realized node count bounded |

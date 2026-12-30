@@ -1,5 +1,5 @@
 /// windows_host: native Windows services behind the host contracts in music. It is the only
-/// package that declares C sources; this work item has none yet.
+/// package that may declare C sources; there are none yet.
 Package {
     name: "windows_host"
     caps: []
