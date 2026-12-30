@@ -16,6 +16,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         let taken = provide { windows_host.NativeSys } { windows_host.send_command(id) }
         if taken { return 0u8 }
     }
+    provide { windows_host.NativeSys } { windows_host.prewarm() }
     let (demo, options) = app_flags()
     if options.timings {
         desktop.shell.print_timing("args", desktop.shell.elapsed_ms(started_ns, std.perf.now_ns()))
