@@ -307,17 +307,17 @@ pub fn setup_intro_need_app() -> str { "The Spotify app on a phone or computer o
 pub fn setup_intro_continue() -> str { "Get started" }
 
 pub fn setup_account_title() -> str { "Connect your account" }
-pub fn setup_account_intro() -> str { "Bloodify signs in with your own free Spotify app registration. It takes about a minute." }
-pub fn setup_account_dashboard_step() -> str { "1. Open the Spotify developer dashboard and create an app." }
+pub fn setup_account_intro() -> str { "Bloodify signs in through a free Spotify app that you create once." }
+pub fn setup_account_dashboard_step() -> str { "1. Create an app in the Spotify dashboard." }
 pub fn setup_account_open_dashboard() -> str { "Open dashboard" }
-pub fn setup_account_redirect_step() -> str { "2. Add this exact redirect address to the app's settings:" }
+pub fn setup_account_redirect_step() -> str { "2. Add this address to the app's Redirect URIs:" }
 pub fn setup_account_copy() -> str { "Copy address" }
-pub fn setup_account_copied() -> str { "Copied to the clipboard." }
+pub fn setup_account_copied() -> str { "Copied" }
 pub fn setup_account_copy_failed() -> str { "The address could not be copied. Select it and copy it yourself." }
-pub fn setup_account_redirect_hint() -> str { "If Spotify says the redirect address is missing or invalid, add it under Redirect URIs in your app's settings." }
-pub fn setup_account_client_step() -> str { "3. Copy the client ID from the dashboard and paste it here:" }
+pub fn setup_account_client_step() -> str { "3. Copy the app's client ID and paste it here:" }
 pub fn setup_account_client_label() -> str { "Spotify client ID" }
-pub fn setup_account_client_hint() -> str { "32 hexadecimal characters (0-9, a-f). Spaces around it are ignored." }
+pub fn setup_account_client_hint() -> str { "It has 32 characters: numbers and the letters a to f." }
+pub fn setup_account_client_ready() -> str { "Client ID looks right. Sign in opens Spotify in your browser." }
 pub fn setup_account_shared_link() -> str { "Someone shared a client ID with me" }
 pub fn setup_account_sign_in() -> str { "Sign in with Spotify" }
 pub fn setup_account_shared_title() -> str { "Use a shared client ID" }
@@ -332,7 +332,6 @@ pub fn setup_account_reopen() -> str { "Open the sign-in page again" }
 pub fn setup_account_cancel() -> str { "Cancel sign-in" }
 pub fn setup_account_cancelled() -> str { "Sign-in was cancelled. Press Sign in with Spotify to try again." }
 pub fn setup_account_expired() -> str { "Your session expired. Sign in again to continue." }
-pub fn setup_account_change_client() -> str { "Use a different client ID" }
 pub fn setup_account_open_failed() -> str { "The browser could not be opened. Press the button again, or open the address in your browser yourself." }
 pub fn setup_account_not_allowed_shared() -> str { "This Spotify account is not on the app's allow list. Ask the person who shared the app to add your account, or use your own registration." }
 pub fn setup_account_not_allowed_own() -> str { "This Spotify account is not on the app's allow list. Sign in with the account that owns the app, add this account in the dashboard, or use your own registration." }
@@ -354,7 +353,9 @@ pub fn setup_player_download() -> str { "Download Soloist" }
 pub fn setup_player_starting() -> str { "Starting Soloist…" }
 pub fn setup_player_starting_body() -> str { "This takes a moment." }
 pub fn setup_player_key_title() -> str { "Add your Soloist API key" }
-pub fn setup_player_key_body() -> str { "Soloist needs your own free API key. Open the key page, create a key and copy it." }
+pub fn setup_player_key_body() -> str { "Soloist is installed. It needs your own free API key, which is different from the client ID." }
+pub fn setup_player_key_step_create() -> str { "1. Create a key on Spotify's key page." }
+pub fn setup_player_key_step_paste() -> str { "2. Copy the key and paste it here:" }
 pub fn setup_player_open_key_page() -> str { "Open key page" }
 pub fn setup_player_key_label() -> str { "Soloist API key" }
 pub fn setup_player_key_hint() -> str { "Soloist saves the key on this PC. Bloodify does not keep it." }
@@ -364,7 +365,16 @@ pub fn setup_player_premium_note() -> str { "Playback needs Spotify Premium. Wit
 pub fn setup_player_expired_title() -> str { "Soloist needs an update" }
 pub fn setup_player_expired_body() -> str { "This Soloist build is past its 90-day limit. Download the current build to keep playing." }
 pub fn setup_player_update() -> str { "Download update" }
-pub fn setup_player_failed_title() -> str { "Soloist could not be set up" }
+pub fn setup_player_install_failed_title() -> str { "Soloist could not be installed" }
+pub fn setup_player_install_failed_body(p: music.Problem) -> str {
+    match p {
+        .Offline { .. } => offline_sentence()
+        .RateLimited { .. } => rate_limited_sentence()
+        _ => "Your account is connected and you do not need a key yet. Try again to download Soloist."
+    }
+}
+pub fn setup_player_failed_detail(detail: str) -> str { "Details: ${detail}" }
+pub fn setup_player_failed_title() -> str { "Soloist could not start" }
 pub fn setup_player_failed_body(p: music.Problem) -> str {
     match p {
         .Offline { .. } => offline_sentence()
@@ -372,21 +382,25 @@ pub fn setup_player_failed_body(p: music.Problem) -> str {
         .NotAllowed { .. } => "Spotify refused the request. Check that your account has Premium, then try again."
         .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
         .NotFound { .. } => "Soloist is not installed. Try again to download it."
-        .Unexpected { .. } => "Soloist stopped before it was ready or rejected the key. Check your API key on the key page, then try again."
+        .Unexpected { .. } => "Soloist stopped before it was ready. Try again. If it keeps failing, paste your API key again below."
     }
 }
 
-pub fn setup_pairing_title() -> str { "Choose this device" }
-pub fn setup_pairing_body() -> str { "Open the Spotify app on a phone or computer on the same network as this PC." }
-pub fn setup_pairing_device_label() -> str { "Pick this device in Spotify:" }
-pub fn setup_pairing_step_open() -> str { "1. Open the Spotify app." }
-pub fn setup_pairing_step_connect() -> str { "2. Choose Connect to a device." }
-pub fn setup_pairing_step_pick(name: str) -> str { "3. Pick ${name}." }
-pub fn setup_pairing_auto() -> str { "This step finishes by itself once you pick the device." }
-pub fn setup_pairing_help_button() -> str { "I don't see it" }
-pub fn setup_pairing_help_title() -> str { "The device is not in the list?" }
-pub fn setup_pairing_help_body() -> str { "Make sure this PC and the device running Spotify are on the same network. Close and reopen the Spotify app, then try again." }
-pub fn setup_pairing_retry() -> str { "Try again" }
+pub fn setup_pairing_title() -> str { "Connect the player" }
+pub fn setup_pairing_why() -> str { "Spotify asks you to approve a new player once, from its own app. Three clicks and you never do it again." }
+pub fn setup_pairing_pc_open() -> str { "1. Open Spotify on this PC and sign in." }
+pub fn setup_pairing_open_spotify() -> str { "Open Spotify" }
+pub fn setup_pairing_pc_devices() -> str { "2. Click this icon, at the bottom right next to the volume." }
+pub fn setup_pairing_phone_open() -> str { "1. Open Spotify on your phone, on this PC's Wi-Fi, and play any song." }
+pub fn setup_pairing_phone_devices() -> str { "2. Tap this icon, at the bottom of the song." }
+pub fn setup_pairing_step_pick(name: str) -> str { "3. Choose ${name} in the list." }
+pub fn setup_pairing_waiting() -> str { "Waiting for you to choose it. This screen moves on by itself." }
+pub fn setup_pairing_phone_note() -> str { "Not in the list? Phones cannot always see this PC. Use Spotify on this PC instead." }
+pub fn setup_pairing_use_phone() -> str { "Use my phone instead" }
+pub fn setup_pairing_use_pc() -> str { "Use this PC instead" }
+pub fn setup_pairing_no_spotify() -> str { "Spotify is not installed on this PC. Install it, or use your phone." }
+pub fn setup_pairing_get_spotify() -> str { "Get Spotify" }
+pub fn setup_pairing_open_failed() -> str { "Spotify could not be opened. Open it yourself from the Start menu." }
 pub fn setup_pairing_not_now() -> str { "Not now" }
 pub fn setup_pairing_not_now_hint() -> str { "You can finish this later from Set Up Playback in the sidebar." }
 

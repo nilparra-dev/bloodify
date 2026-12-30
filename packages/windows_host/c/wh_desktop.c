@@ -490,6 +490,19 @@ uint32_t wh_desktop_open_url(const uint8_t *url, uint64_t len) {
     return ((INT_PTR)rc > 32) ? 0u : 1u;
 }
 
+/// Opens the installed Spotify app through its `spotify:` link type. Returns 0 on success, 1 when
+/// no app registered it and 2 when it could not start. The registry is read first because Windows
+/// offers to search its store for an unknown link type instead of failing.
+uint32_t wh_desktop_open_spotify(void) {
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, L"spotify", 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return 1u;
+    LSTATUS found = RegQueryValueExW(key, L"URL Protocol", NULL, NULL, NULL, NULL);
+    (void)RegCloseKey(key);
+    if (found != ERROR_SUCCESS) return 1u;
+    HINSTANCE rc = ShellExecuteW(NULL, L"open", L"spotify:", NULL, NULL, SW_SHOWNORMAL);
+    return ((INT_PTR)rc > 32) ? 0u : 2u;
+}
+
 /// Copies plain Unicode text to the clipboard. Returns 0 on success, 1 for invalid input, 2 when
 /// the clipboard could not be opened or filled.
 uint32_t wh_desktop_set_clipboard(const uint8_t *text, uint64_t len) {

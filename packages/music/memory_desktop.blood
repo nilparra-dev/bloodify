@@ -28,6 +28,8 @@ pub layer Desktop.Memory: music.Desktop {
         .Ok(())
     }
 
+    fn open_spotify() -> Result<(), music.Problem> { .Ok(()) }
+
     fn set_clipboard(text: str) -> Result<(), music.Problem> {
         state.with { mut d => d.last_clipboard = text.clone() }
         .Ok(())

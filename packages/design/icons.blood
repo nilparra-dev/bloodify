@@ -42,6 +42,7 @@ pub enum Icon {
     Power
     Tray
     Key
+    Devices
 }
 
 /// Size, colour and optional accessible label of one icon. An empty `label` makes the icon
@@ -166,6 +167,14 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
         .Copy => {
             poly(mut c, s, st, [pt(s, 4.0, 9.0), pt(s, 4.0, 4.0), pt(s, 14.0, 4.0), pt(s, 14.0, 8.0)])
             poly(mut c, s, st, [pt(s, 8.0, 8.5), pt(s, 19.0, 8.5), pt(s, 19.0, 20.0), pt(s, 8.0, 20.0), pt(s, 8.0, 8.5)])
+        }
+        .Devices => {
+            // A screen behind a speaker, the picture Spotify uses for its device list.
+            poly(mut c, s, st, [pt(s, 9.5, 17.0), pt(s, 2.5, 17.0), pt(s, 2.5, 4.0), pt(s, 19.0, 4.0), pt(s, 19.0, 6.0)])
+            seg(mut c, s, st, 6.0, 20.5, 9.5, 20.5)
+            poly(mut c, s, st, [pt(s, 13.0, 9.0), pt(s, 21.5, 9.0), pt(s, 21.5, 20.5), pt(s, 13.0, 20.5), pt(s, 13.0, 9.0)])
+            ring(mut c, s, st, 17.25, 16.0, 1.9)
+            seg(mut c, s, st, 17.2, 12.0, 17.3, 12.0)
         }
         .Clock => {
             ring(mut c, s, st, 12.0, 12.0, 8.8)

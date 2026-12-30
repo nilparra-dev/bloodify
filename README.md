@@ -22,7 +22,7 @@ build\Bloodify.exe --demo
   - A Spotify Premium account. Free accounts cannot play through Soloist.
   - Your own Spotify developer app client ID from a Personal app. Register the redirect address `http://127.0.0.1:8989/callback`.
   - Your own Soloist API key from <https://developer.spotify.com/dashboard/soloist>.
-  - The Spotify app on a phone or computer on the same network as this PC, to pair this device.
+  - The Spotify app on this PC, to approve the player once. A phone on the same network also works on most PCs.
   - A web browser for Spotify sign-in and the Spotify developer dashboard.
 - `--demo` needs none of the live items above.
 
@@ -48,11 +48,11 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 
 1. **Before you start.** The guide lists what you need: Spotify Premium, a browser, and the Spotify app on the same network as this PC. Select **Get started**.
 2. **Connect your account.**
-   - **Create my own registration.** Open the Spotify developer dashboard with the button, create an app, and add the exact redirect address `http://127.0.0.1:8989/callback`. The page has a copy button for the address. Copy the client ID from the dashboard, paste it into the guide (32 hexadecimal characters), and select **Sign in with Spotify**. Your browser opens Spotify's authorize page. Approve access there and the guide finishes the step by itself.
+   - **Create my own registration.** Open the Spotify developer dashboard with the button, create an app, and add the exact redirect address `http://127.0.0.1:8989/callback`. The page has a copy button for the address. Copy the client ID from the dashboard and paste it into the guide (32 hexadecimal characters). Nothing opens until you select **Sign in with Spotify**. Then your browser opens Spotify's authorize page. Approve access there and the guide finishes the step by itself.
    - **Someone shared a client ID with me.** Use this when the app's owner added your Spotify account to their Personal app and sent you the client ID. Paste the client ID, sign in with your own Spotify account, and continue.
    - If the redirect address is missing from your app, Spotify rejects sign-in. The guide explains what to fix and lets you try again.
-3. **Turn on playback.** Soloist is Spotify's player without a window, and Bloodify downloads the official Windows build from Spotify on your PC. Open the key page, create a Soloist API key, and paste it into the guide. Bloodify passes the key to Soloist on standard input and does not keep it. If the download cannot continue, the guide says what failed and offers a retry. Download progress is indeterminate.
-4. **Choose this device.** Open the Spotify app on a phone or computer on the same network, choose **Connect to a device**, and pick **Bloodify**. The guide notices the pairing and moves on. You can select **Not now** and finish later from **Set Up Playback**.
+3. **Turn on playback.** Soloist is Spotify's player without a window, and Bloodify downloads the official Windows build from Spotify on your PC. Open the key page, create a Soloist API key, and paste it into the guide. Bloodify passes the key to Soloist on standard input and does not keep it. If the download or install fails, the guide says why and offers a retry. If Soloist does not start, you can try again or paste a different key. Download progress is indeterminate.
+4. **Connect the player.** Spotify asks you to approve a new player once, from its own app. Select **Open Spotify**, click the devices icon at the bottom right of Spotify, next to the volume, and choose **Bloodify**. The guide notices and moves on. **Use my phone instead** shows the steps for a phone on the same Wi-Fi. You can select **Not now** and finish later from **Set Up Playback**.
 5. When the step saves, the app opens your library. If your session expires or playback needs attention later, the app sends you back to the step that needs action.
 
 ## Using it
@@ -78,6 +78,7 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - Not supported: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
 - Spotify shares only the next 10 queue items.
 - Liked songs are kept in memory only and are not saved in the library cache.
+- Soloist announces at most eight network addresses. On a PC with many network adapters, such as those of VPNs and virtual machines, the Wi-Fi address can be left out, and then phones do not list Bloodify. Approving it from Spotify on the same PC still works.
 - Soloist install progress is indeterminate because the download does not report a total size.
 - The installer is unsigned, so Windows SmartScreen may warn you. There is no code-signing certificate yet.
 - GitHub Actions CI and release workflows are configured but blocked on this account until billing is fixed.
@@ -104,7 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `build\Bloodify.exe --timings` (with or without `--demo`) prints `timings:` lines for startup steps, slow frames and frame summaries. A normal run prints none.
 
-Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 107 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
+Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 110 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 
 Repository layout:
 

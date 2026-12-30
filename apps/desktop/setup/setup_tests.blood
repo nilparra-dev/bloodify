@@ -158,10 +158,13 @@ test "progress is saved at each step and finishing opens the library after the s
         let _ = pump(mut state, owner, mut sent)
         assert state.step is .Account
 
-        // Surrounding spaces are trimmed before validation and saving; a valid paste starts
-        // sign-in at once: one Settings.save and one Account.sign_in.
+        // A valid paste waits for the button, because sign-in opens the browser. Surrounding
+        // spaces are trimmed before saving: one Settings.save and one Account.sign_in.
         let typed = "  0123456789abcdefABCDEF0123456789  "
         let requests = deliver(mut state, owner, desktop.setup.Msg.ClientIdChanged(typed), mut sent)
+        assert requests == 0u64
+        assert !state.signing_pending
+        let requests = deliver(mut state, owner, desktop.setup.Msg.SubmitClientId, mut sent)
         assert requests == 2u64
         assert state.signing_pending
         assert state.prefs.client_id == "0123456789abcdefABCDEF0123456789"
@@ -197,7 +200,8 @@ test "needs pairing shows the device and moves on by itself when pairing succeed
         let sent: Vec<desktop.Msg> = []
 
         let requests = deliver(mut state, owner, player_answer(music.PlayerEvent.Setup { setup: music.PlayerSetup.NeedsPairing { device_name: "Kitchen" } }), mut sent)
-        assert requests == 2u64
+        // Only the save: Soloist refuses every command until the device is approved.
+        assert requests == 1u64
         assert state.step is .Pairing
         assert state.prefs.setup_step is .Pairing
         assert state.player is .NeedsPairing { device_name } && device_name == "Kitchen"
@@ -244,6 +248,76 @@ test "player failures and expired builds retry and lead back to the library" {
         assert expired.step is .Done
         assert has_go(sent2, desktop.shell.Route.Library)
     }
+}
+
+test "a failed install asks for no key and a failed start takes a new one" {
+    provide { music.memory.Demo } {
+        // The archive layer refuses a larger limit before reading the file, which fails every install.
+        assert soloist.MAX_SOLOIST_BYTES <= windows_host.ARCHIVE_ENTRY_MAX_BYTES
+
+        let failure = music.PlayerSetup.Failed { problem: .Unexpected { detail: "archive is malformed" } }
+        let owner = music.new_owner()
+        let sent: Vec<desktop.Msg> = []
+        let install = scripted(owner, .Player, music.PlayerSetup.Downloading { received_bytes: 0u64, total_bytes: 0u64 })
+        let _ = deliver(mut install, owner, player_answer(music.PlayerEvent.Setup { setup: failure.clone() }), mut sent)
+        assert install.install_failed
+        install.key_input = "a-key"
+        assert deliver(mut install, owner, desktop.setup.Msg.SubmitKey, mut sent) == 0u64
+
+        // Soloist saves any key and rejects a wrong one only when it starts.
+        let start = scripted(owner, .Player, music.PlayerSetup.Starting)
+        let _ = deliver(mut start, owner, player_answer(music.PlayerEvent.Setup { setup: failure }), mut sent)
+        assert !start.install_failed
+        start.key_input = "a-key"
+        assert deliver(mut start, owner, desktop.setup.Msg.SubmitKey, mut sent) == 1u64
+        assert start.player is .Starting
+    }
+}
+
+/// Lowest edge of a step's card in the page area of the shortest window drawn without scrolling,
+/// measured with text a little larger than Inter so the result errs on the tall side.
+priv fn overflow(state: desktop.setup.State, card: str) -> f32 {
+    let win_h = desktop.setup.STATIC_MIN_H
+    let page_h = win_h - design.TITLEBAR_H - design.PLAYER_BAR_H - design.BORDER_W * 2.0
+    let pal = design.dark()
+    let screen = desktop.shell.Screen { win_w: design.WINDOW_MIN_W, win_h }
+    let scene = ui.Scene.open<desktop.Msg>(256u64, 640.0, page_h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText { advance: 7.5, line: 18.0 }, { s, mut v => desktop.setup.draw(s, pal, screen, mut v) })
+    let id = ui.key("setup").child("setup_scroll").child("setup_center").child("setup_column").child(card)
+    let .Some(rect) = scene.rect_of(id) else { return 10_000.0 }
+    rect.y + rect.h - page_h
+}
+
+test "every step fits the window without scrolling" {
+    let owner = music.new_owner()
+    let intro = scripted(owner, .Intro, music.PlayerSetup.NotInstalled)
+    assert overflow(intro, "intro_card") <= 0.0
+
+    let account = scripted(owner, .Account, music.PlayerSetup.NotInstalled)
+    account.session = music.Session.SignedOut
+    account.clipboard_error = true
+    account.account_notice = .Some(.Problem { problem: .NotAllowed { detail: "" } })
+    assert overflow(account, "account_card") <= 0.0
+    account.account_notice = .Some(.Format)
+    assert overflow(account, "account_card") <= 0.0
+
+    let problem = music.Problem.Unexpected { detail: "the downloaded Soloist executable does not have a valid Spotify signature" }
+    let key = scripted(owner, .Player, music.PlayerSetup.NeedsKey)
+    key.key_missing = true
+    key.player_notice = .Some(problem.clone())
+    assert overflow(key, "player_card") <= 0.0
+    let start = scripted(owner, .Player, music.PlayerSetup.Failed { problem: problem.clone() })
+    start.key_missing = true
+    assert overflow(start, "player_card") <= 0.0
+
+    let pairing = scripted(owner, .Pairing, music.PlayerSetup.NeedsPairing { device_name: "Bloodify" })
+    pairing.player_notice = .Some(problem)
+    assert overflow(pairing, "pairing_card") <= 0.0
+    pairing.spotify_problem = .Some(.NotFound { detail: "" })
+    assert overflow(pairing, "pairing_card") <= 0.0
+    pairing.pairing_phone = true
+    assert overflow(pairing, "pairing_card") <= 0.0
 }
 
 priv fn scene_draw(s: desktop.setup.State, mut v: ui.View<desktop.Msg>) {
@@ -370,7 +444,7 @@ test "ready demo setup stays on the done view and every step draws" {
         draws(scripted(d1, .Player, music.PlayerSetup.BuildExpired))
 
         let pairing = scripted(d1, .Pairing, music.PlayerSetup.NeedsPairing { device_name: "Kitchen" })
-        pairing.pairing_help = true
+        pairing.pairing_phone = true
         draws(pairing)
 
         let done = scripted(d1, .Done, music.PlayerSetup.Ready)

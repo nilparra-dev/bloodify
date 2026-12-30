@@ -56,7 +56,7 @@ design.install_fonts(mut runner, base_dir)
 
 `design.icon` draws an outline icon with `ui.canvas` strokes and triangles on a 24-unit grid. The Windows host has no outline symbol face (`v.icon` only handles files, emoji and pass-through glyphs there), so the set is drawn as vectors and stays identical in both themes.
 
-32 icons are available: `Play`, `Pause`, `Next`, `Previous`, `Shuffle`, `Repeat`, `RepeatOne`, `Volume`, `Muted`, `Queue`, `Heart`, `HeartFilled`, `Playlist`, `Album`, `Artist`, `Search`, `Settings`, `Home`, `Library`, `Plus`, `Close`, `Check`, `ChevronLeft`, `ChevronRight`, `ChevronDown`, `More`, `Copy`, `Clock`, `Download`, `User`, `Warning` and `Music`.
+37 icons are available: `Play`, `Pause`, `Next`, `Previous`, `Shuffle`, `Repeat`, `RepeatOne`, `Volume`, `Muted`, `Queue`, `Heart`, `HeartFilled`, `Playlist`, `Album`, `Artist`, `Search`, `Settings`, `Home`, `Library`, `Plus`, `Close`, `Check`, `ChevronLeft`, `ChevronRight`, `ChevronDown`, `More`, `Copy`, `Clock`, `Download`, `User`, `Warning`, `Music`, `Theme`, `Power`, `Tray`, `Key` and `Devices`.
 
 ```blood
 // Decorative: skipped by screen readers
