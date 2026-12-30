@@ -166,6 +166,35 @@ void wh_proc_shutdown(void) {
     ReleaseSRWLockExclusive(&g_proc_lock);
 }
 
+/// Hands back to Windows the pages that the running child processes are not using. Each job holds a
+/// child and everything it started.
+void wh_proc_release_memory(void) {
+    HANDLE jobs[WH_PROC_MAX];
+    size_t count = 0u;
+    AcquireSRWLockExclusive(&g_proc_lock);
+    for (size_t i = 0u; i < WH_PROC_MAX; i++) {
+        HANDLE copy = NULL;
+        if (g_procs[i].used && g_procs[i].started && g_procs[i].job != NULL &&
+            DuplicateHandle(GetCurrentProcess(), g_procs[i].job, GetCurrentProcess(), &copy, 0u, FALSE, DUPLICATE_SAME_ACCESS)) {
+            jobs[count++] = copy;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_proc_lock);
+    for (size_t i = 0u; i < count; i++) {
+        struct { JOBOBJECT_BASIC_PROCESS_ID_LIST list; ULONG_PTR more[15]; } ids;
+        memset(&ids, 0, sizeof(ids));
+        if (QueryInformationJobObject(jobs[i], JobObjectBasicProcessIdList, &ids, (DWORD)sizeof(ids), NULL)) {
+            for (DWORD k = 0u; k < ids.list.NumberOfProcessIdsInList && k < 16u; k++) {
+                HANDLE child = OpenProcess(PROCESS_SET_QUOTA, FALSE, (DWORD)ids.list.ProcessIdList[k]);
+                if (child == NULL) continue;
+                (void)SetProcessWorkingSetSize(child, (SIZE_T)-1, (SIZE_T)-1);
+                (void)CloseHandle(child);
+            }
+        }
+        (void)CloseHandle(jobs[i]);
+    }
+}
+
 /// Allocates a record for a new process. Returns its id, or 0 when the table is full or shutting
 /// down.
 uint64_t wh_proc_create(void) {

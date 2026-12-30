@@ -242,7 +242,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Blood packages
 
-`packages/storage` depends on the Blood `image` package and `packages/windows_host` depends on the Blood `zip` package. `packages/design` and `apps/desktop` use the Blood `ui`, `ui.app` and `ui.tokens` packages. All come from Blood 0.0.26 (<https://github.com/anomalyco/blood>) under the MIT licence below.
+`packages/storage` depends on the Blood `image` package and `packages/windows_host` depends on the Blood `zip` package. `vendor/` holds changed copies of the Blood `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan` and `ui.tokens` packages, which `packages/design` and `apps/desktop` use. All come from Blood 0.0.26 (<https://github.com/anomalyco/blood>) under the MIT licence below.
 
 ```text
 MIT License
