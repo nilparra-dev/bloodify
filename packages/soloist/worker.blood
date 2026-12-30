@@ -459,8 +459,7 @@ priv fn install_fail(
 priv fn parse_retry_after_ms(resp: music.HttpResponse) -> u64 {
     for h in resp.headers {
         if std.text.eq_ignore_ascii_case(h.name, "retry-after") {
-            let secs: u64 = std.num.parse_u64(h.value.trim()) ?? 0u64
-            return secs * 1000u64
+            return soloist.rules.retry_after_ms_from_seconds(h.value)
         }
     }
     0u64

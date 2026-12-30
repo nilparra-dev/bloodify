@@ -163,6 +163,14 @@ pub fn restart_delay_ms(attempt: u32) -> Option<u64> {
     .Some(if delay > RESTART_MAX_MS { RESTART_MAX_MS } else { delay })
 }
 
+/// Parses a `Retry-After` delay-seconds value into milliseconds, saturating at `u64.MAX` so a
+/// huge header cannot overflow the multiply. Unreadable values wait nothing.
+pub fn retry_after_ms_from_seconds(text: str) -> u64 {
+    let secs: u64 = std.num.parse_u64(text.trim()) ?? 0u64
+    if secs > std.u64.MAX / 1000u64 { return std.u64.MAX }
+    secs * 1000u64
+}
+
 /// Trims surrounding whitespace and accepts only what Soloist's `setup-api-key` accepts: 1 to
 /// 4096 printable ASCII characters with no spaces.
 pub fn clean_key(key: str) -> Option<str> {
