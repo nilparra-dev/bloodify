@@ -83,8 +83,9 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
 It leaves `settings.json`, `settings.json.bad`, `bloodify.log`, Soloist's folders and Windows
 Credential Manager entries alone. The desktop calls it after `Account.sign_out` answers
 `SignedOut` (or before switching accounts). Because the live `ArtworkStore` also holds decoded
-artwork in memory, the same sign-out path should send `ArtworkStore.clear_cache` for the shell
-owner to drop the in-memory copy and let the worker delete its files through the service.
+artwork in memory, the same sign-out path also sends `ArtworkStore.clear_cache` and
+`LibraryCache.clear` so the in-memory copies are dropped and the worker deletes cached files
+through the service.
 
 ## Diagnostic log
 

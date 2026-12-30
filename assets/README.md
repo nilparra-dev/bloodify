@@ -5,7 +5,7 @@ The Bloodify mark is a near-white geometric "B" (`#fafafa`) on a Blood red (`#dc
 | File | Use |
 |---|---|
 | `app.ico` | Source Windows icon with 16, 24, 32, 48, 64, 128 and 256 px entries; copied to `apps/desktop/app.ico` for the executable and used by the installer |
-| `app-icon.png` | 256 px PNG for docs and the website |
+| `app-icon.png` | 256 px PNG for docs |
 | `make-icon.ps1` | Draws both files with `System.Drawing` on Windows PowerShell 5.1 |
 
 Change the mark in `make-icon.ps1`, then regenerate both files from the repository root:

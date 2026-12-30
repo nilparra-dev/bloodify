@@ -64,8 +64,11 @@ and loopback HTTP.
   Targets are 1..512 UTF-8 bytes, secrets at most 2560 bytes. A missing read is `Ok(None)`, a
   missing delete succeeds, and other failures become `Problem.Unexpected` with the Win32 error
   code only.
-- **Hashing.** SHA-256 with `BCryptHash` (SHA-256 provider) and random bytes with
-  `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)`. `random_bytes` is capped at 1 MiB per call.
+- **Hashing.** SHA-256 with `BCryptHash` (SHA-256 provider), random bytes with
+  `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)` and ECDSA P-256 SHA-256 verification with
+  `BCryptVerifySignature` over a 65-byte uncompressed SEC1 public key and a 64-byte raw `r || s`
+  signature. `random_bytes` is capped at 1 MiB per call. Wrong key or signature lengths answer
+  `.Ok(false)`, and provider failures answer `.Err` with the helper result code only.
 - **Processes.** `Processes.start` validates the spec, allocates one of 16 native process
   records and queues a job on a four-worker Blood pool. A worker calls `CreateProcessW` with
   `CREATE_NO_WINDOW` in a kill-on-close job object, using an explicit inherited-handle list and
@@ -126,12 +129,12 @@ and loopback HTTP.
   `poll_events`; the desktop shell should drain `poll_events` in each pump.
 - `show_tray` returns once the menu is accepted and the refresh is queued; `Shell_NotifyIconW`
   failure in a session without a taskbar is not reported as an error.
-- Tray menus use the built-in application icon until the app icon is bundled.
+- Tray menus use the built-in application icon. The installed `app.ico` is used for the executable, shortcuts and uninstall entry, not passed to the tray host.
 - `set_start_with_windows` stores only the quoted executable path; no extra arguments.
 
 ## Tests
 
-`windows_host_tests.blood` contains nine offline tests: SHA-256 vectors and random bytes,
+`windows_host_tests.blood` contains nine offline tests: SHA-256 vectors, random bytes and P-256 signature verification,
 Credential Manager round trip on a throwaway target, archive extraction and refusals from a
 zip built in a temporary directory, process stdout/exit/stdin/failure and stop/kill, loopback
 HTTP responses/headers/truncation/validation, timeout and cancellation, redirects and redirect

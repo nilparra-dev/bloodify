@@ -1,6 +1,6 @@
 # spotify
 
-Live `music.Account` and `music.Catalog` over the Spotify Web API. It handles PKCE sign-in, token refresh, every Web API call in the plan, paging, duplicate joins and cancellation.
+Live `music.Account` and `music.Catalog` over the Spotify Web API. It handles PKCE sign-in, token refresh, every Web API call the app makes, paging, duplicate joins and cancellation.
 
 ## Providing the layers
 
@@ -38,7 +38,7 @@ Calls that must touch `music.Http`, `music.Secrets`, `music.Hashing` or `music.D
 - `Secrets.read`, `Secrets.save`, `Secrets.delete` and `Desktop.open_url` are short synchronous calls. They run in `poll` when the UI pumps.
 - `Account.sign_in` computes the random verifier, state and SHA-256 challenge before queueing the job, because those hashing calls are also non-shareable.
 
-This means the background pump must keep running while a request is outstanding. In particular, keep pumping after `Session.SigningIn { url }` is delivered until the sign-in finishes with `Active` or a `Problem`: the code exchange needs a host call to `Http.send`. With a single request completing at `SigningIn`, the shell's pump timer stops until the next request, so the live sign-in depends on the setup screen or shell keeping work pending. Marking `Http`, `Secrets`, `Hashing` and `Desktop` as `shareable` in `music` would remove this constraint and let the worker call them directly.
+This means the background pump must keep running while a request is outstanding and after `Session.SigningIn { url }` is delivered until sign-in finishes with `Active` or a `Problem`, because the code exchange needs a host call to `Http.send`. The shell's adaptive pump covers both cases: it ticks at 16 ms while requests are tracked, at 50 ms while the visible window is signing in, and at 250 ms while the window is hidden in the tray. Marking `Http`, `Secrets`, `Hashing` and `Desktop` as `shareable` in `music` would remove this constraint and let the worker call them directly.
 
 ## Sign-in
 

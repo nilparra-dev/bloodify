@@ -12,7 +12,7 @@ provide {
     // The live music system layers over windows_host: Http, Processes, Archives, Desktop, Hashing.
     std.sys.Host,
 } {
-    // The app. root caps: .Env, .Stdio, .Clock, .Fs, .Net, .Scheduler
+    // The app root caps: .Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio
 }
 ```
 
@@ -74,7 +74,7 @@ Everything lives under `%LOCALAPPDATA%\Bloodify` (`music.product.DATA_DIR_NAME`)
 
 ## Limits
 
-- **Host calls need `poll`.** Because the `music` system services are not `shareable`, a worker step that needs `Http`, `Processes`, `Archives`, `Desktop` or `Hashing` waits until the app calls `poll`. The shell pumps while any request is in flight, so install, key setup, start and restart progress while their request is pending. After a cancellation removes the last in-flight request, the abort's `HttpCancel` and the setup snapshot it restores wait for the next `poll` call. A background event that arrives while no request is pending (for example a Spotify app change or a crash restart after `setup` was answered) is delivered on the next `poll`.
+- **Host calls need `poll`.** Because the `music` system services are not `shareable`, a worker step that needs `Http`, `Processes`, `Archives`, `Desktop` or `Hashing` waits until the app calls `poll`. The shell pumps while any request is in flight, so install, key setup, start and restart progress while their request is pending. After a cancellation removes the last in-flight request, the abort's `HttpCancel` and the setup snapshot it restores wait for the next `poll` call. In live mode the shell keeps polling at 50 ms while the visible window has a player setup in `Starting`, `NeedsPairing`, `Downloading` or `Ready`, and at 250 ms while hidden to the tray, so background changes and crash restarts advance without a pending request. Other resting states wait for the next request or pump.
 - `Poll` may block for the duration of one `Archives.extract` or `Desktop.verify_authenticode` call during install.
 - A stale `soloist.key.saved` marker after the Soloist data directory is deleted leads to a start failure (`Failed`, exit code 1); submitting the key again replaces it.
 - `shutdown()` stops Soloist when the process id is already recorded. A stop issued in the few milliseconds between process start and that record relies on the Windows job object.
