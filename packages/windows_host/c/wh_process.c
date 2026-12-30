@@ -45,6 +45,7 @@ typedef struct WhProc {
     HANDLE job;
     HANDLE process;
     HANDLE thread; // closed right after resume
+    HANDLE wake;   // auto-reset, set when a stop, kill or shutdown needs the worker thread
     DWORD pid;
     bool started;
     bool piped;
@@ -157,6 +158,7 @@ void wh_proc_shutdown(void) {
         if (!p->used) continue;
         p->shutdown_abort = true;
         p->kill_requested = true;
+        if (p->wake != NULL) (void)SetEvent(p->wake);
         if (p->job != NULL) (void)TerminateJobObject(p->job, 1u);
         else if (p->process != NULL) (void)TerminateProcess(p->process, 1u);
     }
@@ -178,6 +180,8 @@ uint64_t wh_proc_create(void) {
                 if (g_proc_seq == 0u) g_proc_seq = 1u;
                 p->used = true;
                 p->id = g_proc_seq;
+                // Without it the worker thread falls back to short waits.
+                p->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
                 id = p->id;
                 break;
             }
@@ -790,6 +794,7 @@ uint32_t wh_proc_next_event(uint64_t id, uint32_t timeout_ms, uint32_t *kind_out
         proc_handle = p->process;
         job_handle = p->job;
         pid = (DWORD)p->pid;
+        uint64_t stop_deadline = p->stop_requested ? p->stop_deadline : 0u;
         started = p->started;
         exited = p->exited_observed;
         ReleaseSRWLockExclusive(&g_proc_lock);
@@ -852,6 +857,14 @@ uint32_t wh_proc_next_event(uint64_t id, uint32_t timeout_ms, uint32_t *kind_out
 
         if (GetTickCount64() >= deadline) return 0u;
         uint64_t remain = deadline - GetTickCount64();
+        if (started && !exited && proc_handle != NULL && p->wake != NULL &&
+            p->stdout_read == NULL && p->stderr_read == NULL) {
+            // Without pipes to read, Windows says when the process ends or a request arrives.
+            if (stop_deadline > now && stop_deadline - now < remain) remain = stop_deadline - now;
+            HANDLE ends[2] = { proc_handle, p->wake };
+            (void)WaitForMultipleObjects(2u, ends, FALSE, (DWORD)remain);
+            continue;
+        }
         DWORD slice = remain > 20u ? 20u : (DWORD)remain;
         if (slice > 0u) {
             AcquireSRWLockExclusive(&g_proc_lock);
@@ -917,6 +930,7 @@ void wh_proc_stop(uint64_t id) {
     if (p != NULL) {
         p->stop_requested = true;
         if (p->stop_deadline == 0u) p->stop_deadline = GetTickCount64() + WH_PROC_STOP_GRACE_MS;
+        if (p->wake != NULL) (void)SetEvent(p->wake);
         WakeAllConditionVariable(&g_proc_cv);
     }
     ReleaseSRWLockExclusive(&g_proc_lock);
@@ -927,6 +941,7 @@ void wh_proc_kill(uint64_t id) {
     WhProc *p = proc_find_locked(id);
     if (p != NULL) {
         p->kill_requested = true;
+        if (p->wake != NULL) (void)SetEvent(p->wake);
         WakeAllConditionVariable(&g_proc_cv);
     }
     ReleaseSRWLockExclusive(&g_proc_lock);
@@ -935,7 +950,7 @@ void wh_proc_kill(uint64_t id) {
 /// Frees the record and all its handles. Called by the worker thread after the terminal event.
 void wh_proc_release(uint64_t id) {
     HANDLE writer_thread = NULL, stdin_write = NULL, stdout_read = NULL, stderr_read = NULL;
-    HANDLE process = NULL, job = NULL, thread = NULL;
+    HANDLE process = NULL, job = NULL, thread = NULL, wake = NULL;
     uint8_t *stdin_buf = NULL;
     size_t stdin_cap = 0u;
 
@@ -959,6 +974,7 @@ void wh_proc_release(uint64_t id) {
     process = p->process;
     job = p->job;
     thread = p->thread;
+    wake = p->wake;
     stdin_buf = p->stdin_buf;
     stdin_cap = p->stdin_cap;
     p->writer_thread = NULL;
@@ -968,6 +984,7 @@ void wh_proc_release(uint64_t id) {
     p->process = NULL;
     p->job = NULL;
     p->thread = NULL;
+    p->wake = NULL;
     p->stdin_buf = NULL;
     p->stdin_cap = 0u;
     WakeAllConditionVariable(&g_proc_cv);
@@ -984,6 +1001,7 @@ void wh_proc_release(uint64_t id) {
     if (process != NULL) (void)CloseHandle(process);
     if (job != NULL) (void)CloseHandle(job);
     if (thread != NULL) (void)CloseHandle(thread);
+    if (wake != NULL) (void)CloseHandle(wake);
 
     proc_free_events(p);
     if (stdin_buf != NULL) {

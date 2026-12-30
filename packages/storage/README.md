@@ -64,7 +64,7 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
   (`ARTWORK_QUEUE_LIMIT`); requests past those bounds are answered at once with
   `Problem.Unexpected` (`too many requests share this artwork` or `the artwork store is busy`).
 - A cached `.art` file whose recorded width or height passes 4096 pixels is treated as corrupt.
-- The memory cache is LRU with a byte limit `ARTWORK_MEMORY_LIMIT_BYTES` (32 MiB, overridable in
+- The memory cache is LRU with a byte limit `ARTWORK_MEMORY_LIMIT_BYTES` (8 MiB, overridable in
   `ArtworkLimits`). The disk cache is LRU by file modification time, with its limit read from
   `Preferences.cache_limit_mb` in `settings.json` (falling back to `music.ARTWORK_DISK_LIMIT_BYTES`,
   512 MiB, when the file is missing or damaged), or fixed by `ArtworkLimits.disk_bytes`. On every

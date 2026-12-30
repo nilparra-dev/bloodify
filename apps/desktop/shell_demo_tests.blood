@@ -172,6 +172,9 @@ test "live pump ticks while online or signing in and rests otherwise" {
         app.live = true
         app.player_setup = .Ready
         app.session = .Active { account_id: "a", display_name: "A" }
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.RESTING_PUMP_INTERVAL_MS)
+
+        app.player_setup = .Starting
         assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.LIVE_PUMP_INTERVAL_MS)
 
         app.player_setup = .Failed { problem: .Offline { detail: "" } }
@@ -506,7 +509,7 @@ test "close to tray hides the window and tray open restores it" {
 
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
         assert !app.placement.visible
-        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.HIDDEN_PUMP_INTERVAL_MS)
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.RESTING_PUMP_INTERVAL_MS)
 
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(music.DesktopEvent.TrayCommand { id: desktop.shell.TRAY_ID_OPEN })))
         assert app.placement.visible

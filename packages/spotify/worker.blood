@@ -65,7 +65,7 @@ priv struct WorkerCtx {
 }
 
 /// Sends one host operation, waiting briefly for room, or releases it when the layer is gone.
-priv fn send_host_op(mut ctx: WorkerCtx, move op: HostOp) -> bool needs { std.sys.Clock } {
+priv fn send_host_op(mut ctx: WorkerCtx, move op: HostOp) -> bool needs { std.sys.Clock, music.Wake } {
     let current: HostOp = op
     loop {
         if is_shutdown(ctx.state) {
@@ -74,7 +74,10 @@ priv fn send_host_op(mut ctx: WorkerCtx, move op: HostOp) -> bool needs { std.sy
         }
         let res = ctx.host_sink.try_send(move current)
         match res {
-            .Ok(()) => return true
+            .Ok(()) => {
+                music.Wake.notify()
+                return true
+            }
             .Err(.Full { item }) => {
                 current = item
                 sleep_ms(2u64)
@@ -104,7 +107,7 @@ priv fn await_reply(mut ctx: WorkerCtx, move ch: std.sync.Channel<HostReply>) ->
     got
 }
 
-priv fn host_secret_read(mut ctx: WorkerCtx, target: str) -> Option<Result<Option<str>, music.Problem>> needs { std.sys.Clock } {
+priv fn host_secret_read(mut ctx: WorkerCtx, target: str) -> Option<Result<Option<str>, music.Problem>> needs { std.sys.Clock, music.Wake } {
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.SecretRead { target: target.clone(), reply: sink }) {
@@ -124,7 +127,7 @@ priv fn host_secret_read(mut ctx: WorkerCtx, target: str) -> Option<Result<Optio
     }
 }
 
-priv fn host_secret_save(mut ctx: WorkerCtx, target: str, secret: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+priv fn host_secret_save(mut ctx: WorkerCtx, target: str, secret: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock, music.Wake } {
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.SecretSave { target: target.clone(), secret: secret.clone(), reply: sink }) {
@@ -144,7 +147,7 @@ priv fn host_secret_save(mut ctx: WorkerCtx, target: str, secret: str) -> Option
     }
 }
 
-priv fn host_secret_delete(mut ctx: WorkerCtx, target: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+priv fn host_secret_delete(mut ctx: WorkerCtx, target: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock, music.Wake } {
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.SecretDelete { target: target.clone(), reply: sink }) {
@@ -164,7 +167,7 @@ priv fn host_secret_delete(mut ctx: WorkerCtx, target: str) -> Option<Result<(),
     }
 }
 
-priv fn host_open_url(mut ctx: WorkerCtx, url: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock } {
+priv fn host_open_url(mut ctx: WorkerCtx, url: str) -> Option<Result<(), music.Problem>> needs { std.sys.Clock, music.Wake } {
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.OpenUrl { url: url.clone(), reply: sink }) {
@@ -191,7 +194,7 @@ priv enum HttpCall {
     Cancelled
 }
 
-priv fn host_http(mut ctx: WorkerCtx, ticket: u64, request: music.HttpRequest) -> HttpCall needs { std.sys.Clock } {
+priv fn host_http(mut ctx: WorkerCtx, ticket: u64, request: music.HttpRequest) -> HttpCall needs { std.sys.Clock, music.Wake } {
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.HttpSend { request: request.clone(), reply: sink }) {
@@ -211,7 +214,7 @@ priv fn host_http(mut ctx: WorkerCtx, ticket: u64, request: music.HttpRequest) -
     }
 }
 
-priv fn run_http_events(mut ctx: WorkerCtx, ticket: u64, http_id: music.RequestId, move events: std.sync.Channel<music.HttpEvent>) -> HttpCall needs { std.sys.Clock } {
+priv fn run_http_events(mut ctx: WorkerCtx, ticket: u64, http_id: music.RequestId, move events: std.sync.Channel<music.HttpEvent>) -> HttpCall needs { std.sys.Clock, music.Wake } {
     let alive = state_set_pending_http(ctx.state, ticket, .Some(http_id))
     if !alive || !state_pending_active(ctx.state, ticket) {
         let _ = send_host_op(mut ctx, HostOp.HttpCancel { id: http_id })

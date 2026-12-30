@@ -544,6 +544,16 @@ test "http timeout is Offline and cancel delivers no event" {
 
 
 
+test "a wake is seen once however many threads ask for it" {
+    provide { windows_host.NativeSys, windows_host.Wake.Windows } {
+        let _ = windows_host.take_wake()
+        music.Wake.notify()
+        music.Wake.notify()
+        assert windows_host.take_wake()
+        assert !windows_host.take_wake()
+    }
+}
+
 test "desktop refuses bad schemes, checks signatures and validates media and tray input" {
     provide { windows_host.NativeSys, windows_host.Desktop.Windows, std.sys.SystemFs, std.sys.SystemEnv } {
         assert music.Desktop.open_url("http://example.invalid/") is .Err(p) && (p is .Unexpected { .. })

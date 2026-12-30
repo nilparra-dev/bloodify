@@ -36,6 +36,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
             windows_host.Processes.Win32,
             windows_host.Archives.Zip,
             windows_host.Desktop.Windows,
+            windows_host.Wake.Windows,
             desktop.updates.Transport.Live,
             spotify.Live,
             soloist.Player.Live,

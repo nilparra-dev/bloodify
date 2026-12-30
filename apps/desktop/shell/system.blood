@@ -23,9 +23,9 @@ pub const MEDIA_ARTWORK_MAX_DIM: u32 = 2048u32
 /// in `Desktop.poll_events`.
 pub const TRAY_EVENT_QUEUE: u64 = 16u64
 
-/// Poll interval while the window is hidden to the tray, so tray commands, media keys and
-/// playback snapshots still arrive without spinning.
-pub const HIDDEN_PUMP_INTERVAL_MS: i64 = 250
+/// Poll interval while the window is hidden or the player is ready. News arrives through
+/// `music.Wake`; this tick only covers a wake that was lost.
+pub const RESTING_PUMP_INTERVAL_MS: i64 = 1_000
 
 /// How often a visible window checks whether it moved.
 pub const GEOMETRY_POLL_MS: i64 = 1000

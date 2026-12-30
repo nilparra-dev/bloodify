@@ -460,7 +460,7 @@ test "live layer joins duplicate pages and loads and clears the stored session" 
             requests: []
         })
         let handle = state.share()
-        provide { spotify.Live, TestHttp(handle) } {
+        provide { spotify.Live, music.Wake.None, TestHttp(handle) } {
             let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             let secret = encode_stored_tokens(saved)
             match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
@@ -530,7 +530,7 @@ test "live layer refreshes before expiry, retries once on 401 and maps 403" {
             requests: []
         })
         let handle = state.share()
-        provide { spotify.Live, TestHttp(handle) } {
+        provide { spotify.Live, music.Wake.None, TestHttp(handle) } {
             let expired = StoredTokens { access_token: "old-access", refresh_token: "old-refresh", expires_at_ms: 0u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             let secret = encode_stored_tokens(expired)
             match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret) {
@@ -603,7 +603,7 @@ test "a song that comes as its music video gets the cover of its release, search
     provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
         let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState { replies: std.VecDeque.new<TestReply>(), requests: [] })
         let handle = state.share()
-        provide { spotify.Live, TestHttp(handle) } {
+        provide { spotify.Live, music.Wake.None, TestHttp(handle) } {
             let tokens = StoredTokens { access_token: "a", refresh_token: "r", expires_at_ms: std.u64.MAX, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             assert music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(tokens)) is .Ok(())
             let artist = "\"artists\":[{\"id\":\"singer\",\"name\":\"Singer\"}]"
@@ -637,7 +637,7 @@ test "playback starts inside a list on this app's device, and an older sign-in i
             requests: []
         })
         let handle = state.share()
-        provide { spotify.Live, TestHttp(handle) } {
+        provide { spotify.Live, music.Wake.None, TestHttp(handle) } {
             let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
             match music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(saved)) {
                 .Ok(()) => ()

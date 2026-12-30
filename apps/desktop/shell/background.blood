@@ -20,7 +20,7 @@ pub const PUMP_BATCH: u64 = 32
 /// Repeat interval of the wake timer while requests are in flight.
 pub const PUMP_INTERVAL_MS: i64 = 16
 
-/// Slower wake interval in live mode while the player is online or a sign-in is in progress.
+/// Slower wake interval in live mode while the player gets ready or a sign-in is in progress.
 pub const LIVE_PUMP_INTERVAL_MS: i64 = 50
 
 /// Most tracked in-flight requests. Requests beyond this many outstanding ones do not keep the

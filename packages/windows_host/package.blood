@@ -63,6 +63,8 @@ Package {
             "wh_desktop_set_titlebar_controls",
             "wh_desktop_input_state",
             "wh_desktop_app_window",
+            "wh_desktop_wake",
+            "wh_desktop_take_wake",
             "wh_taskbar_update",
             "wh_taskbar_set_tasks",
             "wh_taskbar_send_command"

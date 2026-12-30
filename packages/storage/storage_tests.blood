@@ -283,7 +283,7 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
         let http1 = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http1)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http1), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http1), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
                 let owner = music.new_owner()
                 let r1 = music.ArtworkStore.get(owner, url, 8u64)
                 let r2 = music.ArtworkStore.get(owner, url, 8u64)
@@ -324,7 +324,7 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
         let http2 = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http2)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http2), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http2), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
                 let owner = music.new_owner()
                 let r = music.ArtworkStore.get(owner, url, 8u64)
                 for ev in wait_artwork(1u64) {
@@ -375,7 +375,7 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
         let http3 = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http3)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http3), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http3), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
                 let owner = music.new_owner()
                 let r = music.ArtworkStore.get(owner, url, 8u64)
                 for ev in wait_artwork(1u64) {
@@ -400,7 +400,7 @@ test "artwork serves, deduplicates, caches in memory and reads back from disk" {
         let http4 = fake_http_state_failing(png.clone(), "82c1")
         defer std.sync.Shared.release_mutex(move http4)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http4), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http4), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
                 let owner = music.new_owner()
                 let r = music.ArtworkStore.get(owner, master, 16u64)
                 for ev in wait_artwork(1u64) {
@@ -453,7 +453,7 @@ test "artwork evicts least recently used entries from memory and disk" {
         let http = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 600u64, disk_bytes: .Some(0u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 600u64, disk_bytes: .Some(0u64) }) } {
                 let owner = music.new_owner()
                 let _ = music.ArtworkStore.get(owner, url_a, 8u64)
                 let _ = wait_artwork(1u64)
@@ -479,7 +479,7 @@ test "artwork evicts least recently used entries from memory and disk" {
         let http_clear = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http_clear)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http_clear), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http_clear), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
                 let owner = music.new_owner()
                 let _ = music.ArtworkStore.clear_cache(owner)
                 let _ = wait_artwork(1u64)
@@ -490,7 +490,7 @@ test "artwork evicts least recently used entries from memory and disk" {
         let http_disk = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http_disk)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http_disk), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http_disk), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 0u64, disk_bytes: .Some(700u64) }) } {
                 let owner = music.new_owner()
                 let _ = music.ArtworkStore.get(owner, url_a, 8u64)
                 let _ = wait_artwork(1u64)
@@ -528,7 +528,7 @@ test "artwork clears cache, reports cache info and cancels a closed owner's answ
         let http = fake_http_state(png)
         defer std.sync.Shared.release_mutex(move http)
         {
-            provide { std.sys.Threads.Live, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
+            provide { std.sys.Threads.Live, music.Wake.None, FakeHttp(http), storage.ArtworkStore.WithLimits(storage.ArtworkLimits { memory_bytes: 1_000_000u64, disk_bytes: .Some(1_000_000u64) }) } {
                 let owner = music.new_owner()
                 let _ = music.ArtworkStore.get(owner, "https://cdn.test/a.png", 8u64)
                 let _ = wait_artwork(1u64)

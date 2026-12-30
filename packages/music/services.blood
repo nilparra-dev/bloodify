@@ -285,6 +285,17 @@ pub enum DesktopEvent {
     SecondInstance
 }
 
+/// Tells the interface thread that `poll` has something to do, so the window can sleep instead of
+/// asking. Services call it from any thread.
+pub shareable service Wake {
+    fn notify()
+}
+
+/// Does nothing, for tests that call `poll` themselves.
+pub layer Wake.None: Wake {
+    fn notify() {}
+}
+
 /// Sign in, sign out and the current Spotify session. Implemented by `spotify`.
 pub service Account {
     /// Answers with the current session. `client_id` is the saved Spotify client ID, or `""`

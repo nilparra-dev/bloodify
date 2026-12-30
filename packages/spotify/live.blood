@@ -18,7 +18,7 @@ priv fn release_spawn_arg(move arg: (std.sync.Channel<Job>, std.sync.Sink<HostOp
     std.sync.Shared.release_mutex(move state_copy)
 }
 
-priv fn start_runtime() -> Runtime needs { std.sys.Threads, std.sys.Net, std.sys.Clock } {
+priv fn start_runtime() -> Runtime needs { std.sys.Threads, std.sys.Net, std.sys.Clock, music.Wake } {
     let state = std.sync.Shared.new_mutex<CoreState>(new_core_state())
     let job_ch = std.sync.Channel.new<Job>(JOB_QUEUE_CAP)
     let jobs = job_ch.sink()
@@ -317,7 +317,7 @@ pub service Core {
 
 /// Live `Core` instance. Provide `spotify.Live` (Core.Live, Account.Live, Catalog.Live) together
 /// with the host services it needs.
-pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, music.Desktop, std.sys.Net, std.sys.Clock, std.sys.Threads } {
+pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, music.Desktop, music.Wake, std.sys.Net, std.sys.Clock, std.sys.Threads } {
     let runtime: Runtime = start_runtime()
     defer stop_runtime(move runtime)
 

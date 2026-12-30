@@ -3,8 +3,9 @@
 /// LRU memory cache plus an LRU decoded bitmap cache on disk under `%LOCALAPPDATA%\Bloodify\artwork`.
 namespace storage
 
-/// In-memory artwork cache limit, 32 MiB of decoded RGBA8 pixels.
-pub const ARTWORK_MEMORY_LIMIT_BYTES: u64 = 32u64 * 1024u64 * 1024u64
+/// In-memory artwork cache limit, 8 MiB of decoded RGBA8 pixels. Covers on screen already live in
+/// the window's own images and the disk cache keeps decoded pixels, so a miss costs one file read.
+pub const ARTWORK_MEMORY_LIMIT_BYTES: u64 = 8u64 * 1024u64 * 1024u64
 
 /// Largest artwork download accepted, 8 MiB.
 pub const ARTWORK_MAX_DOWNLOAD_BYTES: u64 = 8u64 * 1024u64 * 1024u64
@@ -163,13 +164,14 @@ priv fn artwork_dispose_job(move job: ArtworkJob) {
     artwork_dispose_kind(move kind)
 }
 
-priv fn artwork_push_result(shared: view std.sync.Shared<std.sync.Mutex<ArtworkShared>>, move result: ArtworkResult) {
+priv fn artwork_push_result(shared: view std.sync.Shared<std.sync.Mutex<ArtworkShared>>, move result: ArtworkResult) needs { music.Wake } {
     std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| {
         while sh.results.len() >= ARTWORK_QUEUE_LIMIT {
             let _ = sh.results.pop_front()
         }
         sh.results.push_back(move result)
     })
+    music.Wake.notify()
 }
 
 priv fn artwork_is_cancelled(shared: view std.sync.Shared<std.sync.Mutex<ArtworkShared>>, cancel_id: u64) -> bool {
@@ -476,7 +478,7 @@ priv fn artwork_run_job(
     dir: str,
     settings_file: str,
     limits: ArtworkLimits,
-) needs { std.sys.Fs } {
+) needs { std.sys.Fs, music.Wake } {
     let ArtworkJob { cancel_id, kind } = move job
     if artwork_is_cancelled(shared, cancel_id) {
         artwork_dispose_kind(move kind)
@@ -584,7 +586,7 @@ priv fn artwork_clear_dir(dir: str) -> Result<(), music.Problem> needs { std.sys
     }
 }
 
-priv fn artwork_worker_main(move arg: ArtworkWorkerArg) -> () needs { std.sys.Fs } {
+priv fn artwork_worker_main(move arg: ArtworkWorkerArg) -> () needs { std.sys.Fs, music.Wake } {
     let ArtworkWorkerArg { jobs, shared, artwork_dir, settings_file, limits } = move arg
     loop {
         let job = match try jobs.recv() {
@@ -598,7 +600,7 @@ priv fn artwork_worker_main(move arg: ArtworkWorkerArg) -> () needs { std.sys.Fs
 }
 
 priv fn artwork_spawn(move arg: ArtworkWorkerArg) -> std.sys.Thread<()>
-    needs { std.sys.Threads, std.sys.Fs } {
+    needs { std.sys.Threads, std.sys.Fs, music.Wake } {
     loop (a: ArtworkWorkerArg = move arg) {
         match std.sys.Thread.spawn(move a, { move inner => artwork_worker_main(move inner) }) {
             .Ok(t) => break t
@@ -618,7 +620,7 @@ priv struct ArtworkEngine {
 }
 
 priv fn artwork_engine_start(limits: ArtworkLimits) -> ArtworkEngine
-    needs { std.sys.Env, std.sys.Threads, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Threads, std.sys.Fs, music.Wake } {
     let root = app_data_dir()
     let dir = std.path.join(root, music.product.ARTWORK_DIR)
     let settings_file = std.path.join(root, music.product.SETTINGS_FILE)
@@ -1280,8 +1282,8 @@ priv fn ArtworkEngine.poll(w: ArtworkEngine, max: u64) -> Vec<music.ArtworkStore
     out
 }
 
-/// Live `music.ArtworkStore` with default limits (32 MiB in memory, disk limit from preferences).
-pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
+/// Live `music.ArtworkStore` with default limits (8 MiB in memory, disk limit from preferences).
+pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, music.Wake, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
     let engine: ArtworkEngine = artwork_engine_start(ArtworkLimits.defaults())
     defer artwork_engine_stop(move engine)
 
@@ -1307,7 +1309,7 @@ pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, std.sys.Env,
 }
 
 /// Live `music.ArtworkStore` with explicit limits, used by tests and diagnostics.
-pub layer ArtworkStore.WithLimits(limits: ArtworkLimits): music.ArtworkStore needs { music.Http, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
+pub layer ArtworkStore.WithLimits(limits: ArtworkLimits): music.ArtworkStore needs { music.Http, music.Wake, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
     let engine: ArtworkEngine = artwork_engine_start(limits)
     defer artwork_engine_stop(move engine)
 
