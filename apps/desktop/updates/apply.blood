@@ -355,10 +355,7 @@ try {
       }
       if ($probe) {
         try { $probe.Refresh() } catch { }
-        if ($probe.HasExited) {
-          if ($probe.ExitCode -eq 0) { $healthy = $true }
-          break
-        }
+        if ($probe.HasExited) { break }
       }
       Start-Sleep -Milliseconds 250
     }

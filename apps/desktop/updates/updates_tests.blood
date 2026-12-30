@@ -523,6 +523,8 @@ test "apply plan cleans up on health and restores the previous version on failur
     assert script.contains("$$ProbeFlag")
     assert script.contains("Rollback") || script.contains("Run-Installer $$BackupInstaller")
     assert script.contains("'healthy'") && script.contains("'rolled_back'") && script.contains("'failed'")
+    assert script.contains("$$marker.version -eq $$NewVersion")
+    assert !script.contains("$$probe.ExitCode -eq 0")
     assert (script.contains("-LiteralPath $$StagedInstaller") || script.contains("Run-Installer $$StagedInstaller")) && script.contains("$$WaitPid")
 
     let paths = make_paths("C:\\Users\\test\\AppData\\Local\\Bloodify")
