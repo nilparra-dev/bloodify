@@ -24,7 +24,7 @@ apps/desktop ──► spotify, soloist, storage, design ──► music
 
 `packages/music` has no I/O and no host access. Every type and service from the contracts lives there with `///` documentation:
 
-- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `ArtworkBitmap`) are in the same package.
+- **Types:** `Uri`, `Artwork`, `Track`, `Album`, `Artist`, `Playlist`, `Page<T>`, `Playback`, `Queue`, `Session`, `PlayerSetup`, `Problem`. Supporting types (`PageCursor`, `PlaybackContext`, `AvailableActions`, `Preferences`, `CachedLibrary`, `SearchResults`, `LibraryPresence`, `ArtworkBitmap`, `MediaArtwork`) are in the same package.
 - **Services the interface talks to:** `Account`, `Catalog`, `Player`, `Settings`, `LibraryCache`, `ArtworkStore`.
 - **System services:** `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`, `Desktop`.
 
@@ -135,7 +135,7 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 
 ## Tests
 
-`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The eight tests cover only failures that would hurt:
+`scripts/check` runs `blood check`, `blood lint`, `blood lint --fix --dry-run` and `blood test --engine native`. The nine tests cover only failures that would hurt:
 
 | Test | Protects |
 |---|---|
@@ -143,7 +143,8 @@ The headless scene test in `apps/desktop/shell_demo_tests.blood` opens the playl
 | Product identity and demo library | 40 playlists, 10,000 songs, empty and unavailable playlists, accents, missing artwork, unplayable songs, every reference valid |
 | Formatting, client ID, Problem mapping, page windows | Text and numbers the interface shows, status mapping and paging bounds |
 | Playback position | Extrapolation from the last sync, pause and unknown sync time |
-| Catalog paging and closed pages | The last page of 10,000, dropped answers after `cancel(owner)`, answers for another owner |
+| Catalog paging, library check and closed pages | The last page of 10,000, saved/followed presence, dropped answers after `cancel(owner)`, answers for another owner |
 | Catalog edits and search | Owned playlists only, unavailable playlist contents, accent-folded search capped at 10 |
-| In-memory services round trip | Account states, player commands, sanitized preferences, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
+| In-memory services round trip | Account states, one tagged `Command` per player query and command, sanitized preferences, cache versioning, secret storage, SHA-256 vectors, sinks and failure results |
 | Demo playlist headless | Sidebar to playlist, wheel scrolling, pages ahead of the scroll, realized node count bounded |
+| Ownerless player snapshot | A snapshot while a request is pending is forwarded but does not complete it or stop the pump timer |
