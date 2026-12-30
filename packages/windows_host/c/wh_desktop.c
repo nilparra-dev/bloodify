@@ -280,6 +280,87 @@ static HWND ensure_host(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Monitors and window geometry
+// ---------------------------------------------------------------------------
+
+typedef struct WhMonitorEnumCtx {
+    int64_t *out;
+    uint64_t cap;
+    uint64_t count;
+} WhMonitorEnumCtx;
+
+typedef HRESULT (WINAPI *WhGetDpiForMonitorFn)(HMONITOR monitor, int dpi_type, UINT *dpi_x, UINT *dpi_y);
+
+static float monitor_dpi_scale(HMONITOR monitor) {
+    HMODULE shcore = GetModuleHandleW(L"shcore.dll");
+    if (shcore == NULL) shcore = LoadLibraryW(L"shcore.dll");
+    if (shcore != NULL) {
+        WhGetDpiForMonitorFn get_dpi = (WhGetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+        if (get_dpi != NULL) {
+            UINT dx = 96u;
+            UINT dy = 96u;
+            if (SUCCEEDED(get_dpi(monitor, 0u, &dx, &dy)) && dx >= 48u) {
+                return (float)dx / 96.0f;
+            }
+        }
+    }
+    return 1.0f;
+}
+
+static BOOL CALLBACK monitor_enum_cb(HMONITOR monitor, HDC hdc, LPRECT rc, LPARAM lp) {
+    (void)hdc;
+    (void)rc;
+    WhMonitorEnumCtx *ctx = (WhMonitorEnumCtx *)lp;
+    if (ctx == NULL || ctx->out == NULL || ctx->count >= ctx->cap) return FALSE;
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = (DWORD)sizeof(mi);
+    if (!GetMonitorInfoW(monitor, &mi)) return TRUE;
+    float scale = monitor_dpi_scale(monitor);
+    if (!(scale > 0.0f)) scale = 1.0f;
+    int64_t *slot = ctx->out + ctx->count * 10u;
+    slot[0] = (int64_t)mi.rcMonitor.left;
+    slot[1] = (int64_t)mi.rcMonitor.top;
+    slot[2] = (int64_t)mi.rcMonitor.right;
+    slot[3] = (int64_t)mi.rcMonitor.bottom;
+    slot[4] = (int64_t)mi.rcWork.left;
+    slot[5] = (int64_t)mi.rcWork.top;
+    slot[6] = (int64_t)mi.rcWork.right;
+    slot[7] = (int64_t)mi.rcWork.bottom;
+    slot[8] = (int64_t)(scale * 1000.0f + 0.5f);
+    slot[9] = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0u ? 1 : 0;
+    ctx->count++;
+    return TRUE;
+}
+
+/// Writes 10 int64 fields per monitor (frame left/top/right/bottom, work left/top/right/bottom,
+/// DPI scale in thousandths, primary flag) and returns how many monitors were written.
+uint64_t wh_desktop_monitor_work_areas(int64_t *out, uint64_t max_monitors) {
+    if (out == NULL || max_monitors == 0u) return 0u;
+    WhMonitorEnumCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.out = out;
+    ctx.cap = max_monitors;
+    (void)EnumDisplayMonitors(NULL, NULL, monitor_enum_cb, (LPARAM)&ctx);
+    return ctx.count;
+}
+
+/// Writes the outer window rectangle (left, top, width, height) in physical pixels. Returns 1
+/// for a live window, 0 for an invalid handle.
+uint64_t wh_desktop_window_geometry(uint64_t window, int64_t *out) {
+    if (out == NULL || window == 0u) return 0u;
+    HWND hwnd = (HWND)(uintptr_t)window;
+    if (!IsWindow(hwnd)) return 0u;
+    RECT rc;
+    if (!GetWindowRect(hwnd, &rc)) return 0u;
+    out[0] = (int64_t)rc.left;
+    out[1] = (int64_t)rc.top;
+    out[2] = (int64_t)(rc.right - rc.left);
+    out[3] = (int64_t)(rc.bottom - rc.top);
+    return 1u;
+}
+
+// ---------------------------------------------------------------------------
 // Simple desktop actions
 // ---------------------------------------------------------------------------
 

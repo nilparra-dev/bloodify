@@ -94,6 +94,11 @@ and loopback HTTP.
   256-entry queue drained by `poll_events(max)`. Tray commands are offered first to the sink
   passed to `show_tray` while it is open; if that sink is closed or full they stay in
   `poll_events`. Media keys and `SecondInstance` always come from `poll_events`.
+- **Monitors and window geometry.** `monitor_work_areas` returns up to 16 physical monitor
+  frames and work areas with each monitor's DPI scale and primary flag;
+  `window_rect(handle)` returns a native window's outer rectangle in physical pixels. The
+  desktop shell uses both to validate and clamp restored placement and to save the current
+  position.
 - **Media controls.** `update_media` uses `ISystemMediaTransportControlsInterop::GetForWindow`
   on the hidden host window (Windows 10), sets title, artist, album, play/pause status and
   previous/next flags, and encodes RGBA8 artwork as a PNG (scaled to at most 256 px) in an

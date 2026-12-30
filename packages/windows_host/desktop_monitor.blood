@@ -1,0 +1,68 @@
+/// Monitor work areas and window geometry for the shell's placement and restore logic.
+namespace windows_host
+
+/// One physical monitor and its usable work area, with the DPI scale Windows reports for it.
+@derive(Copy, Eq, Show)
+pub struct MonitorWorkArea {
+    pub frame_left: i32
+    pub frame_top: i32
+    pub frame_right: i32
+    pub frame_bottom: i32
+    pub work_left: i32
+    pub work_top: i32
+    pub work_right: i32
+    pub work_bottom: i32
+    /// DPI scale in thousandths (1500 is 150 percent).
+    pub scale_milli: u32
+    pub primary: bool
+}
+
+/// One window's outer rectangle in physical pixels.
+@derive(Copy, Eq, Show)
+pub struct WindowRect {
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+}
+
+/// Current physical monitors in EnumDisplayMonitors order, at most 16.
+pub fn monitor_work_areas() -> Vec<MonitorWorkArea> needs { NativeSys } {
+    let capacity: u64 = 16u64
+    let raw: Vec<i64> = Vec.filled<i64>(capacity * 10u64, 0i64)
+    let dst: [i64] = raw.slice_mut(0u64, capacity * 10u64)
+    let count = NativeSys.wh_desktop_monitor_work_areas(mut dst, capacity)
+    let areas: Vec<MonitorWorkArea> = []
+    let n = if count > capacity { capacity } else { count }
+    let i: u64 = 0u64
+    while i < n {
+        let base = i * 10u64
+        areas.push(MonitorWorkArea {
+            frame_left: raw[base].to_i32()
+            frame_top: raw[base + 1u64].to_i32()
+            frame_right: raw[base + 2u64].to_i32()
+            frame_bottom: raw[base + 3u64].to_i32()
+            work_left: raw[base + 4u64].to_i32()
+            work_top: raw[base + 5u64].to_i32()
+            work_right: raw[base + 6u64].to_i32()
+            work_bottom: raw[base + 7u64].to_i32()
+            scale_milli: raw[base + 8u64].to_u32()
+            primary: raw[base + 9u64] != 0i64
+        })
+        i += 1u64
+    }
+    areas
+}
+
+/// Outer rectangle of the native window behind `handle`, in physical pixels.
+pub fn window_rect(handle: u64) -> Option<WindowRect> needs { NativeSys } {
+    if handle == 0u64 { return .None }
+    let out: [i64; 4] = [0i64; 4]
+    if NativeSys.wh_desktop_window_geometry(handle, mut out) == 0u64 { return .None }
+    .Some(WindowRect {
+        x: out[0u64].to_i32()
+        y: out[1u64].to_i32()
+        width: out[2u64].to_i32()
+        height: out[3u64].to_i32()
+    })
+}

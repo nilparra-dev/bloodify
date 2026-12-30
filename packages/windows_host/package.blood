@@ -52,7 +52,9 @@ Package {
             "wh_desktop_hide_tray",
             "wh_desktop_next_event",
             "wh_desktop_update_media",
-            "wh_desktop_clear_media"
+            "wh_desktop_clear_media",
+            "wh_desktop_monitor_work_areas",
+            "wh_desktop_window_geometry"
         ]
         windows: Link {
             c_sources: [
