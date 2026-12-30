@@ -973,12 +973,12 @@ void wh_proc_release(uint64_t id) {
     WakeAllConditionVariable(&g_proc_cv);
     ReleaseSRWLockExclusive(&g_proc_lock);
 
-    // Closing the stdin write end wakes a writer blocked in WriteFile.
-    if (stdin_write != NULL) (void)CloseHandle(stdin_write);
+    // Wake the writer and let it leave before closing the stdin pipe it may be writing to.
     if (writer_thread != NULL) {
         (void)WaitForSingleObject(writer_thread, 2000u);
         (void)CloseHandle(writer_thread);
     }
+    if (stdin_write != NULL) (void)CloseHandle(stdin_write);
     if (stdout_read != NULL) (void)CloseHandle(stdout_read);
     if (stderr_read != NULL) (void)CloseHandle(stderr_read);
     if (process != NULL) (void)CloseHandle(process);
