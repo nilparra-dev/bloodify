@@ -1,6 +1,7 @@
 /// In-memory `ArtworkStore`: there is no image decoder in memory and the demo artwork URLs use
-/// the `.invalid` domain, so every request answers `NotFound`. The shell draws a neutral
-/// placeholder instead of an image.
+/// the `.invalid` domain, so every `get` answers `NotFound`. The cache is always empty and
+/// reports [[ARTWORK_DISK_LIMIT_BYTES]] as its limit; clearing it succeeds. The shell draws a
+/// neutral placeholder instead of an image.
 namespace music.memory
 
 pub layer ArtworkStore.Memory: music.ArtworkStore {
@@ -14,11 +15,25 @@ pub layer ArtworkStore.Memory: music.ArtworkStore {
         req
     }
 
+    fn cache_info(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<music.ArtworkCacheInfo, music.Problem> = .Ok(music.ArtworkCacheInfo { limit_bytes: music.ARTWORK_DISK_LIMIT_BYTES })
+        push_artwork(events, music.ArtworkStoreEvent.CacheInfo { request: req, outcome })
+        req
+    }
+
+    fn clear_cache(owner: music.OwnerId) -> music.RequestId {
+        let req = music.new_request(owner)
+        let outcome: Result<(), music.Problem> = .Ok(())
+        push_artwork(events, music.ArtworkStoreEvent.Cleared { request: req, outcome })
+        req
+    }
+
     fn cancel(owner: music.OwnerId) {
         events.with { mut q =>
             let keep = std.VecDeque.new<music.ArtworkStoreEvent>()
             while q.pop_front() is .Some(ev) {
-                let req = match ev { .Ready { request, .. } => request }
+                let req = match ev { .Ready { request, .. } | .CacheInfo { request, .. } | .Cleared { request, .. } => request }
                 if req.owner != owner { keep.push_back(move ev) }
             }
             while keep.pop_front() is .Some(ev) { q.push_back(move ev) }

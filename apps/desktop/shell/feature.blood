@@ -65,7 +65,7 @@ pub fn ServiceAnswer.request(answer: ServiceAnswer) -> Option<music.RequestId> {
             .Loaded { request, .. } | .Stored { request, .. } | .Cleared { request, .. } => request
         })
         .ArtworkStore(ev) => .Some(match ev {
-            .Ready { request, .. } => request
+            .Ready { request, .. } | .CacheInfo { request, .. } | .Cleared { request, .. } => request
         })
     }
 }

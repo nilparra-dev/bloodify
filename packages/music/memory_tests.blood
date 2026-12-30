@@ -397,5 +397,26 @@ test "in-memory account, player, settings, cache, secrets and host services answ
         for ev in music.ArtworkStore.poll(8u64) {
             assert ev is .Ready { outcome: .Err(p), .. } && (p is .NotFound { .. })
         }
+        // The in-memory artwork cache is empty with the default limit, and clearing succeeds.
+        let _ = music.ArtworkStore.cache_info(owner)
+        let _ = music.ArtworkStore.clear_cache(owner)
+        let cache = music.ArtworkStore.poll(8u64)
+        assert cache.len() == 2u64
+        for ev in cache {
+            match ev {
+                .CacheInfo { outcome, .. } => match outcome {
+                    .Ok(info) => assert info.bytes_on_disk == 0u64 && info.entries == 0u64 && info.limit_bytes == music.ARTWORK_DISK_LIMIT_BYTES
+                    .Err(_) => assert false
+                }
+                .Cleared { outcome, .. } => assert outcome is .Ok(())
+                _ => assert false
+            }
+        }
+        // Closing a page drops its pending cache answers before delivery.
+        let closed = music.new_owner()
+        let _ = music.ArtworkStore.cache_info(closed)
+        let _ = music.ArtworkStore.clear_cache(closed)
+        music.ArtworkStore.cancel(closed)
+        assert music.ArtworkStore.poll(8u64).is_empty()
     }
 }

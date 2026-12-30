@@ -108,10 +108,24 @@ pub struct ArtworkBitmap {
     pub pixels: Vec<u8>
 }
 
+/// Disk use of the artwork cache: bytes and files on disk, and the byte limit the layer enforces.
+/// `limit_bytes` is [[ARTWORK_DISK_LIMIT_BYTES]] unless the user changed the cache limit.
+@derive(Copy, Eq, Show)
+pub struct ArtworkCacheInfo {
+    pub bytes_on_disk: u64 = 0
+    pub entries: u64 = 0
+    pub limit_bytes: u64 = 0
+}
+
+/// Default artwork disk limit, 512 MB. It matches the default of `Preferences.cache_limit_mb`.
+pub const ARTWORK_DISK_LIMIT_BYTES: u64 = 512u64 * 1024u64 * 1024u64
+
 /// One artwork answer.
 @derive(Eq, Show)
 pub enum ArtworkStoreEvent {
     Ready { request: RequestId, url: str, outcome: Result<ArtworkBitmap, Problem> }
+    CacheInfo { request: RequestId, outcome: Result<ArtworkCacheInfo, Problem> }
+    Cleared { request: RequestId, outcome: Result<(), Problem> }
 }
 
 /// One outbound HTTP header line. Names match `[A-Za-z0-9-]+`; values contain no CR, LF or NUL.
@@ -387,6 +401,10 @@ pub service ArtworkStore {
     /// Asks for `url` decoded and scaled to at least `want_px`; an already cached size answers
     /// at once. The answer is an [[ArtworkBitmap]] with RGBA8 pixels.
     fn get(owner: OwnerId, url: str, want_px: u64) -> RequestId;
+    /// Reports the bytes and entries the disk cache holds and the byte limit in force.
+    fn cache_info(owner: OwnerId) -> RequestId;
+    /// Deletes every cached artwork file. Answers `Cleared`.
+    fn clear_cache(owner: OwnerId) -> RequestId;
     /// Cancels every pending request of `owner`.
     fn cancel(owner: OwnerId);
     /// Takes up to `max` events, oldest first.
