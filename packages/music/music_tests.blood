@@ -1,8 +1,0 @@
-namespace music.tests
-
-test "product identity stays consistent with its URLs" {
-    assert music.product.NAME.len() > 0
-    assert music.product.OAUTH_REDIRECT_URI == "http://${music.product.SOLOIST_BIND_HOST}:${music.product.OAUTH_REDIRECT_PORT}${music.product.OAUTH_REDIRECT_PATH}"
-    assert music.product.SOLOIST_DOWNLOAD_URL.starts_with("https://${music.product.SOLOIST_DOWNLOAD_HOST}/")
-    assert !music.product.OAUTH_REDIRECT_URI.contains("localhost")
-}

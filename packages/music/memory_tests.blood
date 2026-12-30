@@ -146,7 +146,7 @@ test "catalog edits owned playlists, refuses others and searches by folded name"
     }
 }
 
-test "in-memory account, player, settings, cache and secrets answer like the live contracts" {
+test "in-memory account, player, settings, cache, secrets and host services answer like the live contracts" {
     provide { music.memory.Demo } {
         let owner = music.new_owner()
 
@@ -277,11 +277,7 @@ test "in-memory account, player, settings, cache and secrets answer like the liv
         assert music.Secrets.read("target") is .Ok(slot) && slot is .Some(v) && v == "second"
         assert music.Secrets.delete("target") is .Ok(())
         assert music.Secrets.read("target") is .Ok(slot) && slot is .None
-    }
-}
 
-test "in-memory host primitives keep their failure and stream contracts" {
-    provide { music.memory.Demo } {
         // SHA-256 of the empty string and of "abc".
         let empty = music.Hashing.sha256(b"")
         let empty_hex = std.enc.hex_str(empty)

@@ -1,6 +1,12 @@
 namespace music.tests
 
-test "demo library has the promised shape and every reference is consistent" {
+test "product identity and the demo library hold together" {
+    // Product identity stays consistent with its URLs.
+    assert music.product.NAME.len() > 0
+    assert music.product.OAUTH_REDIRECT_URI == "http://${music.product.SOLOIST_BIND_HOST}:${music.product.OAUTH_REDIRECT_PORT}${music.product.OAUTH_REDIRECT_PATH}"
+    assert music.product.SOLOIST_DOWNLOAD_URL.starts_with("https://${music.product.SOLOIST_DOWNLOAD_HOST}/")
+    assert !music.product.OAUTH_REDIRECT_URI.contains("localhost")
+
     let lib = music.demo.build_library()
 
     // 40 playlists, one with 10,000 songs, one empty, one with unavailable contents.
@@ -49,14 +55,14 @@ test "demo library has the promised shape and every reference is consistent" {
     }
     assert unplayable >= 20u64
     assert missing_track_art > 0u64
-    // The 10,000-song playlist includes unplayable songs and songs without artwork.
+    // The 10,000-song playlist includes unplayable songs.
     let mega_unplayable = 0u64
     for ix in lib.playlists[0].track_ix {
         if !lib.tracks[ix].is_playable() { mega_unplayable += 1u64 }
     }
     assert mega_unplayable > 0u64
 
-    // Liked songs and recently played point at real tracks.
+    // Liked songs, recently played and every playlist and album point at real tracks.
     assert lib.liked.len() == 96u64 && lib.recently_played.len() == 18u64
     for ix in lib.liked { assert ix < lib.tracks.len() }
     for ix in lib.recently_played { assert ix < lib.tracks.len() }
@@ -71,21 +77,18 @@ test "demo library has the promised shape and every reference is consistent" {
     let cached = music.demo.cached_library(lib)
     assert cached.version == music.CACHE_VERSION && cached.playlists.len() == 40u64
     assert cached.saved_albums.len() > 0u64 && cached.followed_artists.len() > 0u64
-}
 
-test "demo search data folds accents and finds names across kinds" {
+    // Search data folds accents and finds names across kinds.
     assert music.demo.fold("Núria Vallès") == "nuria valles"
     assert music.demo.fold("Canción de Cuna") == "cancion de cuna"
     assert music.demo.fold("Øjeblikke") == "ojeblikke"
-    let lib = music.demo.build_library()
-
     let nuria_tracks = 0u64
     for t in lib.tracks {
         if music.demo.contains_folded(t.artist_names, "nuria") { nuria_tracks += 1u64 }
     }
     assert nuria_tracks == 20u64
 
-    // Every track name generated is unique and the first track can be rebuilt on its own.
+    // A single track rebuilt on its own matches the catalog, and its URI resolves.
     let first = music.demo.track(0)
     assert first == lib.tracks[0]
     let last = music.demo.track(music.demo.TRACK_COUNT - 1u64)

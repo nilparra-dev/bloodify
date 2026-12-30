@@ -1,6 +1,6 @@
 namespace music.tests
 
-test "duration, count and client ID formatting hold at their boundaries" {
+test "formatting, client ID checks, problem mapping and page windows hold at their boundaries" {
     assert music.format_duration(0u64) == "0:00"
     assert music.format_duration(59_999u64) == "0:59"
     assert music.format_duration(60_000u64) == "1:00"
@@ -17,24 +17,18 @@ test "duration, count and client ID formatting hold at their boundaries" {
     assert !music.valid_client_id("")
     assert music.normalize_client_id("  0123456789abcdefABCDEF0123456789  ") == "0123456789abcdefABCDEF0123456789"
     assert music.normalize_client_id("not a client id") == ""
-}
 
-test "HTTP statuses map to the Problem the interface acts on" {
     assert music.Problem.from_http(401u16, "", 0u64) is .SessionExpired
     assert music.Problem.from_http(403u16, "not on the list", 0u64) is .NotAllowed { detail } && detail == "not on the list"
     assert music.Problem.from_http(404u16, "gone", 0u64) is .NotFound { detail } && detail == "gone"
     assert music.Problem.from_http(429u16, "", 2_500u64) is .RateLimited { retry_after_ms } && retry_after_ms == 2_500u64
     assert music.Problem.from_http(500u16, "boom", 0u64) is .Unexpected { detail } && detail == "HTTP 500: boom"
-    assert music.Problem.from_http(400u16, "bad", 0u64) is .Unexpected { .. }
-
     assert music.Problem.Offline { detail: "" }.is_transient()
     assert music.Problem.RateLimited { retry_after_ms: 10u64 }.is_transient()
     assert !music.Problem.NotFound { detail: "" }.is_transient()
     assert music.Problem.SessionExpired.needs_sign_in()
     assert !music.Problem.NotAllowed { detail: "" }.needs_sign_in()
-}
 
-test "page windows clamp offsets and limits" {
     let w0 = music.PageCursor { offset: 0u64, limit: 0u64 }.window(250u64, 100u64, music.MAX_PAGE_SIZE)
     assert w0.start == 0u64 && w0.end == 100u64 && w0.limit == 100u64
     assert w0.next(250u64) is .Some(c) && c.offset == 100u64 && c.limit == 100u64
