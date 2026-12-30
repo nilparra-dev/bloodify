@@ -12,6 +12,7 @@ pub enum Msg {
     Artist(desktop.artist.Msg)
     Search(desktop.search.Msg)
     Player(desktop.player.Msg)
+    Viewer(desktop.viewer.Msg)
     Queue(desktop.queue.Msg)
     Palette(desktop.palette.Msg)
     Setup(desktop.setup.Msg)
@@ -57,6 +58,8 @@ pub enum ShellMsg {
     InputChanged { pointer_down: bool, keyboard: bool }
     /// Ends the press with this number once it has been on screen long enough to notice.
     PressEnded(u64)
+    /// The sleep timer with this number ran out.
+    SleepEnded(u64)
     /// Periodic wake so the launcher can notice a window move while it is visible.
     GeometryTick
     /// The launcher measured the window rectangle.

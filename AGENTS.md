@@ -32,7 +32,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 | `packages/windows_host` | Live `Http`, `Secrets`, `Hashing`, `Processes`, `Archives` and `Desktop` layers over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. `caps: [.Fs, .Scheduler]`, `test_caps: [.Env, .Net]`. It is the only package allowed `ffi` with C sources. |
 | `apps/desktop/shell` | Program entry wiring for demo and live providers, font registration, layout, title bar, sidebar with the virtual playlist list, player bar host, navigation, background pump, notice banner and the one `update` and `draw`. The app root declares `caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]` and grants each live dependency its capabilities. |
 | `apps/desktop/text.blood` | Every user-facing sentence, in English. Views read strings from here. |
-| `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. |
+| `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. `viewer` is a chrome feature that shows one cover large. |
 
 ## Filling a feature folder
 
@@ -88,6 +88,7 @@ Types and services in `packages/music` are shared by every package and the tests
 - Routes are `Home`, `Library`, `Search`, `Playlist`, `Album`, `LikedSongs`, `Artist`, `Setup` and `Settings`. `draw_page` sends playlist, album and liked songs to `collection`, which opens all three, and `setup` ignores entries for other routes.
 - `HttpRequest.allow_redirects` defaults to true; false returns a 3xx response unchanged. A cross-origin redirect that still carries a body or a method other than GET or HEAD fails closed. The Soloist download disables redirects.
 - The storage log redacts the word after a sensitive word and keeps redacting through a sensitive scheme word, so `Authorization: Bearer x` hides both values.
+- Taskbar buttons, right-click tasks and the tray share the ids in `shell/system.blood`. A new one needs an arm in `tray_action`; one that another launch may send also needs a place in `k_commands` in `wh_taskbar.c`.
 - The window is `Toolbar.Unified`: the app draws its own title bar (`draw_titlebar`, `design.TITLEBAR_H`) and Windows only paints the window buttons. Everything in that strip drags the window except `shell.HISTORY_BUTTONS`, which `windows_host.set_titlebar_controls` hands to the native window. Move the rectangle when you move the buttons.
 - Interface text and artwork carry only the Bloodify name. Do not add the Spotify logo or wordmark.
 - `ui` blends alpha in linear light, so a translucent white at 8% looks far stronger than in a design tool. Build translucent tokens with `veil` and opaque ones with `Color.over_srgb`.
@@ -100,6 +101,12 @@ Types and services in `packages/music` are shared by every package and the tests
 - Draw edges `pal.hair` wide, one physical pixel at any scale. `BORDER_W` only reserves room in layouts.
 - The logo comes from `assets/logo/master.png`; `assets/make-icon.py` makes the icon and `logo.png` from it. The shell uploads it at the window's scale and pages read it from `Screen.logo`, drawing it with `design.logo`.
 - The Inter files come from `assets/make-fonts.py`. Inter's own static files are hinted and look wrong at 125%.
+- `Screen.now` says what plays. Mark songs with `now.is_song` and lists with `now.plays_list`, and send `Player.Msg.PlayOrPause` or `Player.Msg.ToggleList` from anything that shows a pause symbol, so a click does what the symbol says.
+- A play button over a card is a sibling drawn on top, never a child of the clickable card. `design.cover_card` does it.
+- The toolkit sends no click from a control with `on_drag`. `player.drag_msg` turns a press that stays put into one.
+- `v.is_hovered` is true only for the exact control under the pointer, so a card with a button on it asks for both ids.
+- Page headers are the first row of their list and scroll with it. Collection rows are counted with `shown_rows`, never with `list.shown()` directly.
+- Song covers whose address contains `/image/ab6742d3` are stills of music videos, not covers. `spotify` replaces them.
 - Every page fills the window. Check a page at 880 and at 1920 points wide.
 - `design.TEXT_SCALE` multiplies type sizes and the fixed heights that hold text through `font`, `font_aligned`, `numbers_font` and `text_scaled`; light `text_faint` is `#6e6e6e` for placeholders and disabled text.
 - To play a song inside a list, send `Player.Msg.PlayFrom { start, track }`. Soloist's `play` takes one address, so a song's own address plays that song alone. `Catalog.start_playback` starts the list through the Web API on the device named `product.NAME`, and the player bar falls back to `Player.play` when that fails.

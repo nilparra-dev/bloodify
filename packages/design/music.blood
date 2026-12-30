@@ -60,22 +60,36 @@ pub struct ArtworkSpec {
     pub large: bool = false
     pub image: Option<ui.ImageId> = .None
     pub label: str = ""
+    /// A soft shadow, for a cover that stands on its own over a page.
+    pub shadow: bool = false
+    /// A circle, for pictures of people.
+    pub round: bool = false
+    /// Symbol drawn over the darkened cover, such as play while the pointer is on its row.
+    pub glyph: Option<Icon> = .None
 }
 
-/// Square artwork with 4 px corners (8 px when `large`), uncropped and with nothing drawn on
-/// top: no overlay, blur, text or controls. A missing image shows a neutral placeholder.
+/// Square artwork with 4 px corners (8 px when `large`). A missing image shows a neutral
+/// placeholder.
 pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palette) {
     let side = if std.f32.is_finite(spec.size) && spec.size > 0.0 { spec.size } else { ARTWORK_ROW_SIZE }
-    let radius = if spec.large { ARTWORK_RADIUS_LG } else { ARTWORK_RADIUS_SM }
+    let radius = if spec.round { side * 0.5 } else if spec.large { ARTWORK_RADIUS_LG } else { ARTWORK_RADIUS_SM }
     let named = spec.label.len() > 0u64
     match spec.image {
         .Some(id) => {
             // An image ignores its own radius; the box around it clips the corners.
-            let st = v.style(ui.Style { radius, bg: .Some(pal.raised), clip_children: true })
+            let st = v.style(ui.Style {
+                radius
+                bg: .Some(pal.raised)
+                clip_children: true
+                shadow_blur: COVER_SHADOW_BLUR
+                shadow_dy: COVER_SHADOW_DY
+                shadow_alpha: if spec.shadow { COVER_SHADOW_ALPHA } else { 0.0 }
+            })
             v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }, |mut v| {
                 if named { v.describe_image(spec.label) } else { v.decorative() }
                 v.image("image", ui.Size { w: side, h: side }, id)
                 v.decorative()
+                if spec.glyph is .Some(kind) { cover_glyph(mut v, kind, side) }
             })
         }
         .None => {
@@ -87,7 +101,11 @@ pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palet
             })
             v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: st }, |mut v| {
                 if named { v.describe_image(spec.label) } else { v.decorative() }
-                let mark = if side >= ARTWORK_HEADER_SIZE { ICON_LG } else { ICON_SM }
+                if spec.glyph is .Some(kind) {
+                    cover_glyph(mut v, kind, side)
+                    return
+                }
+                let mark = if side >= ARTWORK_HEADER_SIZE_LOW { ICON_XL } else { ICON_SM }
                 v.row("placeholder", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                     v.decorative()
                     icon(mut v, "icon", .Music, IconSpec { size: mark, color: pal.text_faint })
@@ -95,6 +113,15 @@ pub fn artwork<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, pal: Palet
             })
         }
     }
+}
+
+/// A white symbol over a darkened cover.
+priv fn cover_glyph<Msg>(mut v: ui.View<Msg>, kind: Icon, side: f32) {
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0).with_alpha(COVER_DIM)) })
+    v.row("glyph", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: shade }, |mut v| {
+        v.decorative()
+        icon(mut v, "icon", kind, IconSpec { size: ICON_LG, color: on_accent() })
+    })
 }
 
 /// The app's logo as a rounded tile, `size` points wide. It draws nothing while there is no image and
@@ -154,6 +181,8 @@ pub struct SongRowSpec {
     pub index: u64 = 0
     pub show_index: bool = false
     pub show_artwork: bool = true
+    /// This is the player's song, playing or paused.
+    pub current: bool = false
     pub playing: bool = false
     pub selected: bool = false
     pub disabled: bool = false
@@ -168,10 +197,11 @@ pub fn song_row<Msg>(mut v: ui.View<Msg>, key: str, spec: SongRowSpec, pal: Pale
     let id = v.scope_id().child(key)
     let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
     let st = song_row_style(mut v, spec, pal, id)
+    let over = on_play is .Some(_) && !spec.disabled && v.is_hovered(id)
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
         let click = move on_play
         if click is .Some(msg) { v.on_click(move msg) }
-        paint_song_row(mut v, spec, pal)
+        paint_song_row(mut v, spec, over, pal)
     })
 }
 
@@ -181,10 +211,11 @@ pub fn song_row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, spec: SongRowSpec, pal: Pa
     let id = v.scope_id().index(ix)
     let height = if spec.show_artwork { SONG_ROW_H } else { SONG_ROW_NO_ART_H }
     let st = song_row_style(mut v, spec, pal, id)
+    let over = on_play is .Some(_) && !spec.disabled && v.is_hovered(id)
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: SONG_ROW_GAP, style: st }, |mut v| {
         let click = move on_play
         if click is .Some(msg) { v.on_click(move msg) }
-        paint_song_row(mut v, spec, pal)
+        paint_song_row(mut v, spec, over, pal)
     })
 }
 
@@ -200,7 +231,11 @@ priv fn song_row_style<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     })
 }
 
-priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette) {
+/// What a click on a song does now: pause it while it plays, or play it.
+pub fn row_glyph(playing: bool) -> Icon { if playing { .Pause } else { .Play } }
+
+priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, over: bool, pal: Palette) {
+    let current = spec.current || spec.playing
     let named = spec.artist.len() > 0u64
     if spec.label.len() > 0u64 {
         v.describe_label(spec.label)
@@ -215,8 +250,10 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     if spec.show_index {
         let col_st = v.style(ui.Style { pad: ui.Insets.zero() })
         v.row("index", ui.Box { w: .Fixed { pt: SONG_INDEX_W }, h: .Hug, align: .Center, justify: .Center, style: col_st }, |mut v| {
-            if spec.playing {
-                playing_indicator(mut v, "bars", true, pal.accent_text, ICON_SM, "")
+            if over && !spec.show_artwork {
+                icon(mut v, "action", row_glyph(spec.playing), IconSpec { size: ICON_SM, color: pal.text })
+            } else if current {
+                playing_indicator(mut v, "bars", spec.playing, pal.accent_text, ICON_SM, "")
             } else {
                 let index_st = v.style(ui.Style {
                     font: font_aligned(TYPE_XS, WEIGHT_REGULAR, .Right)
@@ -227,12 +264,12 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
         })
     }
     if spec.show_artwork {
-        let art = ArtworkSpec { size: ARTWORK_ROW_SIZE, large: false, image: spec.artwork_image, label: "" }
+        let art = ArtworkSpec { size: ARTWORK_ROW_SIZE, large: false, image: spec.artwork_image, label: "", glyph: if over { .Some(row_glyph(spec.playing)) } else { .None } }
         artwork(mut v, "art", art, pal)
     }
     let title_font = font(TYPE_BODY, WEIGHT_MEDIUM)
     let artist_font = font(TYPE_CONTROL, WEIGHT_REGULAR)
-    let title_color = if spec.playing {
+    let title_color = if current {
         pal.accent_text
     } else if spec.disabled {
         pal.text_faint
@@ -265,12 +302,12 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, pal: Palette
     } else {
         v.text_box("title", spec.title, .Fill, .Hug, title_st)
     }
-    if spec.playing && !spec.show_index {
+    if current && !spec.show_index {
         if spec.title_w > 0.0 { v.space() }
-        playing_indicator(mut v, "bars", true, pal.accent_text, ICON_SM, "")
+        playing_indicator(mut v, "bars", spec.playing, pal.accent_text, ICON_SM, "")
     }
     if spec.duration.len() > 0u64 {
-        if spec.title_w > 0.0 && (!spec.playing || spec.show_index) { v.space() }
+        if spec.title_w > 0.0 && (!current || spec.show_index) { v.space() }
         let duration_st = v.style(ui.Style {
             font: numbers_font(TYPE_XS)
             color: .Some(if spec.disabled { pal.text_faint } else { pal.text_muted })
@@ -295,11 +332,12 @@ pub struct CollectionHeaderSpec {
 /// Longest name drawn at [[TYPE_HERO]].
 const HERO_MAX_BYTES: u64 = 24
 
-/// Artwork beside the kind, title, meta line and description of a collection.
-pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHeaderSpec, pal: Palette) {
-    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: COLLECTION_HEADER_GAP, align: .Center }, |mut v| {
-        let art = ArtworkSpec { size: spec.artwork_size, large: true, image: spec.image, label: "" }
-        artwork(mut v, "art", art, pal)
+/// Artwork beside the kind, title, meta line and description of a collection. `on_cover` makes the
+/// cover a button named `cover_label` that opens it large.
+pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHeaderSpec, cover_label: str, pal: Palette, move on_cover: Option<Msg>) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: COLLECTION_HEADER_GAP, align: .End }, |mut v| {
+        let art = ArtworkSpec { size: spec.artwork_size, large: true, image: spec.image, label: "", shadow: true }
+        cover_button(mut v, "art", art, cover_label, pal, move on_cover)
         v.col("text", ui.Box { w: .Fill, h: .Hug, gap: SPACE_1 }, |mut v| {
             if spec.kind.len() > 0u64 {
                 let kind_st = v.style(ui.Style { font: font(TYPE_XS, WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
@@ -323,9 +361,92 @@ pub fn collection_header<Msg>(mut v: ui.View<Msg>, key: str, spec: CollectionHea
     })
 }
 
+/// A large cover that opens when clicked. Without a message it is only a picture.
+pub fn cover_button<Msg>(mut v: ui.View<Msg>, key: str, spec: ArtworkSpec, label: str, pal: Palette, move on_click: Option<Msg>) {
+    let id = v.scope_id().child(key)
+    let press = press_amount(mut v, key, id, pal)
+    let radius = if spec.round { spec.size * 0.5 } else { ARTWORK_RADIUS_LG }
+    let st = v.style(ui.Style { radius, scale: 1.0 - PRESS_SINK * press, focus_for: pal.focus_target(id) })
+    v.stack(key, ui.Box { w: .Fixed { pt: spec.size }, h: .Fixed { pt: spec.size }, style: st }, |mut v| {
+        let click = move on_click
+        if click is .Some(msg) {
+            v.on_click(move msg)
+            v.describe_label(label)
+        } else {
+            v.decorative()
+        }
+        artwork(mut v, "cover", spec, pal)
+    })
+}
+
+/// A cover over its name and one line of detail. A click opens it. Under the pointer, or while its
+/// music plays, a round button at the corner plays or pauses it without opening it.
+pub struct CoverCardSpec {
+    pub title: view str
+    pub detail: view str = ""
+    /// Accessible name of the card, and of its play button.
+    pub label: view str = ""
+    pub play_label: view str = ""
+    pub image: Option<ui.ImageId> = .None
+    pub width: f32
+    pub playing: bool = false
+    /// Draws the picture as a circle, for artists.
+    pub round: bool = false
+}
+
+/// Height of a [[cover_card]] `w` points wide.
+pub fn cover_card_h(w: f32, has_detail: bool) -> f32 {
+    w + CARD_NAME_H + (if has_detail { CARD_DETAIL_H } else { 0.0 })
+}
+
+/// Draws a [[CoverCardSpec]]. The play button is a sibling over the card, so both have their own
+/// name and their own click.
+pub fn cover_card<Msg>(mut v: ui.View<Msg>, key: str, spec: CoverCardSpec, pal: Palette, move on_open: Msg, move on_play: Option<Msg>) {
+    let base = v.scope_id().child(key)
+    let card_id = base.child("card")
+    let play_id = base.child("play_layer").child("play").child("action")
+    let over = v.is_hovered(card_id) || v.is_hovered(play_id)
+    let can_play = on_play is .Some(_)
+    let shown = ui.clamp01(v.spring("${key}_play", if can_play && (over || spec.playing) { 1.0 } else { 0.0 }, HOVER_MOTION))
+    let cover_w = spec.width - SPACE_2 * 2.0
+    let h = cover_card_h(spec.width, spec.detail.len() > 0u64)
+    v.stack(key, ui.Box { w: .Fixed { pt: spec.width }, h: .Fixed { pt: h } }, |mut v| {
+        let st = v.style(ui.Style {
+            bg: .Some(if over { pal.hover } else { ui.Color.clear() })
+            hover_bg: .Some(pal.hover)
+            pressed_bg: .Some(pal.raised)
+            radius: RADIUS_LG
+            pad: ui.Insets.all(SPACE_2)
+            focus_for: pal.focus_target(card_id)
+        })
+        v.col("card", ui.Box { w: .Fill, h: .Fill, style: st }, |mut v| {
+            v.on_click(move on_open)
+            v.describe_label(spec.label)
+            artwork(mut v, "cover", ArtworkSpec { size: cover_w, large: true, round: spec.round, image: spec.image, label: "" }, pal)
+            v.spacer("gap", .Fill, .Fixed { pt: SPACE_2 })
+            let name_font = font(TYPE_BODY, WEIGHT_MEDIUM)
+            let name_st = v.style(ui.Style { font: name_font, color: .Some(if spec.playing { pal.accent_text } else { pal.text }) })
+            fitted_text_box(mut v, "name", spec.title, name_font, cover_w, .Fill, name_st)
+            if spec.detail.len() > 0u64 {
+                let detail_font = font(TYPE_CONTROL, WEIGHT_REGULAR)
+                let detail_st = v.style(ui.Style { font: detail_font, color: .Some(pal.text_muted) })
+                fitted_text_box(mut v, "detail", spec.detail, detail_font, cover_w, .Fill, detail_st)
+            }
+        })
+        let play = move on_play
+        if play is .Some(msg) && shown > 0.01 {
+            let inset = SPACE_2 * 2.0
+            let layer_st = v.style(ui.Style { opacity: shown, pad: ui.Insets { left: 0.0, top: SPACE_2 + cover_w - PLAY_CARD - SPACE_2 + SPACE_2 * (1.0 - shown), right: inset, bottom: 0.0 } })
+            v.row("play_layer", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, style: layer_st }, |mut v| {
+                play_button(mut v, "play", spec.play_label, PlaySpec { size: PLAY_CARD, playing: spec.playing, shadow: true }, pal, move msg)
+            })
+        }
+    })
+}
+
 // --- Sidebar item ---
 
-/// One row of the sidebar navigation or library list: 32 points high, optional icon, selected
+/// One row of the sidebar navigation: 36 points high, optional icon, selected
 /// state and a click message.
 pub struct SidebarItemSpec {
     pub label: str
@@ -339,7 +460,7 @@ pub struct SidebarItemSpec {
 pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, pal: Palette, move on_click: Option<Msg>) {
     let id = v.scope_id().child(key)
     let ink = if spec.selected { pal.text } else { pal.text_muted }
-    let weight = if spec.selected { WEIGHT_MEDIUM } else { WEIGHT_REGULAR }
+    let weight = WEIGHT_MEDIUM
     let clickable = !spec.disabled && on_click is .Some(_)
     let st = if spec.disabled {
         v.style(ui.Style {
@@ -369,9 +490,9 @@ pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, p
         }
         match spec.icon {
             .None => {}
-            .Some(kind) => icon(mut v, "icon", kind, IconSpec { size: ICON_SM, color: if spec.selected { pal.accent_text } else { pal.text_faint } })
+            .Some(kind) => icon(mut v, "icon", kind, IconSpec { size: ICON_LG, color: if spec.selected { pal.text } else { pal.text_muted } })
         }
-        let label_st = v.style(ui.Style { font: font(TYPE_CONTROL, weight), color: .Some(ink) })
+        let label_st = v.style(ui.Style { font: font(TYPE_BODY, weight), color: .Some(ink) })
         v.text("label", spec.label, label_st)
     })
 }
@@ -459,7 +580,9 @@ pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, 
             v.on_key(.Home, ui.Mods {}, on_event(SeekEvent.Commit(0u64)))
             v.on_key(.End, ui.Mods {}, on_event(SeekEvent.Commit(duration)))
         }
-        paint_slider_track(mut v, "visual", ratio, SliderLook { width, track_h: SEEK_TRACK_H, thumb: SEEK_THUMB, fill: pal.accent, grip }, pal)
+        let over = slider_hover(mut v, spec.disabled)
+        let fill = ui.Color.over_srgb(pal.text, pal.accent, over)
+        paint_slider_track(mut v, "visual", ratio, SliderLook { width, track_h: SEEK_TRACK_H, thumb: SEEK_THUMB, fill, grip, over }, pal)
     })
 }
 
@@ -525,11 +648,21 @@ pub fn volume_slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: Volum
             v.on_key(.Home, ui.Mods {}, on_change(0.0))
             v.on_key(.End, ui.Mods {}, on_change(1.0))
         }
-        paint_slider_track(mut v, "visual", value, SliderLook { width, track_h: VOLUME_TRACK_H, thumb: VOLUME_THUMB, fill: pal.text, grip }, pal)
+        let over = slider_hover(mut v, spec.disabled)
+        let fill = ui.Color.over_srgb(pal.text, pal.accent, over)
+        paint_slider_track(mut v, "visual", value, SliderLook { width, track_h: VOLUME_TRACK_H, thumb: VOLUME_THUMB, fill, grip, over }, pal)
     })
 }
 
-/// Sizes and fill of a slider, and how far its thumb is held, from 0 to 1.
+/// How far a slider has reacted to the pointer: its fill turns red and its thumb appears.
+priv fn slider_hover<Msg>(mut v: ui.View<Msg>, disabled: bool) -> f32 {
+    let id = v.scope_id().child("action")
+    let over = !disabled && v.is_hovered(id)
+    ui.clamp01(v.spring("over", if over { 1.0 } else { 0.0 }, HOVER_MOTION))
+}
+
+/// Sizes and fill of a slider, how far its thumb is held and how far the pointer has brought it
+/// out, from 0 to 1.
 @derive(Copy)
 priv struct SliderLook {
     width: f32
@@ -537,6 +670,7 @@ priv struct SliderLook {
     thumb: f32
     fill: ui.Color
     grip: f32
+    over: f32
 }
 
 /// Decorative track, fill and circular thumb shared by the seek bar and volume slider. The thumb
@@ -544,7 +678,9 @@ priv struct SliderLook {
 priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, look: SliderLook, pal: Palette) {
     let travel = look.width - look.thumb
     let thumb_x = travel * ratio
-    let fill_w = if ratio > 0.0 { thumb_x + look.thumb * 0.5 } else { 0.0 }
+    // Without its thumb the fill ends exactly at the value.
+    let bare_w = look.width * ratio
+    let fill_w = if ratio > 0.0 { bare_w + (thumb_x + look.thumb * 0.5 - bare_w) * look.over } else { 0.0 }
     v.stack(key, ui.Box.fill(), |mut v| {
         v.decorative()
         v.row("track_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
@@ -574,6 +710,7 @@ priv fn paint_slider_track<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, look:
                 shadow_blur: CONTROL_SHADOW_BLUR
                 shadow_dy: CONTROL_SHADOW_DY
                 shadow_alpha: SHADOW_ALPHA
+                opacity: look.over
                 scale: 1.0 + THUMB_GROW * look.grip
             })
             v.col("thumb", ui.Box { w: .Fixed { pt: look.thumb }, h: .Fixed { pt: look.thumb }, style: thumb_st }, |mut _v| {})

@@ -1,0 +1,114 @@
+/// The now playing screen: the cover, large, over the colour it has most of. It comes up from the
+/// player bar with a click on the small cover or by dragging it, and goes back the same way.
+namespace desktop.player
+
+/// Size the large cover is decoded at.
+const BIG_ART_PX: u64 = 640u64
+
+/// Share of the way the cover has to be dragged to stay open, or to close.
+const DROP_SHARE: f32 = 0.18
+
+/// Share of the window's height that dragging covers from one end to the other.
+const DRAG_SPAN: f32 = 0.6
+
+/// Movement in points below which a press on the cover is a click.
+const DRAG_SLOP: f32 = 5.0
+
+/// Share of the screen's width the cover may take beside the text.
+const COVER_SHARE: f32 = 0.42
+
+/// How far up the screen is, from 0 to 1. Call it on every draw, so it can move from where it was.
+pub fn stage_amount(state: State, mut v: ui.View<desktop.Msg>) -> f32 {
+    let target = match state.lift {
+        .Some(amount) => amount
+        .None => if state.expanded { 1.0 } else { 0.0 }
+    }
+    ui.clamp01(v.spring("now_playing_rise", target, design.STAGE_MOTION))
+}
+
+/// Turns a drag of a cover into messages. `from` is where the screen starts: 0 closed, 1 open.
+/// `taps` makes a press without movement open or close it.
+priv fn drag_msg(ev: ui.DragEvent, from: f32, win_h: f32, taps: bool) -> Option<desktop.Msg> {
+    if ev.kind is .Cancel { return .Some(desktop.Msg.Player(Msg.Drop(from))) }
+    let moved = ev.y - ev.start_y
+    if std.f32.abs(moved) < DRAG_SLOP {
+        // The toolkit sends no click from something that can be dragged, so a press that stays put
+        // is one here. A drag that came back to its start is not.
+        return if ev.kind is .End && taps { .Some(desktop.Msg.Player(Msg.Expand(from < 0.5))) } else { .None }
+    }
+    let amount = ui.clamp01(from - moved / (win_h * DRAG_SPAN))
+    .Some(desktop.Msg.Player(if ev.kind is .End { Msg.Drop(amount) } else { Msg.Lift(amount) }))
+}
+
+/// The small cover in the player bar: a click or a pull upwards opens the screen.
+priv fn draw_bar_cover(state: State, spec: design.ArtworkSpec, pal: design.Palette, win_h: f32, mut v: ui.View<desktop.Msg>) {
+    let id = v.scope_id().child("art")
+    let over = v.is_hovered(id)
+    let from = if state.expanded { 1.0 } else { 0.0 }
+    let glyph: design.Icon = if state.expanded { .ChevronDown } else { .ChevronUp }
+    let label = if state.expanded { desktop.text.player_collapse() } else { desktop.text.player_expand() }
+    let st = v.style(ui.Style { radius: design.ARTWORK_RADIUS_SM, focus_for: pal.focus_target(id) })
+    v.stack("art", ui.Box { w: .Fixed { pt: spec.size }, h: .Fixed { pt: spec.size }, style: st }) { mut v =>
+        v.on_click(desktop.Msg.Player(Msg.Expand(!state.expanded)))
+        v.on_drag(|ev| drag_msg(ev, from, win_h, state.lift is .None))
+        v.describe_label(label)
+        design.artwork(mut v, "cover", design.ArtworkSpec { size: spec.size, image: spec.image, glyph: if over { .Some(glyph) } else { .None } }, pal)
+    }
+}
+
+/// Draws the screen `rise` of the way up, between the title bar and the player bar.
+pub fn draw_stage(state: State, rise: f32, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    if rise <= 0.0 { return }
+    let .Some(track) = state.playback.item else { return }
+    let h = screen.win_h - design.TITLEBAR_H - design.PLAYER_BAR_H
+    let w = screen.win_w
+    let side = std.f32.round(std.num.min<f32>(std.num.min<f32>(h - design.SPACE_12 * 2.0, w * COVER_SHARE), design.VIEWER_MAX))
+    let text_w = w - side - design.SPACE_12 * 3.0
+    let top = match design.tone_color(state.art_tone) { .Some(tone) => design.tint(pal, tone), .None => pal.panel }
+    v.col("now_stage", ui.Box { w: .Fixed { pt: w }, h: .Fill, pad: ui.Insets { left: 0.0, top: (1.0 - rise) * h, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let back = v.style(ui.Style { bg: .Some(pal.panel), gradient: .Some(ui.Gradient { from: top, to: pal.panel, vertical: true }) })
+        v.stack("screen", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: back }) { mut v =>
+            v.row("body", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: design.SPACE_12, pad: ui.Insets.xy(design.SPACE_12, 0.0) }) { mut v =>
+                let image = if state.big_image is .Some(_) { state.big_image } else { state.art_image }
+                v.stack("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+                    v.on_drag(|ev| drag_msg(ev, 1.0, screen.win_h, false))
+                    design.artwork(mut v, "art", design.ArtworkSpec { size: side, large: true, image, label: desktop.text.viewer_cover(track.name), shadow: true }, pal)
+                }
+                draw_stage_text(state, track, pal, text_w, mut v)
+            }
+            v.row("close_row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(design.SPACE_3) }) { mut v =>
+                design.icon_button(mut v, "close", desktop.text.player_collapse(), .ChevronDown, design.IconButtonSpec { size: .Lg }, pal, desktop.Msg.Player(Msg.Expand(false)))
+            }
+        }
+    }
+}
+
+priv fn draw_stage_text(state: State, track: music.Track, pal: design.Palette, text_w: f32, mut v: ui.View<desktop.Msg>) {
+    let from_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
+    let artist_font = design.font(design.TYPE_HEADING, design.WEIGHT_MEDIUM)
+    let album_font = design.font(design.TYPE_BODY, design.WEIGHT_REGULAR)
+    let from_st = v.style(ui.Style { font: from_font, color: .Some(pal.text_muted) })
+    let title_size = if track.name.len() > TITLE_HERO_MAX_BYTES { design.TYPE_DISPLAY } else { design.TYPE_HERO }
+    let title_st = v.style(ui.Style { font: design.font(title_size, design.WEIGHT_BOLD), color: .Some(pal.text) })
+    let artist_st = v.style(ui.Style { font: artist_font, color: .Some(pal.text) })
+    let album_st = v.style(ui.Style { font: album_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
+    v.col("text", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        if state.playback.context is .Some(context) && context.name.len() > 0u64 && context.name != track.album_name {
+            design.fitted_text_box(mut v, "from", desktop.text.player_playing_from(context.name), from_font, text_w, .Fill, from_st)
+        }
+        v.text_box("title", track.name, .Fill, .Hug, title_st)
+        v.describe_heading()
+        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+        design.fitted_text_box(mut v, "artist", artist, artist_font, text_w, .Hug, artist_st)
+        if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
+        v.describe_label(artist)
+        if track.album_name.len() > 0u64 {
+            design.fitted_text_box(mut v, "album", track.album_name, album_font, text_w, .Hug, album_st)
+            if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
+            v.describe_label(track.album_name)
+        }
+    }
+}
+
+/// Longest name drawn at the largest type size.
+const TITLE_HERO_MAX_BYTES: u64 = 24u64

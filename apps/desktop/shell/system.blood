@@ -4,6 +4,13 @@ namespace desktop.shell
 pub const TRAY_ID_NOW_PLAYING: str = "now_playing"
 pub const TRAY_ID_PLAY_PAUSE: str = "play_pause"
 pub const TRAY_ID_NEXT: str = "next"
+pub const TRAY_ID_PREVIOUS: str = "previous"
+pub const TRAY_ID_LIKE: str = "like"
+pub const TRAY_ID_SHUFFLE: str = "shuffle"
+pub const TRAY_ID_SLEEP_OFF: str = "sleep_off"
+pub const TRAY_ID_SLEEP_SONG: str = "sleep_song"
+/// Followed by the minutes.
+pub const TRAY_ID_SLEEP: str = "sleep_"
 pub const TRAY_ID_OPEN: str = "open"
 pub const TRAY_ID_QUIT: str = "quit"
 
@@ -41,6 +48,9 @@ pub enum PlayerIntent {
 @derive(Copy, Eq, Show)
 pub enum SystemAction {
     Player(PlayerIntent)
+    Like
+    Shuffle
+    Sleep(SleepChoice)
     OpenWindow
     Quit
 }
@@ -122,7 +132,7 @@ pub fn MediaSync.new() -> MediaSync {
 
 pub fn TraySync.new() -> TraySync {
     TraySync {
-        menu: tray_menu(music.Playback {}, music.PlayerSetup.NotInstalled)
+        menu: tray_menu(TrayState {}, music.PlayerSetup.NotInstalled)
         tooltip: desktop.text.window_title()
         generation: 1u64
     }
@@ -142,6 +152,12 @@ pub fn tray_action(id: str, playback: music.Playback) -> Option<SystemAction> {
     if id == TRAY_ID_NOW_PLAYING { .Some(SystemAction.OpenWindow) }
     else if id == TRAY_ID_PLAY_PAUSE { .Some(SystemAction.Player(play_pause_intent(playback))) }
     else if id == TRAY_ID_NEXT { .Some(SystemAction.Player(PlayerIntent.SkipNext)) }
+    else if id == TRAY_ID_PREVIOUS { .Some(SystemAction.Player(PlayerIntent.SkipPrev)) }
+    else if id == TRAY_ID_LIKE { .Some(SystemAction.Like) }
+    else if id == TRAY_ID_SHUFFLE { .Some(SystemAction.Shuffle) }
+    else if id == TRAY_ID_SLEEP_OFF { .Some(SystemAction.Sleep(.Off)) }
+    else if id == TRAY_ID_SLEEP_SONG { .Some(SystemAction.Sleep(.SongEnd)) }
+    else if sleep_minutes(id) is .Some(minutes) { .Some(SystemAction.Sleep(.Minutes(minutes))) }
     else if id == TRAY_ID_OPEN { .Some(SystemAction.OpenWindow) }
     else if id == TRAY_ID_QUIT { .Some(SystemAction.Quit) }
     else { .None }
@@ -174,21 +190,88 @@ pub fn tray_song_label(playback: music.Playback, setup: music.PlayerSetup) -> st
     }
 }
 
-/// The tray menu: current song (disabled), Play/Pause, Next, Open and Quit with stable ids.
-pub fn tray_menu(playback: music.Playback, setup: music.PlayerSetup) -> Vec<music.TrayItem> {
-    let playing = setup.is_ready() && playback.status == .Playing
+/// The minutes in a sleep timer's menu id.
+priv fn sleep_minutes(id: str) -> Option<u64> {
+    for minutes in SLEEP_MINUTES { if id == "${TRAY_ID_SLEEP}${minutes}" { return .Some(minutes) } }
+    .None
+}
+
+/// What the tray menu shows besides the player's setup.
+pub struct TrayState {
+    pub playback: music.Playback = music.Playback {}
+    pub saved: bool = false
+    pub sleep: SleepChoice = .Off
+}
+
+/// The tray menu, in groups: the song, its controls, the sleep timer, the app. Ids are stable.
+pub fn tray_menu(state: TrayState, setup: music.PlayerSetup) -> Vec<music.TrayItem> {
+    let playback = state.playback
+    let ready = setup.is_ready()
+    let playing = ready && playback.status == .Playing
+    let has_song = ready && playback.item is .Some(_)
     let toggle_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
-    let items: Vec<music.TrayItem> = []
-    items.push(music.TrayItem {
-        id: TRAY_ID_NOW_PLAYING
-        label: tray_song_label(playback, setup)
-        enabled: false
-    })
-    items.push(music.TrayItem { id: TRAY_ID_PLAY_PAUSE, label: toggle_label, enabled: true })
-    items.push(music.TrayItem { id: TRAY_ID_NEXT, label: desktop.text.player_next(), enabled: true })
-    items.push(music.TrayItem { id: TRAY_ID_OPEN, label: desktop.text.tray_open(), enabled: true })
-    items.push(music.TrayItem { id: TRAY_ID_QUIT, label: desktop.text.tray_quit(), enabled: true })
+    let like_label = if state.saved { desktop.text.player_saved() } else { desktop.text.player_save() }
+    let items: Vec<music.TrayItem> = [
+        music.TrayItem { id: TRAY_ID_NOW_PLAYING, label: tray_song_label(playback, setup), enabled: false },
+        tray_line(1u64),
+        music.TrayItem { id: TRAY_ID_PLAY_PAUSE, label: toggle_label },
+        music.TrayItem { id: TRAY_ID_NEXT, label: desktop.text.player_next() },
+        music.TrayItem { id: TRAY_ID_PREVIOUS, label: desktop.text.player_prev() },
+        tray_line(2u64),
+        music.TrayItem { id: TRAY_ID_LIKE, label: like_label, enabled: has_song },
+        music.TrayItem { id: TRAY_ID_SHUFFLE, label: desktop.text.collection_shuffle(), enabled: ready && playback.actions.set_shuffle, checked: playback.shuffle },
+    ]
+    let menu = desktop.text.sleep_timer()
+    for minutes in SLEEP_MINUTES {
+        items.push(music.TrayItem { id: "${TRAY_ID_SLEEP}${minutes}", label: desktop.text.sleep_minutes(minutes), checked: state.sleep == .Minutes(minutes), menu: menu.clone() })
+    }
+    items.push(music.TrayItem { id: TRAY_ID_SLEEP_SONG, label: desktop.text.sleep_song(), enabled: has_song, checked: state.sleep == .SongEnd, menu: menu.clone() })
+    items.push(music.TrayItem { id: TRAY_ID_SLEEP_OFF, label: desktop.text.sleep_off(), checked: state.sleep == .Off, menu })
+    items.push(tray_line(3u64))
+    items.push(music.TrayItem { id: TRAY_ID_OPEN, label: desktop.text.tray_open() })
+    items.push(music.TrayItem { id: TRAY_ID_QUIT, label: desktop.text.tray_quit() })
     items
+}
+
+priv fn tray_line(n: u64) -> music.TrayItem { music.TrayItem { id: "line_${n}", label: "", separator: true } }
+
+/// Tooltip of the tray icon: the song while there is one, or the app's name.
+pub fn tray_tooltip(playback: music.Playback, setup: music.PlayerSetup) -> str {
+    if setup.is_ready() && playback.item is .Some(track) && track.name.len() > 0u64 {
+        desktop.text.tray_now_playing(track.name, track.artist_names)
+    } else {
+        desktop.text.window_title()
+    }
+}
+
+/// What the taskbar button shows for the player.
+pub fn taskbar_state(playback: music.Playback, saved: bool, setup: music.PlayerSetup) -> windows_host.TaskbarState {
+    let ready = setup.is_ready()
+    let playing = playback.status == .Playing
+    let has_song = ready && playback.item is .Some(_)
+    windows_host.TaskbarState {
+        song: if has_song { tray_tooltip(playback, setup) } else { "" }
+        playing: ready && playing
+        saved
+        has_song
+        can_toggle: ready && (if playing { playback.actions.pause } else { playback.actions.play })
+        can_previous: ready && playback.actions.skip_prev
+        can_next: ready && playback.actions.skip_next
+        previous_label: desktop.text.player_prev()
+        toggle_label: if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
+        next_label: desktop.text.player_next()
+        like_label: if saved { desktop.text.player_saved() } else { desktop.text.player_save() }
+    }
+}
+
+/// The tasks in the right-click menu of the taskbar icon.
+pub fn taskbar_tasks() -> Vec<windows_host.TaskbarTask> {
+    [
+        windows_host.TaskbarTask { id: TRAY_ID_PLAY_PAUSE, title: desktop.text.task_play_pause() },
+        windows_host.TaskbarTask { id: TRAY_ID_NEXT, title: desktop.text.player_next() },
+        windows_host.TaskbarTask { id: TRAY_ID_PREVIOUS, title: desktop.text.player_prev() },
+        windows_host.TaskbarTask { id: TRAY_ID_LIKE, title: desktop.text.task_like() },
+    ]
 }
 
 /// System media controls state for the current snapshot, or `.None` when they should be cleared.

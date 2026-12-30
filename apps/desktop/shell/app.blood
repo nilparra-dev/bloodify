@@ -45,6 +45,7 @@ pub struct App {
     pub theme_ticks: u64
     pub media: MediaSync
     pub tray: TraySync
+    pub sleep: SleepTimer
     pub placement: WindowSync
     /// Set by the first turn, the geometry timer, a resize and visible pump ticks; the launcher
     /// reads the window rectangle only when it is set, so a hidden window does not poll the host.
@@ -58,6 +59,7 @@ pub struct App {
     pub artist: desktop.artist.State
     pub search: desktop.search.State
     pub player: desktop.player.State
+    pub viewer: desktop.viewer.State
     pub queue: desktop.queue.State
     pub palette: desktop.palette.State
     pub setup: desktop.setup.State
@@ -110,6 +112,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         theme_ticks: 0u64
         media: MediaSync.new()
         tray: TraySync.new()
+        sleep: SleepTimer {}
         placement: WindowSync.new()
         geometry_due: true
         last_focus: ui.Id.none()
@@ -119,6 +122,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         artist: desktop.artist.State.new()
         search: desktop.search.State.new()
         player: desktop.player.State.new()
+        viewer: desktop.viewer.State {}
         queue: desktop.queue.State.new()
         palette: desktop.palette.State.new()
         setup: desktop.setup.State.new()
@@ -270,7 +274,9 @@ priv fn update_impl(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop
             let o = desktop.player.on(mut s.player, move m, shell_ctx, mut cmds)
             finish(mut s, shell_ctx.owner, o, mut cmds)
             remember_playback(mut s, mut cmds)
+            sync_tray(mut s)
         }
+        .Viewer(m) => { let o = desktop.viewer.on(mut s.viewer, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Queue(m) => { let o = desktop.queue.on(mut s.queue, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Palette(m) => { let o = desktop.palette.on(mut s.palette, move m, shell_ctx, mut cmds); finish(mut s, shell_ctx.owner, o, mut cmds) }
         .Setup(m) => { let o = desktop.setup.on(mut s.setup, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
@@ -348,6 +354,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
                 s.window_w = w
                 s.window_h = h
                 s.sidebar.resize(h)
+                request_sidebar_covers(mut s, mut cmds)
             }
             if scale_changed {
                 s.placement.scale = info.scale
@@ -381,6 +388,10 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         }
         .PressEnded(token) => {
             if token == s.press_token { s.pointer_down = false }
+        }
+        .SleepEnded(token) => {
+            if s.sleep.finish(token) { pause_for_sleep(mut s, mut cmds) }
+            sync_tray(mut s)
         }
         .GeometryTick => {
             s.geometry_due = true
@@ -431,6 +442,10 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         .PlaySearchTrack(index) => {
             if index < s.search.tracks.len() {
                 let uri = s.search.tracks[index].uri.clone()
+                if !s.player.resting && now_playing(s.player).is_song(uri) {
+                    cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayPause))
+                    return
+                }
                 let me = s.background.shell_owner
                 let _ = music.Player.play(me, .Some(uri))
                 shell_started(mut s, 1u64, mut cmds)
@@ -438,8 +453,10 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         }
         .SidebarScrolled(dy) => {
             s.sidebar.scroll(dy)
+            request_sidebar_covers(mut s, mut cmds)
         }
         .ImageUploaded(ready) => {
+            s.sidebar.receive_image(ready)
             send_image_ready(mut cmds, ready)
         }
         .Retry => {
@@ -468,6 +485,13 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             quit_app(mut s, mut cmds)
         }
     }
+}
+
+/// Asks for the covers of the playlists the sidebar shows.
+pub fn request_sidebar_covers(mut s: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.ArtworkStore } {
+    let me = s.background.shell_owner
+    let count = s.sidebar.request_covers(me)
+    shell_started(mut s, count, mut cmds)
 }
 
 /// Applies a saved placement once the preferences arrive and keeps the Windows startup entry in
@@ -517,6 +541,12 @@ pub fn apply_desktop_event(mut app: App, move event: music.DesktopEvent, mut cmd
     let action = desktop_event_action(event, app.media.playback)
     match action {
         .Some(SystemAction.Player(intent)) => send_player_intent(mut app, intent, mut cmds),
+        .Some(SystemAction.Like) => cmds.send(desktop.Msg.Player(desktop.player.Msg.ToggleSave)),
+        .Some(SystemAction.Shuffle) => cmds.send(desktop.Msg.Player(desktop.player.Msg.ToggleShuffle)),
+        .Some(SystemAction.Sleep(choice)) => {
+            set_sleep(mut app, choice, mut cmds)
+            sync_tray(mut app)
+        }
         .Some(SystemAction.OpenWindow) => show_window(mut app),
         .Some(SystemAction.Quit) => quit_app(mut app, mut cmds),
         .None => {}
@@ -540,6 +570,24 @@ pub fn send_player_intent(mut app: App, intent: PlayerIntent, mut cmds: ui.Cmds<
     }
     app.background.expect(me, 1u64)
     cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump))
+}
+
+/// Pauses because the sleep timer ran out. Music that already stopped stays as it is.
+pub fn pause_for_sleep(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Player } {
+    if app.player.playback.status == .Playing { send_player_intent(mut app, .Pause, mut cmds) }
+}
+
+/// Rebuilds the tray menu and its tooltip. The launcher shows them when they changed.
+pub fn sync_tray(mut app: App) {
+    let ready = app.player_setup.is_ready() && !app.media.failed
+    let playback = if ready { app.player.playback.clone() } else { music.Playback {} }
+    let tooltip = tray_tooltip(playback, app.player_setup)
+    let menu = tray_menu(TrayState { playback, saved: app.player.saved, sleep: app.sleep.choice }, app.player_setup)
+    if app.tray.menu != menu || app.tray.tooltip != tooltip {
+        app.tray.menu = menu
+        app.tray.tooltip = tooltip
+        app.tray.generation += 1u64
+    }
 }
 
 /// Shows, restores and focuses the main window.
@@ -576,20 +624,12 @@ pub fn resume_sync(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
 /// Recomputes the tray menu and media controls from the latest player state, requests cover art
 /// when the track changes and publishes changes to the desktop host.
 pub fn sync_integration(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.ArtworkStore, music.Desktop } {
+    needs { music.ArtworkStore, music.Desktop, music.Player } {
     let ready = app.player_setup.is_ready() && !app.media.failed
     let effective = if ready { app.media.playback.clone() } else { music.Playback {} }
 
-    let menu = tray_menu(effective, app.player_setup)
-    if app.tray.menu != menu {
-        app.tray.menu = menu
-        app.tray.generation += 1u64
-    }
-    let tooltip = desktop.text.window_title()
-    if app.tray.tooltip != tooltip {
-        app.tray.tooltip = tooltip
-        app.tray.generation += 1u64
-    }
+    if app.sleep.song_ended(effective) { pause_for_sleep(mut app, mut cmds) }
+    sync_tray(mut app)
 
     let wanted_url = media_artwork_url(effective, app.player_setup)
     if app.live && wanted_url != app.media.artwork_url {
@@ -716,6 +756,8 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 
     s.nav.owner = music.new_owner()
     s.pages_entered = true
+    // A page opened from the now playing screen has to be seen.
+    s.player.expanded = false
     send_entered(mut s, mut cmds)
 }
 
@@ -768,10 +810,11 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
         hair: if s.placement.scale > 0.0 { 1.0 / s.placement.scale } else { 1.0 }
         ..design.resolve(s.preferences.theme, s.windows_dark)
     }
-    let screen = Screen { win_w: s.window_w, win_h: s.window_h }
+    let now = now_playing(s.player)
+    let screen = Screen { win_w: s.window_w, win_h: s.window_h, now: now.clone() }
     let queue_side = s.queue.open && queue_beside(s.window_w)
     // Pages size their columns from the window width, so take off what the queue uses.
-    let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h, logo: s.logo }
+    let page_screen = Screen { win_w: if queue_side { s.window_w - QUEUE_PANEL_W - design.PANEL_MARGIN } else { s.window_w }, win_h: s.window_h, logo: s.logo, now }
     // The guide explains the same problems itself, so a banner there repeats it and moves the page.
     let notice: Option<NoticeKind> = if s.nav.current is .Setup { .None } else { current_notice(s) }
     let root_style = v.style(ui.Style { bg: .Some(pal.backdrop) })
@@ -780,14 +823,21 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
         v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
         v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_titlebar(s.nav, pal, mut v)
-            v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("stage", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+                let rise = desktop.player.stage_amount(s.player, mut v)
                 v.row("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
-                    v.col("content_margin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
-                            draw_notice(mut v, notice, pal)
-                            draw_page(s, pal, page_screen, mut v)
+                    if rise < 1.0 {
+                        draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
+                        v.col("content_margin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
+                                draw_notice(mut v, notice, pal)
+                                draw_page(s, pal, page_screen, mut v)
+                            }
                         }
+                    } else {
+                        // Nothing under the now playing screen can be seen, clicked or reached.
+                        v.space()
                     }
                     if queue_side {
                         v.spacer("queue_gap", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
@@ -798,6 +848,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                         v.spacer("right_margin", .Fixed { pt: design.PANEL_MARGIN }, .Fill)
                     }
                 }
+                desktop.player.draw_stage(s.player, rise, pal, page_screen, mut v)
             }
             desktop.player.draw_bar(s.player, pal, screen, mut v)
         }
@@ -821,7 +872,18 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
             })
         }
         desktop.player.draw_devices(s.player, pal, mut v)
+        desktop.viewer.draw(s.viewer, pal, screen, mut v)
         desktop.palette.draw(s.palette, pal, screen, mut v)
+    }
+}
+
+/// What the player has, for the pages.
+pub fn now_playing(player: desktop.player.State) -> NowPlaying {
+    let playback = player.playback
+    NowPlaying {
+        track: match playback.item { .Some(track) => .Some(track.uri.clone()), .None => .None }
+        context: match playback.context { .Some(context) => context.uri.clone(), .None => .None }
+        playing: playback.status == .Playing
     }
 }
 
@@ -899,6 +961,8 @@ pub fn images_in_use(s: App) -> Vec<ui.ImageId> {
     desktop.palette.images_in_use(s.palette, mut out)
     desktop.player.images_in_use(s.player, mut out)
     desktop.queue.images_in_use(s.queue, mut out)
+    desktop.viewer.images_in_use(s.viewer, mut out)
+    s.sidebar.images_in_use(mut out)
     out
 }
 
@@ -1146,6 +1210,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     let timing = FrameLog.new(timings)
     if timings { print_timing("state", elapsed_ms(state_started, std.perf.now_ns())) }
     let healthy_marked = false
+    let shown_taskbar = windows_host.TaskbarState {}
     let input = windows_host.InputState {}
     let first_frame_done = false
     while runner.next(
@@ -1178,6 +1243,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             if timings { print_timing("first-frame", elapsed_ms(started_ns, std.perf.now_ns())) }
             if live {
                 request_player_snapshots(mut state)
+                let _ = windows_host.set_taskbar_tasks(taskbar_tasks())
             }
         }
         let seen = windows_host.input_state()
@@ -1227,6 +1293,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
         // upload on the first visible pass after restore.
         if state.placement.visible {
             while state.pending_uploads.take() is .Some(upload) {
+                let tone = design.cover_tone(upload.pixels.view_of())
                 let existing = registry.find(upload.url, upload.width, upload.height)
                 let image = match existing {
                     .Some(id) => id
@@ -1243,7 +1310,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                 let _ = runner.send(
                     mut state,
                     ui.app.MAIN,
-                    desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image })),
+                    desktop.Msg.Shell(desktop.ShellMsg.ImageUploaded(ImageReady { request: upload.request, image, tone })),
                     { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
                 )
             }
@@ -1286,6 +1353,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             let shown = music.Desktop.show_tray(state.tray.tooltip, state.tray.menu, tray_ch.sink())
             tray_generation = state.tray.generation
             state.placement.tray_available = shown.is_ok()
+        }
+
+        if live && state.placement.visible {
+            let bar = taskbar_state(state.player.playback, state.player.saved, state.player_setup)
+            // Windows can refuse while the button is being made, so it is offered again next turn.
+            if shown_taskbar != bar && windows_host.show_taskbar(windows_host.app_window(), bar) { shown_taskbar = bar }
         }
 
         if state.placement.restore_requested {

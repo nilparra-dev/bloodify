@@ -374,30 +374,58 @@ priv fn collect_quit(mut app: desktop.shell.App, move msg: desktop.Msg) -> bool
     quit
 }
 
-test "tray menu reflects playback and keeps stable action ids" {
-    let paused = desktop.shell.tray_menu(sample_playback(false), music.PlayerSetup.Ready)
-    assert paused.len() == 5u64
-    let track = music.demo.track(0u64)
-    assert paused[0u64].id == desktop.shell.TRAY_ID_NOW_PLAYING
-    assert !paused[0u64].enabled
-    assert paused[0u64].label == desktop.text.tray_now_playing(track.name, track.artist_names)
-    assert paused[1u64].id == desktop.shell.TRAY_ID_PLAY_PAUSE
-    assert paused[1u64].label == desktop.text.player_play()
-    assert paused[2u64].id == desktop.shell.TRAY_ID_NEXT
-    assert paused[3u64].id == desktop.shell.TRAY_ID_OPEN
-    assert paused[4u64].id == desktop.shell.TRAY_ID_QUIT
+priv fn item(menu: Vec<music.TrayItem>, id: str) -> music.TrayItem {
+    for each in menu { if each.id == id { return each.clone() } }
+    music.TrayItem { id: "missing", label: "" }
+}
 
-    let playing = desktop.shell.tray_menu(sample_playback(true), music.PlayerSetup.Ready)
-    assert playing[1u64].label == desktop.text.player_pause()
-    for i in 0..5u64 {
-        assert playing[i].id == paused[i].id
+test "tray menu reflects playback, and every item that can be clicked does something" {
+    let paused = desktop.shell.tray_menu(desktop.shell.TrayState { playback: sample_playback(false) }, music.PlayerSetup.Ready)
+    let track = music.demo.track(0u64)
+    assert paused[0].id == desktop.shell.TRAY_ID_NOW_PLAYING && !paused[0].enabled
+    assert paused[0].label == desktop.text.tray_now_playing(track.name, track.artist_names)
+    assert item(paused, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play()
+    assert item(paused, desktop.shell.TRAY_ID_SLEEP_OFF).checked
+    for each in paused {
+        assert each.separator || desktop.shell.tray_action(each.id, sample_playback(false)) is .Some(_)
     }
 
-    let nothing = desktop.shell.tray_menu(music.Playback {}, music.PlayerSetup.Ready)
-    assert nothing[0u64].label == desktop.text.player_nothing()
-    let not_ready = desktop.shell.tray_menu(sample_playback(true), music.PlayerSetup.NeedsKey)
-    assert not_ready[0u64].label == desktop.text.player_nothing()
-    assert not_ready[1u64].label == desktop.text.player_play()
+    let state = desktop.shell.TrayState { playback: sample_playback(true), saved: true, sleep: .Minutes(30u64) }
+    let playing = desktop.shell.tray_menu(state, music.PlayerSetup.Ready)
+    assert item(playing, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_pause()
+    assert item(playing, desktop.shell.TRAY_ID_LIKE).label == desktop.text.player_saved()
+    assert item(playing, "sleep_30").checked && !item(playing, desktop.shell.TRAY_ID_SLEEP_OFF).checked
+    for i in 0..playing.len() { assert playing[i].id == paused[i].id }
+
+    let not_ready = desktop.shell.tray_menu(desktop.shell.TrayState { playback: sample_playback(true) }, music.PlayerSetup.NeedsKey)
+    assert not_ready[0].label == desktop.text.player_nothing()
+    assert item(not_ready, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play()
+    assert !item(not_ready, desktop.shell.TRAY_ID_LIKE).enabled
+}
+
+priv fn pick(id: str) -> desktop.Msg { desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(music.DesktopEvent.TrayCommand { id: id.clone() })) }
+
+test "the sleep timer pauses once, and a replaced one does nothing" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.PlayPause))
+        assert app.player.playback.status == .Playing
+
+        deliver(mut app, pick("sleep_15"))
+        let old = app.sleep.token
+        deliver(mut app, pick("sleep_30"))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.SleepEnded(old)))
+        assert app.player.playback.status == .Playing && app.sleep.choice == .Minutes(30u64)
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.SleepEnded(app.sleep.token)))
+        assert app.player.playback.status == .Paused && app.sleep.choice == .Off
+
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.PlayPause))
+        deliver(mut app, pick(desktop.shell.TRAY_ID_SLEEP_SONG))
+        assert app.player.playback.status == .Playing && app.sleep.choice == .SongEnd
+        deliver(mut app, desktop.Msg.Player(desktop.player.Msg.Next))
+        assert app.player.playback.status == .Paused && app.sleep.choice == .Off
+    }
 }
 
 test "media state maps playback, setup and artwork" {
@@ -703,7 +731,7 @@ priv fn draw_music_parts(_s: u8, mut v: ui.View<u8>) {
             kind: "Playlist"
             meta: "Demo Listener - 10,000 songs"
             description: "A description long enough to need layout"
-        }, pal)
+        }, "Open the cover", pal, .Some(7u8))
         design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image: .None, label: "" }, pal)
         design.playing_indicator(mut v, "bars", true, pal.accent_text, design.ICON_SM, "")
         design.seek_bar(mut v, "seek", "Seek", design.SeekSpec { position_ms: 42_000u64, duration_ms: 180_000u64, width: 240.0 }, pal, |ev| match ev { .Preview(_) => 1u8, .Commit(_) => 2u8, .Cancel => 3u8 })
@@ -784,12 +812,13 @@ test "sidebar playlists are virtual and redraw without heap allocations" {
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         assert app.sidebar.playlists.len() == 40u64
         let long_ix = 8u64
+        app.sidebar.scroll(design.SIDEBAR_LIST_ROW_H * 3.0)
         let long_name = app.sidebar.playlists[long_ix].name.clone()
         assert long_name.len() > 28u64
         let uri = app.sidebar.playlists[long_ix].uri.clone()
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
         let at0 = app.sidebar.list.shown()
-        assert at0.first == 0u64 && at0.end > long_ix
+        assert at0.first <= long_ix && at0.end > long_ix
 
         let scene = ui.Scene.open<desktop.Msg>(512u64, 1120.0, 720.0)
         let shell = ui.FakeShell {}

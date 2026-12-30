@@ -18,6 +18,36 @@ pub fn draw_empty_page(key: str, title: str, heading: str, body: str, pal: desig
     }
 }
 
+/// Height of the bar that stays over a list once the page's header has scrolled away.
+pub const PINNED_H: f32 = 60.0 * design.TEXT_SCALE
+
+/// What the pinned bar shows.
+pub struct PinnedSpec {
+    pub title: view str
+    pub shown: bool
+    /// Main colour of the page's cover, packed by `design.cover_tone`.
+    pub tone: u32 = 0
+    pub playing: bool = false
+    pub width: f32
+}
+
+/// The name of the page and its play button, over the top of its list. It fades in when `shown`.
+pub fn draw_pinned(mut v: ui.View<desktop.Msg>, spec: PinnedSpec, pal: design.Palette, move on_play: desktop.Msg) {
+    let amount = ui.clamp01(v.spring("pinned", if spec.shown { 1.0 } else { 0.0 }, design.HOVER_MOTION))
+    if amount <= 0.01 { return }
+    let fill = match design.tone_color(spec.tone) { .Some(tone) => design.tint(pal, tone), .None => pal.raised }
+    let st = v.style(ui.Style { bg: .Some(fill), opacity: amount })
+    let title_font = design.font(design.TYPE_HEADING, design.WEIGHT_BOLD)
+    let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
+    v.row("pinned", ui.Box { w: .Fill, h: .Fixed { pt: PINNED_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0), style: st }) { mut v =>
+        // A press here must not reach the song underneath.
+        v.on_input_masked(ui.InputMask.of(.Down), { move _ev => ui.Reply<desktop.Msg>.Take })
+        let label = if spec.playing { desktop.text.player_pause() } else { desktop.text.collection_play() }
+        design.play_button(mut v, "play", label, design.PlaySpec { size: design.PLAY_CARD, playing: spec.playing }, pal, move on_play)
+        design.fitted_text_box(mut v, "title", spec.title, title_font, spec.width - design.PLAY_CARD - design.SPACE_3, .Fill, title_st)
+    }
+}
+
 /// Style of a page's title.
 pub fn title_style(mut v: ui.View<desktop.Msg>, pal: design.Palette) -> ui.StyleId {
     v.style(ui.Style { font: design.font(design.TYPE_TITLE, design.WEIGHT_BOLD), color: .Some(pal.text) })

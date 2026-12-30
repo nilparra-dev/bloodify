@@ -191,7 +191,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 let rows_open = v.open_list("results", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(design.PANEL_MARGIN, 0.0) }, at)
                 for i in at.first..at.end {
                     if i < state.rows.len() {
-                        draw_row(state, state.rows[i], i, inner_w, pal, mut v)
+                        draw_row(state, state.rows[i], i, inner_w, screen.now, pal, mut v)
                     }
                 }
                 v.end(move rows_open)
@@ -694,7 +694,7 @@ priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     }
 }
 
-priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, now: desktop.shell.NowPlaying, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     match row {
         .Header(kind) => {
             let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
@@ -708,7 +708,10 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
                 let track = state.tracks[index]
                 let meta = state.track_meta[index]
                 let image = image_key(state, artwork_url(track.artwork))
-                let title_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 120.0 }
+                let current = now.is_song(track.uri)
+                // The song on now ends with the moving bars.
+                let bars_w = if current { design.ICON_SM + design.SONG_ROW_GAP } else { 0.0 }
+                let title_w = if inner_w > ROW_EXTRA_W + 120.0 { inner_w - ROW_EXTRA_W - bars_w } else { 120.0 }
                 let spec = design.SongRowSpec {
                     title: track.name
                     artist: track.artist_names
@@ -716,6 +719,8 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
                     duration: meta.duration
                     show_artwork: true
                     disabled: !track.is_playable()
+                    current
+                    playing: current && now.playing
                     artwork_image: image
                     title_w
                     artist_w: title_w

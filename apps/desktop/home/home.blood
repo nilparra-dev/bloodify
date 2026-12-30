@@ -171,6 +171,9 @@ pub enum Msg {
     OpenTile(u64)
     OpenArtist(u64)
     OpenPlaylist(u64)
+    PlayTile(u64)
+    PlayArtist(u64)
+    PlayPlaylist(u64)
 }
 
 pub fn State.new() -> State {
@@ -222,7 +225,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     // has room and their content still starts on `PAGE_EDGE`.
                     pad: ui.Insets { left: design.PANEL_MARGIN, top: design.PAGE_TOP, right: design.PANEL_MARGIN, bottom: design.PAGE_EDGE }
                 }) { mut v =>
-                    draw_tiles(state, pal, inner_w, mut v)
+                    draw_tiles(state, pal, inner_w, screen.now, mut v)
                     if loading {
                         draw_songs_skeleton(mut v, pal, inner_w)
                         return
@@ -232,15 +235,15 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                         // The rows' own side padding makes the gap between the columns.
                         let column_w = (inner_w - design.SPACE_6) * 0.5
                         v.row("songs", ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
-                            draw_recent_section(state, pal, column_w, mut v)
-                            draw_top_section(state, pal, column_w, mut v)
+                            draw_recent_section(state, pal, column_w, screen.now, mut v)
+                            draw_top_section(state, pal, column_w, screen.now, mut v)
                         }
                     } else {
-                        draw_recent_section(state, pal, inner_w, mut v)
-                        draw_top_section(state, pal, inner_w, mut v)
+                        draw_recent_section(state, pal, inner_w, screen.now, mut v)
+                        draw_top_section(state, pal, inner_w, screen.now, mut v)
                     }
-                    draw_artists_section(state, pal, inner_w, mut v)
-                    draw_playlists_section(state, pal, inner_w, mut v)
+                    draw_artists_section(state, pal, inner_w, screen.now, mut v)
+                    draw_playlists_section(state, pal, inner_w, screen.now, mut v)
                 }
             })
         }
@@ -261,7 +264,7 @@ priv fn tile_columns(inner_w: f32) -> u64 {
     if inner_w >= 820.0 { 4u64 } else if inner_w >= 560.0 { 3u64 } else { 2u64 }
 }
 
-priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     if state.tiles.is_empty() { return }
     let columns = tile_columns(inner_w)
     let gap = design.SPACE_2
@@ -269,9 +272,6 @@ priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, mut v: ui.Vi
     // Only full rows, unless there is a single one.
     let full = state.tiles.len() / columns * columns
     let count = if full == 0u64 { state.tiles.len() } else { full }
-    let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
-    let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
-    let name_w = tile_w - TILE_H - design.SPACE_3 * 2.0
     v.col("tiles", ui.Box { w: .Fill, h: .Hug, gap, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
         let i = 0u64
         while i < count {
@@ -279,29 +279,7 @@ priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, mut v: ui.Vi
                 let j = i
                 while j < count && j < i + columns {
                     let tile = state.tiles[j]
-                    let id = v.scope_id().child("tile_${j}")
-                    let st = v.style(ui.Style {
-                        bg: .Some(pal.raised)
-                        hover_bg: .Some(pal.raised_strong)
-                        pressed_bg: .Some(pal.hover)
-                        radius: design.RADIUS_LG
-                        clip_children: true
-                        focus_for: pal.focus_target(id)
-                    })
-                    v.row("tile_${j}", ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: TILE_H }, align: .Center, gap: design.SPACE_3, style: st }) { mut v =>
-                        v.on_click(desktop.Msg.Home(Msg.OpenTile(j)))
-                        v.describe_label(tile.title)
-                        if tile.uri is .None {
-                            let liked_st = v.style(ui.Style { bg: .Some(pal.accent) })
-                            v.row("liked", ui.Box { w: .Fixed { pt: TILE_H }, h: .Fixed { pt: TILE_H }, align: .Center, justify: .Center, style: liked_st }) { mut v =>
-                                v.decorative()
-                                design.icon(mut v, "heart", .HeartFilled, design.IconSpec { size: design.ICON_LG, color: design.on_accent() })
-                            }
-                        } else {
-                            design.artwork(mut v, "cover", design.ArtworkSpec { size: TILE_H, image: tile.image, label: "" }, pal)
-                        }
-                        design.fitted_text_box(mut v, "name", tile.title, name_font, name_w, .Fill, name_st)
-                    }
+                    draw_tile(mut v, "tile_${j}", tile, j, tile_w, now, pal)
                     j += 1u64
                 }
             }
@@ -310,20 +288,68 @@ priv fn draw_tiles(state: State, pal: design.Palette, inner_w: f32, mut v: ui.Vi
     }
 }
 
-priv fn draw_top_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
-    if state.top.is_empty() { return }
-    v.col("top_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-        design.section_label(mut v, "heading", desktop.text.home_top_title(), design.SONG_ROW_PAD_X, pal)
-        draw_songs(state.top, "top", pal, inner_w, |i| desktop.Msg.Home(Msg.PlayTop(i)), mut v)
+/// One shortcut. The play button comes in at its right end under the pointer, and stays while the
+/// list plays.
+priv fn draw_tile(mut v: ui.View<desktop.Msg>, key: str, tile: Tile, ix: u64, width: f32, now: desktop.shell.NowPlaying, pal: design.Palette) {
+    let base = v.scope_id().child(key)
+    let open_id = base.child("open")
+    let playing = tile.uri is .Some(uri) && now.plays_list(uri)
+    let over = v.is_hovered(open_id) || v.is_hovered(base.child("play_layer").child("play").child("action"))
+    let shown = ui.clamp01(v.spring("${key}_play", if over || playing { 1.0 } else { 0.0 }, design.HOVER_MOTION))
+    let name_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
+    let name_st = v.style(ui.Style { font: name_font, color: .Some(if playing { pal.accent_text } else { pal.text }) })
+    let play_w = if over || playing { design.PLAY_BAR + design.SPACE_2 } else { 0.0 }
+    let name_w = width - TILE_H - design.SPACE_3 * 2.0 - play_w
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TILE_H } }) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(if over { pal.raised_strong } else { pal.raised })
+            hover_bg: .Some(pal.raised_strong)
+            pressed_bg: .Some(pal.hover)
+            radius: design.RADIUS_MD
+            clip_children: true
+            focus_for: pal.focus_target(open_id)
+        })
+        v.row("open", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: design.SPACE_3, style: st }) { mut v =>
+            v.on_click(desktop.Msg.Home(Msg.OpenTile(ix)))
+            v.describe_label(tile.title)
+            if tile.uri is .None {
+                let liked_st = v.style(ui.Style { bg: .Some(pal.accent) })
+                v.row("liked", ui.Box { w: .Fixed { pt: TILE_H }, h: .Fixed { pt: TILE_H }, align: .Center, justify: .Center, style: liked_st }) { mut v =>
+                    v.decorative()
+                    design.icon(mut v, "heart", .HeartFilled, design.IconSpec { size: design.ICON_LG, color: design.on_accent() })
+                }
+            } else {
+                design.artwork(mut v, "cover", design.ArtworkSpec { size: TILE_H, image: tile.image, label: "" }, pal)
+            }
+            design.fitted_text_box(mut v, "name", tile.title, name_font, name_w, .Fill, name_st)
+        }
+        if shown > 0.01 {
+            let layer_st = v.style(ui.Style { opacity: shown, pad: ui.Insets { left: 0.0, top: 0.0, right: design.SPACE_2, bottom: 0.0 } })
+            v.row("play_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: layer_st }) { mut v =>
+                let label = if playing { desktop.text.pause_list(tile.title) } else { desktop.text.play_list(tile.title) }
+                design.play_button(mut v, "play", label, design.PlaySpec { size: design.PLAY_BAR, playing, shadow: true }, pal, desktop.Msg.Home(Msg.PlayTile(ix)))
+            }
+        }
     }
 }
 
-priv fn draw_songs(items: Vec<RecentItem>, key: str, pal: design.Palette, inner_w: f32, on_play: |u64| -> desktop.Msg, mut v: ui.View<desktop.Msg>) {
+priv fn draw_top_section(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
+    if state.top.is_empty() { return }
+    v.col("top_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
+        design.section_title(mut v, "heading", desktop.text.home_top_title(), design.SONG_ROW_PAD_X, pal)
+        draw_songs(state.top, "top", pal, inner_w, now, |i| desktop.Msg.Home(Msg.PlayTop(i)), mut v)
+    }
+}
+
+priv fn draw_songs(items: Vec<RecentItem>, key: str, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, on_play: |u64| -> desktop.Msg, mut v: ui.View<desktop.Msg>) {
     let text_w = inner_w - design.ARTWORK_ROW_SIZE - design.SONG_DURATION_W - design.SONG_ROW_GAP * 3.0
-    let title_w = if text_w > 120.0 { text_w } else { 120.0 }
     v.col("${key}_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
         for i in 0..items.len() {
             let item = items[i]
+            let current = now.is_song(item.track.uri)
+            // The song on now ends with the moving bars.
+            let fit_w = if current { text_w - design.ICON_SM - design.SONG_ROW_GAP } else { text_w }
+            let title_w = if fit_w > 100.0 { fit_w } else { 100.0 }
             design.song_row(
                 mut v,
                 "${key}_${i}",
@@ -334,6 +360,8 @@ priv fn draw_songs(items: Vec<RecentItem>, key: str, pal: design.Palette, inner_
                     duration: item.duration
                     show_artwork: true
                     disabled: !item.track.is_playable()
+                    current
+                    playing: current && now.playing
                     artwork_image: item.image
                     title_w
                     artist_w: title_w
@@ -345,35 +373,21 @@ priv fn draw_songs(items: Vec<RecentItem>, key: str, pal: design.Palette, inner_
     }
 }
 
-priv fn draw_artists_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_artists_section(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     if state.artists.is_empty() { return }
     let gap = design.SPACE_2
     let row_w = inner_w + design.SPACE_2 * 2.0
     let columns = grid_columns(row_w, gap)
     let card_w = (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
     let count = if state.artists.len() < columns { state.artists.len() } else { columns }
-    let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
-    let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
-    let label_w = card_w - design.SPACE_4
     v.col("artists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
-        design.section_label(mut v, "heading", desktop.text.home_artists_title(), design.SONG_ROW_PAD_X, pal)
+        design.section_title(mut v, "heading", desktop.text.home_artists_title(), design.SONG_ROW_PAD_X, pal)
         v.row("artists_row", ui.Box { w: .Fill, h: .Hug, gap, align: .Start, pad: ui.Insets.xy(design.PAGE_EDGE - design.PANEL_MARGIN - design.SPACE_2, 0.0) }) { mut v =>
             for i in 0..count {
                 let item = state.artists[i]
-                let id = v.scope_id().child("artist_${i}")
-                let st = v.style(ui.Style {
-                    hover_bg: .Some(pal.hover)
-                    pressed_bg: .Some(pal.raised)
-                    radius: design.RADIUS_LG
-                    pad: ui.Insets.all(design.SPACE_2)
-                    focus_for: pal.focus_target(id)
-                })
-                v.col("artist_${i}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: st }) { mut v =>
-                    v.on_click(desktop.Msg.Home(Msg.OpenArtist(i)))
-                    v.describe_label(item.artist.name)
-                    design.artwork(mut v, "photo", design.ArtworkSpec { size: label_w, large: true, image: item.image, label: "" }, pal)
-                    design.fitted_text_box(mut v, "name", item.artist.name, name_font, label_w, .Fill, name_st)
-                }
+                let playing = now.plays_list(item.artist.uri)
+                let play_label = if playing { desktop.text.pause_list(item.artist.name) } else { desktop.text.play_list(item.artist.name) }
+                design.cover_card(mut v, "artist_${i}", design.CoverCardSpec { title: item.artist.name, label: item.artist.name, play_label, image: item.image, width: card_w, playing, round: true }, pal, desktop.Msg.Home(Msg.OpenArtist(i)), .Some(desktop.Msg.Home(Msg.PlayArtist(i))))
             }
         }
     }
@@ -436,9 +450,9 @@ priv fn draw_section_error(mut v: ui.View<desktop.Msg>, pal: design.Palette, fai
     }
 }
 
-priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     v.col("recent_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }) { mut v =>
-        design.section_label(mut v, "heading", desktop.text.home_recent_title(), design.SONG_ROW_PAD_X, pal)
+        design.section_title(mut v, "heading", desktop.text.home_recent_title(), design.SONG_ROW_PAD_X, pal)
         match state.recent_status {
             // The page skeleton covers this state.
             .Loading => {}
@@ -453,7 +467,7 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
             .Failed { problem } => {
                 draw_section_error(mut v, pal, desktop.text.home_recent_failed_title(), problem, "recent_retry", desktop.Msg.Home(Msg.Reload))
             }
-            .Ready => draw_songs(state.recent, "recent", pal, inner_w, |i| desktop.Msg.Home(Msg.PlayRecent(i)), mut v)
+            .Ready => draw_songs(state.recent, "recent", pal, inner_w, now, |i| desktop.Msg.Home(Msg.PlayRecent(i)), mut v)
         }
     }
 }
@@ -464,9 +478,9 @@ priv fn grid_columns(row_w: f32, gap: f32) -> u64 {
     if fit < GRID_COLUMNS { GRID_COLUMNS } else { fit }
 }
 
-priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     v.col("playlists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
-        design.section_label(mut v, "heading", desktop.text.home_playlists_title(), design.SONG_ROW_PAD_X, pal)
+        design.section_title(mut v, "heading", desktop.text.home_playlists_title(), design.SONG_ROW_PAD_X, pal)
         match state.playlists_status {
             .Loading => {}
             .Empty => {
@@ -487,40 +501,15 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                 let row_w = inner_w + design.SPACE_2 * 2.0
                 let columns = grid_columns(row_w, gap)
                 let card_w = (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
-                let art_w = card_w - design.SPACE_4
-                let art_size = art_w
-                let name_font = design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM)
-                let name_st = v.style(ui.Style { font: name_font, color: .Some(pal.text) })
-                let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
-                let meta_st = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted) })
-                let label_w = card_w - design.SPACE_4
                 let i: u64 = 0u64
                 while i < state.playlists.len() {
                     v.row("playlist_row_${i}", ui.Box { w: .Fill, h: .Hug, gap, align: .Start, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
                         let j = i
                         while j < state.playlists.len() && j < i + columns {
-                            let image = state.playlists[j].image
-                            let name = state.playlists[j].playlist.name
-                            let owner = state.playlists[j].playlist.owner_name
-                            let card_id = v.scope_id().child("playlist_card_${j}")
-                            let card_st = v.style(ui.Style {
-                                hover_bg: .Some(pal.hover)
-                                pressed_bg: .Some(pal.raised)
-                                border_w: pal.hair
-                                border: .Some(ui.Color.clear())
-                                radius: design.RADIUS_LG
-                                pad: ui.Insets.all(design.SPACE_2)
-                                focus_for: pal.focus_target(card_id)
-                            })
-                            v.col("playlist_card_${j}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: card_st }) { mut v =>
-                                v.on_click(desktop.Msg.Home(Msg.OpenPlaylist(j)))
-                                v.describe_label(state.playlists[j].label)
-                                design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: true, image, label: "" }, pal)
-                                design.fitted_text_box(mut v, "name", name, name_font, label_w, .Fill, name_st)
-                                if owner.len() > 0u64 {
-                                    design.fitted_text_box(mut v, "owner", owner, meta_font, label_w, .Fill, meta_st)
-                                }
-                            }
+                            let item = state.playlists[j]
+                            let playing = now.plays_list(item.playlist.uri)
+                            let play_label = if playing { desktop.text.pause_list(item.playlist.name) } else { desktop.text.play_list(item.playlist.name) }
+                            design.cover_card(mut v, "playlist_card_${j}", design.CoverCardSpec { title: item.playlist.name, detail: item.playlist.owner_name, label: item.label, play_label, image: item.image, width: card_w, playing }, pal, desktop.Msg.Home(Msg.OpenPlaylist(j)), .Some(desktop.Msg.Home(Msg.PlayPlaylist(j))))
                             j += 1u64
                         }
                     }
@@ -613,6 +602,23 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             }
             desktop.shell.Outcome.none()
         }
+        .PlayTile(index) => {
+            if index < state.tiles.len() {
+                cmds.send(desktop.Msg.Player(match state.tiles[index].uri {
+                    .Some(uri) => desktop.player.Msg.ToggleList(uri.clone())
+                    .None => desktop.player.Msg.PlayLiked
+                }))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .PlayArtist(index) => {
+            if index < state.artists.len() { cmds.send(desktop.Msg.Player(desktop.player.Msg.ToggleList(state.artists[index].artist.uri.clone()))) }
+            desktop.shell.Outcome.none()
+        }
+        .PlayPlaylist(index) => {
+            if index < state.playlists.len() { cmds.send(desktop.Msg.Player(desktop.player.Msg.ToggleList(state.playlists[index].playlist.uri.clone()))) }
+            desktop.shell.Outcome.none()
+        }
         .OpenArtist(index) => {
             if index < state.artists.len() {
                 cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: state.artists[index].artist.uri.clone() })))
@@ -637,7 +643,7 @@ priv fn play_songs(items: Vec<RecentItem>, index: u64, mut cmds: ui.Cmds<desktop
         if items[i].track.is_playable() { uris.push(items[i].track.uri.clone()) }
     }
     let track = items[index].track.uri.clone()
-    cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayFrom { start: music.PlayStart.Songs { uris }, track }))
+    cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayOrPause { start: music.PlayStart.Songs { uris }, track }))
 }
 
 priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Catalog } {

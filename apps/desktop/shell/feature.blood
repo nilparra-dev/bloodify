@@ -31,14 +31,34 @@ pub fn Outcome.requested(n: u64) -> Outcome {
     Outcome { requests: n }
 }
 
-/// What drawing may read besides the palette: the window size and the uploaded logo. Drawing never
-/// starts work.
-@derive(Copy, Eq, Show)
+/// What the player has now, so any page can mark it and offer to pause it.
+@derive(Eq, Show)
+pub struct NowPlaying {
+    pub track: Option<music.Uri> = .None
+    /// The playlist, album or artist it plays from.
+    pub context: Option<music.Uri> = .None
+    pub playing: bool = false
+}
+
+/// True when `uri` is the player's song, playing or paused.
+pub fn NowPlaying.is_song(now: NowPlaying, uri: music.Uri) -> bool {
+    now.track is .Some(track) && track == uri
+}
+
+/// True while the player plays from the list `uri`.
+pub fn NowPlaying.plays_list(now: NowPlaying, uri: music.Uri) -> bool {
+    now.playing && now.context is .Some(context) && context == uri
+}
+
+/// What drawing may read besides the palette: the window size, the uploaded logo and what plays.
+/// Drawing never starts work.
+@derive(Eq, Show)
 pub struct Screen {
     pub win_w: f32
     pub win_h: f32
     /// The Bloodify logo, once the window holds it.
     pub logo: Option<ui.ImageId> = .None
+    pub now: NowPlaying = NowPlaying {}
 }
 
 /// One answer from an interface service, wrapped so features can receive their own answers
@@ -81,6 +101,8 @@ pub fn ServiceAnswer.request(answer: ServiceAnswer) -> Option<music.RequestId> {
 pub struct ImageReady {
     pub request: music.RequestId
     pub image: ui.ImageId
+    /// The cover's main colour, packed by `design.cover_tone`.
+    pub tone: u32 = 0
 }
 
 /// Lifecycle notice the shell sends every routed page feature when the route, window or

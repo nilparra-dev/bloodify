@@ -56,7 +56,7 @@ design.install_fonts(mut runner, base_dir)
 
 `design.icon` draws an outline icon with `ui.canvas` strokes and triangles on a 24-unit grid. The Windows host has no outline symbol face (`v.icon` only handles files, emoji and pass-through glyphs there), so the set is drawn as vectors and stays identical in both themes.
 
-37 icons are available: `Play`, `Pause`, `Next`, `Previous`, `Shuffle`, `Repeat`, `RepeatOne`, `Volume`, `Muted`, `Queue`, `Heart`, `HeartFilled`, `Playlist`, `Album`, `Artist`, `Search`, `Settings`, `Home`, `Library`, `Plus`, `Close`, `Check`, `ChevronLeft`, `ChevronRight`, `ChevronDown`, `More`, `Copy`, `Clock`, `Download`, `User`, `Warning`, `Music`, `Theme`, `Power`, `Tray`, `Key` and `Devices`.
+38 icons are available: `Play`, `Pause`, `Next`, `Previous`, `Shuffle`, `Repeat`, `RepeatOne`, `Volume`, `Muted`, `Queue`, `Heart`, `HeartFilled`, `Playlist`, `Album`, `Artist`, `Search`, `Settings`, `Home`, `Library`, `Plus`, `Close`, `Check`, `ChevronLeft`, `ChevronRight`, `ChevronDown`, `ChevronUp`, `More`, `Copy`, `Clock`, `Download`, `User`, `Warning`, `Music`, `Theme`, `Power`, `Tray`, `Key` and `Devices`.
 
 ```blood
 // Decorative: skipped by screen readers
@@ -98,7 +98,7 @@ design.button(mut v, "delete", "Delete playlist", design.ButtonSpec { kind: .Sec
 
 ```blood
 design.icon_button(mut v, "mute", "Mute", .Muted, design.IconButtonSpec { kind: .Ghost }, pal, .Toggle)
-design.icon_button(mut v, "play", "Play", .Play, design.IconButtonSpec { kind: .Primary, size: .Lg }, pal, .Play)
+design.play_button(mut v, "play", "Play", design.PlaySpec { playing: s.playing }, pal, .Play)
 ```
 
 `label` is the accessible name and the icon itself is decorative. `IconButtonSpec`: `kind`, `size`, `disabled`. Sides are 28, 32 and 36. The icon is 16 px except on `.Lg`, which uses 20.
@@ -286,7 +286,9 @@ A group of related rows with a hairline edge. The last argument of `card_row` dr
 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_HEADER_SIZE, large: true, image: .None, label: "Album cover" }, pal)
 ```
 
-Square artwork with 4 pt corners, or 8 pt when `large` is true. Drawn uncropped with nothing on top: no overlay, blur, text or controls. The box around the image clips its corners. A missing image draws a neutral `raised` placeholder with a faint music icon. `label` names the image and an empty label makes it decorative.
+Square artwork with 4 pt corners, or 8 pt when `large` is true. `round` makes it a circle, for people, and `shadow` lifts a cover that stands on its own. `glyph` darkens it and draws a symbol, as rows do under the pointer. The box around the image clips its corners.
+
+`cover_button` is a cover that opens when clicked. `cover_card` is a cover over its name, with a round play button that comes in under the pointer. A missing image draws a neutral `raised` placeholder with a faint music icon. `label` names the image and an empty label makes it decorative.
 
 ### song_row and song_row_ix
 
@@ -306,7 +308,7 @@ for i in at.first..at.end {
 }
 ```
 
-`SongRowSpec`: `title`, `artist`, `label`, `duration` (all borrowed `view str` fields, so callers can pass cached text without cloning), `index` (zero-based, drawn as `index + 1` when `show_index`), `show_artwork` (48 pt row when true, 36 pt when false), `playing`, `selected`, `disabled`, `artwork_image`, `title_w` and `artist_w` (zero means no cutting). `label` is a prepared accessible name; when empty the row names itself from "title, artist" or just the title. Every row, static or clickable, carries that name. A playing row shows `playing_indicator` in the index column and titles in `accent_text`. A disabled row uses `text_faint`, is marked `DISABLED` and ignores clicks. With `on_play` the row is a focusable button activated by click, Enter or Space; pass `on_play` as `.None` for a static row. Lists that cache titles and labels per item use `fitted_text_box` through this component.
+`SongRowSpec`: `title`, `artist`, `label`, `duration` (all borrowed `view str` fields, so callers can pass cached text without cloning), `index` (zero-based, drawn as `index + 1` when `show_index`), `show_artwork` (48 pt row when true, 36 pt when false), `current` (the player's song), `playing` (it is not paused), `selected`, `disabled`, `artwork_image`, `title_w` and `artist_w` (zero means no cutting). `label` is a prepared accessible name; when empty the row names itself from "title, artist" or just the title. Every row, static or clickable, carries that name. A playing row shows `playing_indicator` in the index column and titles in `accent_text`. A disabled row uses `text_faint`, is marked `DISABLED` and ignores clicks. With `on_play` the row is a focusable button activated by click, Enter or Space; pass `on_play` as `.None` for a static row. Lists that cache titles and labels per item use `fitted_text_box` through this component.
 
 ### collection_header
 
@@ -315,11 +317,13 @@ design.collection_header(
     mut v,
     "header",
     design.CollectionHeaderSpec { title: "Late night coding", kind: "Playlist", meta: "Demo Listener, 120 songs", description: "A long playlist.", image: .None },
+    "Open the cover",
     pal,
+    .Some(.OpenCover),
 )
 ```
 
-Large 8 pt-radius artwork beside the kind label, 28 pt title (a heading for screen readers), meta line and description. `CollectionHeaderSpec` takes borrowed `view str` fields (`title`, `kind`, `meta`, `description`), the title wraps in a filling text box instead of overflowing, and `artwork_size` defaults to `ARTWORK_HEADER_SIZE` (160).
+Large 8 pt-radius artwork beside the kind label, 48 pt title (28 pt for long names) (a heading for screen readers), meta line and description. `CollectionHeaderSpec` takes borrowed `view str` fields (`title`, `kind`, `meta`, `description`), the title wraps in a filling text box instead of overflowing, and `artwork_size` defaults to `ARTWORK_HEADER_SIZE` (208). Pages pass `design.header_artwork(window_h)`, which is smaller in a low window.
 
 ### sidebar_item
 

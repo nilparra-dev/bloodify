@@ -11,11 +11,11 @@ pub const MAX_PENDING_COMMANDS: u64 = 16
 pub const MAX_PENDING_SAVES: u64 = 8
 
 /// Width the artwork is decoded at for the bar.
-const ART_PX: u64 = 64u64
+const ART_PX: u64 = 96u64
 
 /// Left and right sections of the bar; the transport takes the rest of the width.
-const NOW_W: f32 = 280.0
-const RIGHT_W: f32 = 280.0
+const NOW_W: f32 = 296.0
+const RIGHT_W: f32 = 296.0
 
 /// Volume slider width inside the right section.
 const VOLUME_W: f32 = 100.0
@@ -32,6 +32,9 @@ const TICK_MS_U64: u64 = 1000u64
 
 /// Volume step for the keyboard shortcut, in whole percent (5%).
 const VOLUME_KEY_STEP: u8 = 5u8
+
+/// Volume after unmuting when the app started muted.
+const UNMUTE_DEFAULT: u8 = 50u8
 
 /// What an optimistic command changed, so a refusal can put the old value back.
 @derive(Copy, Eq, Show)
@@ -101,11 +104,12 @@ priv struct ToRestore {
     repeat: bool = false
 }
 
-/// Playback being started inside a list, with the song to play alone if Spotify refuses.
+/// Playback being started inside a list, with the song to play alone if Spotify refuses. Liked Songs
+/// started from outside its page has none.
 @derive(Eq, Show)
 priv struct PendingStart {
     request: music.RequestId
-    track: music.Uri
+    track: Option<music.Uri>
 }
 
 /// Player bar's state: the latest playback and setup snapshots, optimistic control state,
@@ -146,6 +150,18 @@ pub struct State {
     /// True while a page dialog is open, so the bar's window shortcuts stay quiet.
     pub modal_open: bool
     tick_armed: bool
+    /// The now playing screen is open.
+    pub expanded: bool
+    /// How far the cover has been dragged up, from 0 to 1, while it is held.
+    pub lift: Option<f32>
+    /// Main colour of the cover, packed by `design.cover_tone`.
+    pub art_tone: u32
+    /// The same cover for the now playing screen.
+    big_url: str
+    big_request: Option<music.RequestId>
+    pub big_image: Option<ui.ImageId>
+    /// Volume before muting.
+    unmuted: u8
 }
 
 /// Player bar's messages.
@@ -154,6 +170,21 @@ pub enum Msg {
     PlayPause
     /// Play `track` and then the songs after it in its list.
     PlayFrom { start: music.PlayStart, track: music.Uri }
+    /// The same, unless `track` is the player's song already: then pause it or go on.
+    PlayOrPause { start: music.PlayStart, track: music.Uri }
+    /// Play a playlist, album or artist from its start, or pause it while it plays.
+    ToggleList(music.Uri)
+    /// Play Liked Songs from the newest.
+    PlayLiked
+    ToggleMute
+    /// Open or close the now playing screen.
+    Expand(bool)
+    /// The cover is being dragged; the screen follows it, from 0 to 1.
+    Lift(f32)
+    /// The cover was let go at this height.
+    Drop(f32)
+    OpenAlbum
+    OpenArtist
     Prev
     Next
     Seek(design.SeekEvent)
@@ -205,6 +236,13 @@ pub fn State.new() -> State {
         art_image: .None
         modal_open: false
         tick_armed: false
+        expanded: false
+        lift: .None
+        art_tone: 0u32
+        big_url: ""
+        big_request: .None
+        big_image: .None
+        unmuted: UNMUTE_DEFAULT
     }
 }
 
@@ -219,6 +257,7 @@ pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen,
         v.key(ui.KeyIn.Right, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.Next))
         v.key(ui.KeyIn.Up, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeUp))
         v.key(ui.KeyIn.Down, ui.Mods { cmd: true }, desktop.Msg.Player(Msg.VolumeDown))
+        if state.expanded { v.key(ui.KeyIn.Escape, ui.Mods {}, desktop.Msg.Player(Msg.Expand(false))) }
     }
 
     let gap = design.SPACE_4
@@ -227,7 +266,7 @@ pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen,
     let center_w = std.num.min<f32>(if center_raw < 160.0 { 160.0 } else { center_raw }, CENTER_MAX_W)
 
     v.row("player_bar", ui.Box { w: .Fill, h: .Fixed { pt: design.PLAYER_BAR_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-        draw_now_playing(state, pal, NOW_W, mut v)
+        draw_now_playing(state, pal, NOW_W, screen.win_h, mut v)
         v.space()
         draw_center(state, pal, center_w, mut v)
         v.space()
@@ -249,15 +288,14 @@ pub fn draw_devices(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
     design.menu(mut v, "devices_menu", true, items, .AbovePlayer, pal, |i| desktop.Msg.Player(Msg.PickDevice(i)), desktop.Msg.Player(Msg.ToggleDevices))
 }
 
-priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: ui.View<desktop.Msg>) {
+priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, win_h: f32, mut v: ui.View<desktop.Msg>) {
     let art_side = design.PLAYER_BAR_H - design.SPACE_6
     let meta_w = now_w - art_side - design.BUTTON_H_MD - design.SPACE_3 * 2.0
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
     let meta_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
-    let playing = state.playback.status == .Playing
-    let title_style = v.style(ui.Style { font: title_font, color: .Some(if playing { pal.accent_text } else { pal.text }) })
+    let title_style = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let nothing_style = v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
-    let meta_style = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted) })
+    let meta_style = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
     let has_track = state.playback.item is .Some(_)
     let save_label = if state.saved { desktop.text.player_saved() } else { desktop.text.player_save() }
     let save_icon: design.Icon = if state.saved { .HeartFilled } else { .Heart }
@@ -269,14 +307,16 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: u
             image: state.art_image
             label: desktop.text.player_artwork()
         }
-        design.artwork(mut v, "art", art_spec, pal)
+        if has_track { draw_bar_cover(state, art_spec, pal, win_h, mut v) } else { design.artwork(mut v, "art", art_spec, pal) }
         v.col("meta", ui.Box { w: .Hug, max_w: meta_w, h: .Hug, gap: 0.0 }) { mut v =>
             match state.playback.item {
                 .Some(track) => {
                     design.fitted_text_box(mut v, "title", track.name, title_font, meta_w, .Hug, title_style)
+                    if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
                     v.describe_label(track.name)
                     let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
                     design.fitted_text_box(mut v, "artist", artist, meta_font, meta_w, .Hug, meta_style)
+                    if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
                     v.describe_label(artist)
                 }
                 .None => {
@@ -289,7 +329,7 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: u
 }
 
 priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.View<desktop.Msg>) {
-    v.col("center", ui.Box { w: .Fixed { pt: center_w }, h: .Fill, align: .Center, justify: .Center, gap: design.SPACE_1 }) { mut v =>
+    v.col("center", ui.Box { w: .Fixed { pt: center_w }, h: .Fill, align: .Center, justify: .Center, gap: design.SPACE_2 }) { mut v =>
         if state.setup.is_ready() {
             draw_transport(state, pal, mut v)
             draw_seek(state, pal, center_w, mut v)
@@ -309,7 +349,6 @@ priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.
 priv fn draw_transport(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let playing = state.playback.status == .Playing
     let can_play = if playing { state.playback.actions.pause } else { state.playback.actions.play }
-    let play_icon: design.Icon = if playing { .Pause } else { .Play }
     let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
     let shuffle_on = state.playback.shuffle
     let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on() } else { desktop.text.player_shuffle_off() }
@@ -320,11 +359,11 @@ priv fn draw_transport(state: State, pal: design.Palette, mut v: ui.View<desktop
     }
     let repeat_icon: design.Icon = if state.playback.repeat is .Track { .RepeatOne } else { .Repeat }
     let repeat_on = !(state.playback.repeat is .Off)
-    v.row("transport", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: design.SPACE_2 }) { mut v =>
+    v.row("transport", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: design.SPACE_3 }) { mut v =>
         design.icon_button(mut v, "shuffle", shuffle_label, .Shuffle, design.IconButtonSpec { active: shuffle_on, disabled: !state.playback.actions.set_shuffle }, pal, desktop.Msg.Player(Msg.ToggleShuffle))
-        design.icon_button(mut v, "prev", desktop.text.player_prev(), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
-        design.icon_button(mut v, "play_pause", play_label, play_icon, design.IconButtonSpec { kind: .Primary, size: .Lg, disabled: !can_play, round: true, flipped: playing }, pal, desktop.Msg.Player(Msg.PlayPause))
-        design.icon_button(mut v, "next", desktop.text.player_next(), .Next, design.IconButtonSpec { kind: .Ghost, size: .Md, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
+        design.icon_button(mut v, "prev", desktop.text.player_prev(), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
+        design.play_button(mut v, "play_pause", play_label, design.PlaySpec { size: design.PLAY_BAR, playing, disabled: !can_play, tone: .Ink }, pal, desktop.Msg.Player(Msg.PlayPause))
+        design.icon_button(mut v, "next", desktop.text.player_next(), .Next, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
         design.icon_button(mut v, "repeat", repeat_label, repeat_icon, design.IconButtonSpec { active: repeat_on, disabled: !state.playback.actions.set_repeat }, pal, desktop.Msg.Player(Msg.CycleRepeat))
     }
 }
@@ -357,9 +396,9 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
     let ready = state.setup.is_ready()
     let volume_pct = state.playback.volume
     let volume_icon: design.Icon = if volume_pct == 0u8 { .Muted } else { .Volume }
-    let volume_block_w = if ready { design.ICON_SM + VOLUME_W + design.SPACE_2 * 2.0 } else { 0.0 }
-    let line_w = right_w - (design.BUTTON_H_MD + design.SPACE_2) * 2.0 - volume_block_w
-    v.row("right", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .End, gap: design.SPACE_2 }) { mut v =>
+    let volume_block_w = if ready { design.BUTTON_H_MD + VOLUME_W + design.SPACE_1 * 2.0 } else { 0.0 }
+    let line_w = right_w - (design.BUTTON_H_MD + design.SPACE_1) * 2.0 - volume_block_w
+    v.row("right", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .End, gap: design.SPACE_1 }) { mut v =>
         if state.notice is .Some(_) {
             draw_notice(state, pal, line_w, mut v)
         } else if plays_elsewhere(state) {
@@ -372,7 +411,8 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
         design.icon_button(mut v, "devices", desktop.text.player_devices(), .Devices, design.IconButtonSpec { accent: plays_elsewhere(state) }, pal, desktop.Msg.Player(Msg.ToggleDevices))
         design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec {}, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
         if ready {
-            design.icon(mut v, "volume_icon", volume_icon, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
+            let mute_label = if volume_pct == 0u8 { desktop.text.player_unmute() } else { desktop.text.player_mute() }
+            design.icon_button(mut v, "mute", mute_label, volume_icon, design.IconButtonSpec { disabled: !state.playback.actions.set_volume, flipped: volume_pct == 0u8 }, pal, desktop.Msg.Player(Msg.ToggleMute))
             design.volume_slider(mut v, "volume", desktop.text.player_volume(), design.VolumeSpec { value: volume_pct.to_f32() / 100.0, width: VOLUME_W, disabled: !state.playback.actions.set_volume }, pal, |changed| {
                 let clamped = design.volume_clamped(changed)
                 let pct = std.f32.round(clamped * 100.0).to_u64()
@@ -431,7 +471,51 @@ priv fn setup_message(setup: music.PlayerSetup) -> str {
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {
     let outcome = match msg {
         .PlayPause => handle_play_pause(mut state, ctx)
-        .PlayFrom { start, track } => handle_play_from(mut state, start, track, ctx)
+        .PlayFrom { start, track } => handle_play_from(mut state, start, .Some(track), ctx)
+        .PlayOrPause { start, track } => {
+            if !state.resting && state.playback.item is .Some(item) && item.uri == track {
+                handle_play_pause(mut state, ctx)
+            } else {
+                handle_play_from(mut state, start, .Some(track), ctx)
+            }
+        }
+        .ToggleList(uri) => toggle_list(mut state, uri, ctx)
+        .PlayLiked => handle_play_from(mut state, .LikedSongs { offset: 0u64 }, .None, ctx)
+        .ToggleMute => {
+            if state.playback.volume > 0u8 {
+                state.unmuted = state.playback.volume
+                handle_volume(mut state, 0u8, ctx)
+            } else {
+                handle_volume(mut state, state.unmuted, ctx)
+            }
+        }
+        .Expand(open) => {
+            state.lift = .None
+            state.expanded = open && state.playback.item is .Some(_)
+            desktop.shell.Outcome.requested(sync_big_art(mut state, ctx))
+        }
+        .Lift(amount) => {
+            state.lift = .Some(amount)
+            desktop.shell.Outcome.requested(sync_big_art(mut state, ctx))
+        }
+        .Drop(amount) => {
+            // A short pull is enough in either direction.
+            state.expanded = if state.expanded { amount > 1.0 - DROP_SHARE } else { amount > DROP_SHARE }
+            state.lift = .None
+            desktop.shell.Outcome.none()
+        }
+        .OpenAlbum => {
+            if state.playback.item is .Some(track) && track.album_uri is .Some(uri) {
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: uri.clone() })))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .OpenArtist => {
+            if state.playback.item is .Some(track) && !track.artist_uris.is_empty() {
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: track.artist_uris[0].clone() })))
+            }
+            desktop.shell.Outcome.none()
+        }
         .Prev => handle_skip(mut state, ctx, false)
         .Next => handle_skip(mut state, ctx, true)
         .Seek(ev) => match ev {
@@ -521,7 +605,12 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .Image(ready) => {
             if state.art_request == .Some(ready.request) {
                 state.art_image = .Some(ready.image)
+                state.art_tone = ready.tone
                 state.art_request = .None
+            }
+            if state.big_request == .Some(ready.request) {
+                state.big_image = .Some(ready.image)
+                state.big_request = .None
             }
             desktop.shell.Outcome.none()
         }
@@ -587,7 +676,7 @@ priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.s
     if state.resting && state.last is .Some(last) {
         if state.starting is .Some(_) { return desktop.shell.Outcome.none() }
         state.playback.status = .Playing
-        return handle_play_from(mut state, .Resume { last: last.clone() }, last.track.uri, ctx)
+        return handle_play_from(mut state, .Resume { last: last.clone() }, .Some(last.track.uri.clone()), ctx)
     }
     let playing = state.playback.status == .Playing
     let allowed = if playing { state.playback.actions.pause } else { state.playback.actions.play }
@@ -618,11 +707,23 @@ priv fn handle_play_pause(mut state: State, ctx: desktop.shell.Ctx) -> desktop.s
 
 /// Starts playback inside a list. It runs under the shell's owner, so leaving the page does not
 /// cancel it, and a newer choice replaces one still on its way.
-priv fn handle_play_from(mut state: State, start: music.PlayStart, track: music.Uri, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
+priv fn handle_play_from(mut state: State, start: music.PlayStart, track: Option<music.Uri>, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Catalog } {
     if state.starting is .Some(old) { music.Catalog.cancel_request(old.request) }
     state.notice = .None
     let request = music.Catalog.start_playback(ctx.owner, start)
     state.starting = .Some(PendingStart { request, track: track.clone() })
+    desktop.shell.Outcome.requested(1u64)
+}
+
+/// Plays the list `uri`, or pauses and resumes it when it is the one the player is in.
+priv fn toggle_list(mut state: State, uri: music.Uri, ctx: desktop.shell.Ctx) -> desktop.shell.Outcome needs { music.Player, music.Catalog } {
+    if !state.resting && state.playback.context is .Some(context) && context.uri == .Some(uri.clone()) {
+        return handle_play_pause(mut state, ctx)
+    }
+    if uri.kind() == .Artist { return handle_play_from(mut state, .Artist { artist: uri.clone() }, .Some(uri.clone()), ctx) }
+    if !state.setup.is_ready() || state.pending.len() >= MAX_PENDING_COMMANDS { return desktop.shell.Outcome.none() }
+    state.notice = .None
+    state.pending.push(PendingCommand { request: music.Player.play(ctx.owner, .Some(uri.clone())), kind: .PlayTrack })
     desktop.shell.Outcome.requested(1u64)
 }
 
@@ -634,8 +735,15 @@ priv fn finish_start(mut state: State, request: music.RequestId, move outcome: R
         .None => return desktop.shell.Outcome.none()
     }
     state.starting = .None
-    if outcome is .Ok(()) { return desktop.shell.Outcome.none() }
-    let req = music.Player.play(ctx.owner, .Some(track))
+    let problem = match outcome {
+        .Ok(()) => return desktop.shell.Outcome.none()
+        .Err(p) => p
+    }
+    if track is .None {
+        state.notice = .Some(problem)
+        return desktop.shell.Outcome.none()
+    }
+    let req = music.Player.play(ctx.owner, track)
     state.pending.push(PendingCommand { request: req, kind: .PlayTrack })
     desktop.shell.Outcome.requested(1u64)
 }
@@ -998,6 +1106,7 @@ priv fn has_pending_save_for(state: State, uri: music.Uri) -> bool {
 /// Adds the cover the bar is showing to `out`.
 pub fn images_in_use(state: State, mut out: Vec<ui.ImageId>) {
     if state.art_image is .Some(image) { out.push(image) }
+    if state.big_image is .Some(image) { out.push(image) }
 }
 
 priv fn handle_artwork_event(mut state: State, move ev: music.ArtworkStoreEvent) -> desktop.shell.Outcome {
@@ -1015,6 +1124,20 @@ priv fn handle_artwork_event(mut state: State, move ev: music.ArtworkStoreEvent)
         _ => {}
     }
     desktop.shell.Outcome.none()
+}
+
+/// Requests the large cover when the now playing screen needs one it does not have.
+priv fn sync_big_art(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.ArtworkStore } {
+    if !state.expanded && state.lift is .None { return 0u64 }
+    let .Some(track) = state.playback.item else { return 0u64 }
+    let url = match track.artwork.image_for(BIG_ART_PX) { .Some(image) => image.url, .None => "" }
+    if url == state.big_url { return 0u64 }
+    state.big_url = url.clone()
+    state.big_image = .None
+    state.big_request = .None
+    if url.len() == 0u64 { return 0u64 }
+    state.big_request = .Some(music.ArtworkStore.get(ctx.owner, url, BIG_ART_PX))
+    1u64
 }
 
 /// Updates liked-song state and artwork when the current track changes, returning how many
@@ -1061,8 +1184,11 @@ priv fn sync_track(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
                 state.art_request = .Some(req)
                 requests += 1u64
             }
+            requests += sync_big_art(mut state, ctx)
         }
         .None => {
+            state.expanded = false
+            state.lift = .None
             if state.saved_track is .Some(_) || state.saved || state.save_request is .Some(_) {
                 state.saved_track = .None
                 state.saved = false

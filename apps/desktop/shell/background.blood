@@ -322,6 +322,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                 _ => .None
             }
             apply(mut app.sidebar, move ev)
+            request_sidebar_covers(mut app, mut cmds)
             if refreshed is .Some(items) {
                 if app.session.is_active() {
                     app.cached_base = music.CachedLibrary {
@@ -371,6 +372,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                     .Some(cache) => {
                         // A stale snapshot comes without its library; the sidebar waits for the real one.
                         if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
+                        request_sidebar_covers(mut app, mut cmds)
                         app.cached_base = cache.clone()
                         app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
                         cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
@@ -421,6 +423,7 @@ pub fn send_image_ready(mut cmds: ui.Cmds<desktop.Msg>, ready: ImageReady) {
     send_pages(mut cmds, move PageMsg.Image(ready))
     cmds.send(desktop.Msg.Player(desktop.player.Msg.Image(ready)))
     cmds.send(desktop.Msg.Queue(desktop.queue.Msg.Image(ready)))
+    cmds.send(desktop.Msg.Viewer(desktop.viewer.Msg.Image(ready)))
     cmds.send(desktop.Msg.Palette(desktop.palette.Msg.Image(ready)))
     cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Image(ready)))
 }

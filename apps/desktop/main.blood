@@ -11,6 +11,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         }
         return 0u8
     }
+    // A task from the taskbar's right-click menu. Without a running copy the app just opens.
+    if command_flag() is .Some(id) {
+        let taken = provide { windows_host.NativeSys } { windows_host.send_command(id) }
+        if taken { return 0u8 }
+    }
     let (demo, options) = app_flags()
     if options.timings {
         desktop.shell.print_timing("args", desktop.shell.elapsed_ms(started_ns, std.perf.now_ns()))
@@ -43,6 +48,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         }
     }
 }
+
+/// The value of `--command=`, when the command line has one.
+priv fn command_flag() -> Option<str> needs { std.sys.Env } {
+    for arg in std.os.args() {
+        if arg.starts_with(COMMAND_FLAG) { return .Some(arg[COMMAND_FLAG.len()..arg.len()].clone()) }
+    }
+    .None
+}
+
+const COMMAND_FLAG: str = "--command="
 
 /// Reads `--demo`, `--timings` and `--debug` in one pass over the command line.
 priv fn app_flags() -> (bool, desktop.shell.LaunchOptions) needs { std.sys.Env } {
