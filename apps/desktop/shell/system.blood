@@ -1,0 +1,386 @@
+/// System integration models: tray menu, media state, desktop events and window placement.
+namespace desktop.shell
+
+pub const TRAY_ID_NOW_PLAYING: str = "now_playing"
+pub const TRAY_ID_PLAY_PAUSE: str = "play_pause"
+pub const TRAY_ID_NEXT: str = "next"
+pub const TRAY_ID_OPEN: str = "open"
+pub const TRAY_ID_QUIT: str = "quit"
+
+/// Requested side of the system media thumbnail; the host scales the thumbnail to 256 px too.
+pub const MEDIA_ARTWORK_PX: u64 = 256u64
+/// Largest decoded artwork the system media layer accepts.
+pub const MEDIA_ARTWORK_MAX_DIM: u32 = 2048u32
+
+/// Bounded tray event channel capacity. When the sink is closed or full the tray command stays
+/// in `Desktop.poll_events`.
+pub const TRAY_EVENT_QUEUE: u64 = 16u64
+
+/// Poll interval while the window is hidden to the tray, so tray commands, media keys and
+/// playback snapshots still arrive without spinning.
+pub const HIDDEN_PUMP_INTERVAL_MS: i64 = 250
+
+/// How often a visible window checks whether it moved.
+pub const GEOMETRY_POLL_MS: i64 = 1000
+/// Quiet period after the last resize or move before the placement is written to Settings.
+pub const GEOMETRY_SAVE_DELAY_MS: i64 = 600
+
+/// Wall-clock jump that means the PC slept or the clock moved while the app was alive.
+pub const RESUME_GAP_NS: i64 = 5_000_000_000i64
+
+/// One transport command resulting from a media key or tray command.
+@derive(Copy, Eq, Show)
+pub enum PlayerIntent {
+    Play
+    Pause
+    SkipNext
+    SkipPrev
+}
+
+/// What a desktop event asks the shell to do.
+@derive(Copy, Eq, Show)
+pub enum SystemAction {
+    Player(PlayerIntent)
+    OpenWindow
+    Quit
+}
+
+/// Window rectangle saved in Preferences, in physical pixels for x and y and logical points for
+/// width and height.
+@derive(Copy, Eq, Show)
+pub struct WindowGeometry {
+    pub x: i32
+    pub y: i32
+    pub w: u32
+    pub h: u32
+}
+
+/// A monitor's physical frame and work area in physical pixels, with its DPI scale.
+@derive(Copy, Show)
+pub struct MonitorArea {
+    pub frame_left: i32
+    pub frame_top: i32
+    pub frame_right: i32
+    pub frame_bottom: i32
+    pub work_left: i32
+    pub work_top: i32
+    pub work_right: i32
+    pub work_bottom: i32
+    pub scale: f32 = 1.0
+    pub primary: bool = false
+}
+
+/// Validated logical placement to hand to the window toolkit.
+@derive(Copy, Show)
+pub struct WindowPlacement {
+    pub x: f32
+    pub y: f32
+    pub w: u32
+    pub h: u32
+    pub centered: bool
+}
+
+/// Per-playback media controls state. `playback` mirrors the last real Player snapshot so the
+/// media keys toggle the state Soloist reported, not an optimistic local edit.
+pub struct MediaSync {
+    pub playback: music.Playback
+    pub failed: bool = false
+    pub artwork_url: str = ""
+    pub artwork: Option<music.MediaArtwork> = .None
+    pub artwork_request: Option<music.RequestId> = .None
+    pub published: Option<music.MediaState> = .None
+    pub force_publish: bool = false
+}
+
+/// Tray menu model and the generation the launcher shows.
+pub struct TraySync {
+    pub menu: Vec<music.TrayItem> = []
+    pub tooltip: str = ""
+    pub generation: u64 = 0u64
+}
+
+/// Window visibility, placement, scale and geometry debounce state.
+@derive(Copy)
+pub struct WindowSync {
+    pub visible: bool = true
+    pub scale: f32 = 1.0
+    pub startup_applied: bool = false
+    pub startup_entry_synced: bool = false
+    pub placement_pending: bool = false
+    pub reclamp_pending: bool = false
+    pub restore_requested: bool = false
+    pub tray_available: bool = false
+    pub observed: Option<WindowGeometry> = .None
+    pub pending: Option<WindowGeometry> = .None
+    pub geometry_token: u64 = 0u64
+}
+
+pub fn MediaSync.new() -> MediaSync {
+    MediaSync { playback: music.Playback {} }
+}
+
+pub fn TraySync.new() -> TraySync {
+    TraySync {
+        menu: tray_menu(music.Playback {}, music.PlayerSetup.NotInstalled)
+        tooltip: desktop.text.window_title()
+        generation: 1u64
+    }
+}
+
+pub fn WindowSync.new() -> WindowSync {
+    WindowSync {}
+}
+
+/// Play or pause according to the real playback state.
+pub fn play_pause_intent(playback: music.Playback) -> PlayerIntent {
+    if playback.status == .Playing { PlayerIntent.Pause } else { PlayerIntent.Play }
+}
+
+/// Maps one media key to the player command it asks for.
+pub fn media_action(event: music.DesktopEvent, playback: music.Playback) -> Option<SystemAction> {
+    match event {
+        .MediaPlayPause => .Some(SystemAction.Player(play_pause_intent(playback))),
+        .MediaNext => .Some(SystemAction.Player(PlayerIntent.SkipNext)),
+        .MediaPrevious => .Some(SystemAction.Player(PlayerIntent.SkipPrev)),
+        .MediaStop => if playback.status == .Playing { .Some(SystemAction.Player(PlayerIntent.Pause)) } else { .None },
+        .TrayCommand { .. } | .SecondInstance => .None
+    }
+}
+
+/// Maps a tray command id to the action it asks for, matching [[TRAY_ID_PLAY_PAUSE]] and friends.
+pub fn tray_action(id: str, playback: music.Playback) -> Option<SystemAction> {
+    if id == TRAY_ID_NOW_PLAYING { .Some(SystemAction.OpenWindow) }
+    else if id == TRAY_ID_PLAY_PAUSE { .Some(SystemAction.Player(play_pause_intent(playback))) }
+    else if id == TRAY_ID_NEXT { .Some(SystemAction.Player(PlayerIntent.SkipNext)) }
+    else if id == TRAY_ID_OPEN { .Some(SystemAction.OpenWindow) }
+    else if id == TRAY_ID_QUIT { .Some(SystemAction.Quit) }
+    else { .None }
+}
+
+/// Maps any desktop event to its shell action, including the second-instance window request.
+pub fn desktop_event_action(event: music.DesktopEvent, playback: music.Playback) -> Option<SystemAction> {
+    match event {
+        .TrayCommand { id } => tray_action(id, playback),
+        .SecondInstance => .Some(SystemAction.OpenWindow),
+        .MediaPlayPause => .Some(SystemAction.Player(play_pause_intent(playback))),
+        .MediaNext => .Some(SystemAction.Player(PlayerIntent.SkipNext)),
+        .MediaPrevious => .Some(SystemAction.Player(PlayerIntent.SkipPrev)),
+        .MediaStop => if playback.status == .Playing { .Some(SystemAction.Player(PlayerIntent.Pause)) } else { .None }
+    }
+}
+
+/// Current-song label for the tray menu, with the song and artist or "Nothing playing".
+pub fn tray_song_label(playback: music.Playback, setup: music.PlayerSetup) -> str {
+    if !setup.is_ready() { return desktop.text.player_nothing() }
+    match playback.item {
+        .Some(track) => {
+            if track.name.len() == 0u64 {
+                desktop.text.player_nothing()
+            } else {
+                desktop.text.tray_now_playing(track.name, track.artist_names)
+            }
+        }
+        .None => desktop.text.player_nothing()
+    }
+}
+
+/// The tray menu: current song (disabled), Play/Pause, Next, Open and Quit with stable ids.
+pub fn tray_menu(playback: music.Playback, setup: music.PlayerSetup) -> Vec<music.TrayItem> {
+    let playing = setup.is_ready() && playback.status == .Playing
+    let toggle_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
+    let items: Vec<music.TrayItem> = []
+    items.push(music.TrayItem {
+        id: TRAY_ID_NOW_PLAYING
+        label: tray_song_label(playback, setup)
+        enabled: false
+    })
+    items.push(music.TrayItem { id: TRAY_ID_PLAY_PAUSE, label: toggle_label, enabled: true })
+    items.push(music.TrayItem { id: TRAY_ID_NEXT, label: desktop.text.player_next(), enabled: true })
+    items.push(music.TrayItem { id: TRAY_ID_OPEN, label: desktop.text.tray_open(), enabled: true })
+    items.push(music.TrayItem { id: TRAY_ID_QUIT, label: desktop.text.tray_quit(), enabled: true })
+    items
+}
+
+/// System media controls state for the current snapshot, or `.None` when they should be cleared.
+pub fn media_state_for(
+    playback: music.Playback,
+    setup: music.PlayerSetup,
+    move artwork: Option<music.MediaArtwork>,
+) -> Option<music.MediaState> {
+    if !setup.is_ready() || playback.status == .Idle { return .None }
+    match playback.item {
+        .Some(track) => {
+            if track.name.len() == 0u64 { return .None }
+            .Some(music.MediaState {
+                title: track.name.clone()
+                artist: track.artist_names.clone()
+                album: track.album_name.clone()
+                playing: playback.status == .Playing
+                can_next: playback.actions.skip_next
+                can_previous: playback.actions.skip_prev
+                artwork
+            })
+        }
+        .None => .None
+    }
+}
+
+/// Artwork URL to fetch for the system media controls, or `""` when the track has none.
+pub fn media_artwork_url(playback: music.Playback, setup: music.PlayerSetup) -> str {
+    if !setup.is_ready() { return "" }
+    match playback.item {
+        .Some(track) => match track.artwork.image_for(MEDIA_ARTWORK_PX) {
+            .Some(image) => image.url.clone(),
+            .None => ""
+        },
+        .None => ""
+    }
+}
+
+/// Validates a decoded bitmap for the system media controls.
+pub fn media_artwork_from_bitmap(move bitmap: music.ArtworkBitmap) -> Option<music.MediaArtwork> {
+    if bitmap.width == 0u32 || bitmap.height == 0u32 {
+        return .None
+    }
+    if bitmap.width > MEDIA_ARTWORK_MAX_DIM || bitmap.height > MEDIA_ARTWORK_MAX_DIM {
+        return .None
+    }
+    let expected = bitmap.width.to_u64() * bitmap.height.to_u64() * 4u64
+    if bitmap.pixels.len() != expected {
+        return .None
+    }
+    .Some(music.MediaArtwork { width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels })
+}
+
+/// Inputs for deciding whether the Windows startup entry needs applying.
+@derive(Copy, Eq, Show)
+pub struct StartupState {
+    pub live: bool
+    pub synced: bool
+    pub enabled: bool
+}
+
+/// The startup preference to apply, or `.None` when demo mode or an earlier load already did.
+pub fn startup_entry_action(state: StartupState) -> Option<bool> {
+    if state.live && !state.synced { .Some(state.enabled) } else { .None }
+}
+
+/// True when the wall clock jumped far enough to mean the PC slept or the clock changed.
+pub fn is_resume_gap(previous_wall_ns: i64, now_wall_ns: i64) -> bool {
+    previous_wall_ns > 0i64 && now_wall_ns > previous_wall_ns && (now_wall_ns - previous_wall_ns) > RESUME_GAP_NS
+}
+
+/// True when the window close action hides the app to the tray instead of quitting.
+pub fn should_hide_on_close(s: App) -> bool {
+    s.live && s.preferences.close_to_tray && s.placement.tray_available
+}
+
+/// Whether the observed rectangle is already stored in preferences.
+pub fn geometry_matches_prefs(prefs: music.Preferences, geometry: WindowGeometry) -> bool {
+    prefs.window_placed
+        && prefs.window_x == geometry.x
+        && prefs.window_y == geometry.y
+        && prefs.window_w == geometry.w
+        && prefs.window_h == geometry.h
+}
+
+/// Converts Windows host monitor records into the placement model.
+pub fn monitor_areas(raw: Vec<windows_host.MonitorWorkArea>) -> Vec<MonitorArea> {
+    let out: Vec<MonitorArea> = []
+    for item in raw {
+        let scale_milli = item.scale_milli
+        let scale = if scale_milli >= 480u32 { scale_milli.to_f32() / 1000.0 } else { 1.0 }
+        out.push(MonitorArea {
+            frame_left: item.frame_left
+            frame_top: item.frame_top
+            frame_right: item.frame_right
+            frame_bottom: item.frame_bottom
+            work_left: item.work_left
+            work_top: item.work_top
+            work_right: item.work_right
+            work_bottom: item.work_bottom
+            scale: if scale > 0.0 { scale } else { 1.0 }
+            primary: item.primary
+        })
+    }
+    out
+}
+
+priv fn area_scale(monitor: MonitorArea) -> f32 {
+    if std.f32.is_finite(monitor.scale) && monitor.scale >= 0.5 { monitor.scale } else { 1.0 }
+}
+
+priv fn clamp_axis(value: f32, low: f32, high: f32) -> f32 {
+    if high < low { low }
+    else if value < low { low }
+    else if value > high { high }
+    else { value }
+}
+
+/// Validates the saved placement against the current monitors and returns the logical origin and
+/// size to give the window toolkit. A saved window that no longer intersects any monitor, or was
+/// never placed, is centered on the primary work area. The size stays within 880x560 and the
+/// target monitor's work area.
+pub fn place_window(prefs: music.Preferences, monitors: Vec<MonitorArea>) -> Option<WindowPlacement> {
+    if monitors.is_empty() { return .None }
+    let min_w = design.WINDOW_MIN_W
+    let min_h = design.WINDOW_MIN_H
+
+    let primary_ix = primary_index(monitors)
+    let chosen: Option<u64> = .None
+    if prefs.window_placed {
+        let i: u64 = 0u64
+        while i < monitors.len() {
+            let monitor = monitors[i]
+            if prefs.window_x >= monitor.frame_left && prefs.window_x < monitor.frame_right
+                && prefs.window_y >= monitor.frame_top && prefs.window_y < monitor.frame_bottom {
+                chosen = .Some(i)
+                break
+            }
+            i += 1u64
+        }
+    }
+
+    let target_ix = match chosen {
+        .Some(index) => index,
+        .None => primary_ix
+    }
+    let monitor = monitors[target_ix]
+    let scale = area_scale(monitor)
+    let work_x = monitor.frame_left.to_f32() + (monitor.work_left.to_f32() - monitor.frame_left.to_f32()) / scale
+    let work_y = monitor.frame_top.to_f32() + (monitor.work_top.to_f32() - monitor.frame_top.to_f32()) / scale
+    let work_w = (monitor.work_right.to_f32() - monitor.work_left.to_f32()) / scale
+    let work_h = (monitor.work_bottom.to_f32() - monitor.work_top.to_f32()) / scale
+    let max_w = if work_w < min_w { min_w } else { work_w }
+    let max_h = if work_h < min_h { min_h } else { work_h }
+    let width_f = std.f32.clamp(prefs.window_w.to_f32(), min_w, max_w)
+    let height_f = std.f32.clamp(prefs.window_h.to_f32(), min_h, max_h)
+    let width = std.f32.floor(width_f).to_u32()
+    let height = std.f32.floor(height_f).to_u32()
+    let rw = width.to_f32()
+    let rh = height.to_f32()
+
+    match chosen {
+        .Some(_) => {
+            let lx = monitor.frame_left.to_f32() + (prefs.window_x.to_f32() - monitor.frame_left.to_f32()) / scale
+            let ly = monitor.frame_top.to_f32() + (prefs.window_y.to_f32() - monitor.frame_top.to_f32()) / scale
+            let x = clamp_axis(lx, work_x, work_x + work_w - rw)
+            let y = clamp_axis(ly, work_y, work_y + work_h - rh)
+            .Some(WindowPlacement { x, y, w: width, h: height, centered: false })
+        }
+        .None => {
+            let x = work_x + (work_w - rw) / 2.0
+            let y = work_y + (work_h - rh) / 2.0
+            .Some(WindowPlacement { x, y, w: width, h: height, centered: true })
+        }
+    }
+}
+
+priv fn primary_index(monitors: Vec<MonitorArea>) -> u64 {
+    let i: u64 = 0u64
+    while i < monitors.len() {
+        if monitors[i].primary { return i }
+        i += 1u64
+    }
+    0u64
+}

@@ -324,6 +324,204 @@ test "signing out clears the shell session, library cache and account files" {
     }
 }
 
+priv fn sample_playback(playing: bool) -> music.Playback {
+    music.Playback {
+        status: if playing { music.PlaybackStatus.Playing } else { music.PlaybackStatus.Paused }
+        item: .Some(music.demo.track(0u64))
+        actions: music.AvailableActions { play: true, pause: true, skip_next: true, skip_prev: true }
+    }
+}
+
+priv fn collect_quit(mut app: desktop.shell.App, move msg: desktop.Msg) -> bool
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    let quit = false
+    let cmds = ui.Cmds.new<desktop.Msg>()
+    desktop.shell.update(mut app, move msg, mut cmds)
+    cmds.drain { move eff => match eff {
+        .Quit => { quit = true }
+        _ => ()
+    } }
+    quit
+}
+
+test "tray menu reflects playback and keeps stable action ids" {
+    let paused = desktop.shell.tray_menu(sample_playback(false), music.PlayerSetup.Ready)
+    assert paused.len() == 5u64
+    let track = music.demo.track(0u64)
+    assert paused[0u64].id == desktop.shell.TRAY_ID_NOW_PLAYING
+    assert !paused[0u64].enabled
+    assert paused[0u64].label == desktop.text.tray_now_playing(track.name, track.artist_names)
+    assert paused[1u64].id == desktop.shell.TRAY_ID_PLAY_PAUSE
+    assert paused[1u64].label == desktop.text.player_play()
+    assert paused[2u64].id == desktop.shell.TRAY_ID_NEXT
+    assert paused[3u64].id == desktop.shell.TRAY_ID_OPEN
+    assert paused[4u64].id == desktop.shell.TRAY_ID_QUIT
+
+    let playing = desktop.shell.tray_menu(sample_playback(true), music.PlayerSetup.Ready)
+    assert playing[1u64].label == desktop.text.player_pause()
+    for i in 0..5u64 {
+        assert playing[i].id == paused[i].id
+    }
+
+    let nothing = desktop.shell.tray_menu(music.Playback {}, music.PlayerSetup.Ready)
+    assert nothing[0u64].label == desktop.text.player_nothing()
+    let not_ready = desktop.shell.tray_menu(sample_playback(true), music.PlayerSetup.NeedsKey)
+    assert not_ready[0u64].label == desktop.text.player_nothing()
+    assert not_ready[1u64].label == desktop.text.player_play()
+}
+
+test "media state maps playback, setup and artwork" {
+    let track = music.demo.track(0u64)
+    let pixels: Vec<u8> = Vec.filled<u8>(8u64, 7u8)
+    let art = music.MediaArtwork { width: 2u32, height: 1u32, pixels }
+    let state = desktop.shell.media_state_for(sample_playback(true), music.PlayerSetup.Ready, .Some(art))
+    match state {
+        .Some(media) => {
+            assert media.title == track.name
+            assert media.artist == track.artist_names
+            assert media.album == track.album_name
+            assert media.playing
+            assert media.can_next && media.can_previous
+            match media.artwork {
+                .Some(picture) => assert picture.width == 2u32 && picture.height == 1u32 && picture.pixels.len() == 8u64,
+                .None => assert false
+            }
+        }
+        .None => assert false
+    }
+    let paused = desktop.shell.media_state_for(sample_playback(false), music.PlayerSetup.Ready, .None)
+    match paused {
+        .Some(media) => assert !media.playing && media.artwork is .None,
+        .None => assert false
+    }
+    let idle = music.Playback { status: .Idle, item: .Some(music.demo.track(0u64)) }
+    assert desktop.shell.media_state_for(idle, music.PlayerSetup.Ready, .None) is .None
+    assert desktop.shell.media_state_for(sample_playback(true), music.PlayerSetup.Starting, .None) is .None
+    assert desktop.shell.media_state_for(music.Playback {}, music.PlayerSetup.Ready, .None) is .None
+    assert desktop.shell.media_artwork_url(sample_playback(true), music.PlayerSetup.Ready).ends_with("/320.jpg")
+    assert desktop.shell.media_artwork_url(sample_playback(true), music.PlayerSetup.NeedsKey) == ""
+
+    let bitmap = music.ArtworkBitmap { url: "https://example.invalid/art.jpg", width: 2u32, height: 1u32, pixels: Vec.filled<u8>(8u64, 1u8) }
+    assert desktop.shell.media_artwork_from_bitmap(move bitmap) is .Some(_)
+    let empty = music.ArtworkBitmap { url: "", width: 0u32, height: 1u32, pixels: [] }
+    assert desktop.shell.media_artwork_from_bitmap(move empty) is .None
+    let short = music.ArtworkBitmap { url: "", width: 2u32, height: 1u32, pixels: Vec.filled<u8>(4u64, 1u8) }
+    assert desktop.shell.media_artwork_from_bitmap(move short) is .None
+}
+
+test "desktop events map to player commands and window actions" {
+    let playing = sample_playback(true)
+    let paused = sample_playback(false)
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaPlayPause, playing) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.Pause))
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaPlayPause, paused) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.Play))
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaNext, paused) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.SkipNext))
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaPrevious, playing) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.SkipPrev))
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaStop, playing) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.Pause))
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.MediaStop, paused) is .None
+    assert desktop.shell.desktop_event_action(music.DesktopEvent.SecondInstance, paused) == .Some(desktop.shell.SystemAction.OpenWindow)
+
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_PLAY_PAUSE, paused) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.Play))
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_PLAY_PAUSE, playing) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.Pause))
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_NEXT, paused) == .Some(desktop.shell.SystemAction.Player(desktop.shell.PlayerIntent.SkipNext))
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_OPEN, paused) == .Some(desktop.shell.SystemAction.OpenWindow)
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_NOW_PLAYING, paused) == .Some(desktop.shell.SystemAction.OpenWindow)
+    assert desktop.shell.tray_action(desktop.shell.TRAY_ID_QUIT, paused) == .Some(desktop.shell.SystemAction.Quit)
+    assert desktop.shell.tray_action("unknown", paused) is .None
+}
+
+test "close to tray hides the window and tray open restores it" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        app.live = true
+        app.placement.tray_available = true
+        app.preferences.close_to_tray = true
+        assert desktop.shell.should_hide_on_close(app)
+
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
+        assert !app.placement.visible
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.HIDDEN_PUMP_INTERVAL_MS)
+
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(music.DesktopEvent.TrayCommand { id: desktop.shell.TRAY_ID_OPEN })))
+        assert app.placement.visible
+        assert app.placement.restore_requested
+
+        assert !collect_quit(mut app, desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
+        assert !app.placement.visible
+        let quit_tray = collect_quit(mut app, desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(music.DesktopEvent.TrayCommand { id: desktop.shell.TRAY_ID_QUIT })))
+        assert quit_tray
+
+        app.placement.tray_available = false
+        assert !desktop.shell.should_hide_on_close(app)
+        assert collect_quit(mut app, desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
+        app.live = false
+        app.placement.tray_available = true
+        assert !desktop.shell.should_hide_on_close(app)
+    }
+}
+
+test "window placement validates and clamps against monitor work areas" {
+    let monitors: Vec<desktop.shell.MonitorArea> = []
+    monitors.push(desktop.shell.MonitorArea {
+        frame_left: 0i32
+        frame_top: 0i32
+        frame_right: 1920i32
+        frame_bottom: 1080i32
+        work_left: 0i32
+        work_top: 0i32
+        work_right: 1920i32
+        work_bottom: 1040i32
+        scale: 1.0
+        primary: true
+    })
+    monitors.push(desktop.shell.MonitorArea {
+        frame_left: 1920i32
+        frame_top: 0i32
+        frame_right: 3840i32
+        frame_bottom: 1200i32
+        work_left: 1920i32
+        work_top: 0i32
+        work_right: 3840i32
+        work_bottom: 1160i32
+        scale: 1.5
+        primary: false
+    })
+    let base = music.Preferences.defaults()
+
+    let saved = music.Preferences { window_x: 100i32, window_y: 80i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
+    let .Some(restored) = desktop.shell.place_window(saved, monitors) else { assert false; return }
+    assert !restored.centered && restored.x == 100.0 && restored.y == 80.0 && restored.w == 1120u32 && restored.h == 720u32
+
+    let secondary = music.Preferences { window_x: 2100i32, window_y: 150i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
+    let .Some(placed) = desktop.shell.place_window(secondary, monitors) else { assert false; return }
+    assert !placed.centered && placed.x == 2040.0 && std.f32.abs(placed.y - 53.333) < 0.1 && placed.w == 1120u32 && placed.h == 720u32
+
+    let gone = music.Preferences { window_x: 9000i32, window_y: 100i32, window_w: 1120u32, window_h: 720u32, window_placed: true, ..base.clone() }
+    let .Some(centered) = desktop.shell.place_window(gone, monitors) else { assert false; return }
+    assert centered.centered && centered.x == 400.0 && centered.y == 160.0 && centered.w == 1120u32 && centered.h == 720u32
+
+    let oversized = music.Preferences { window_x: 0i32, window_y: 0i32, window_w: 3000u32, window_h: 1500u32, window_placed: true, ..base.clone() }
+    let .Some(fitted) = desktop.shell.place_window(oversized, monitors) else { assert false; return }
+    assert fitted.w == 1920u32 && fitted.h == 1040u32 && fitted.x == 0.0 && fitted.y == 0.0
+
+    let tiny = music.Preferences { window_x: 0i32, window_y: 0i32, window_w: 100u32, window_h: 100u32, window_placed: true, ..base.clone() }
+    let .Some(minimum) = desktop.shell.place_window(tiny, monitors) else { assert false; return }
+    assert minimum.w == 880u32 && minimum.h == 560u32
+
+    let none: Vec<desktop.shell.MonitorArea> = []
+    assert desktop.shell.place_window(base, none) is .None
+}
+
+test "startup entry sync runs once and resume gap is detected" {
+    assert desktop.shell.startup_entry_action(desktop.shell.StartupState { live: false, synced: false, enabled: true }) is .None
+    assert desktop.shell.startup_entry_action(desktop.shell.StartupState { live: true, synced: true, enabled: true }) is .None
+    assert desktop.shell.startup_entry_action(desktop.shell.StartupState { live: true, synced: false, enabled: true }) == .Some(true)
+    assert desktop.shell.startup_entry_action(desktop.shell.StartupState { live: true, synced: false, enabled: false }) == .Some(false)
+    assert !desktop.shell.is_resume_gap(0i64, 10_000_000_000i64)
+    assert !desktop.shell.is_resume_gap(1_000_000_000i64, 2_000_000_000i64)
+    assert desktop.shell.is_resume_gap(1_000_000_000i64, 7_000_000_000i64)
+}
+
 test "home loads recently played and playlists and plays a recent song" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test } {
         let app = desktop.shell.App.new()
