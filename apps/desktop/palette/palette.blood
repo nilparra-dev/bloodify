@@ -50,6 +50,8 @@ pub struct Entry {
     pub key: str
     pub title: str
     pub subtitle: str = ""
+    /// Full accessible row label prepared when the entry is built.
+    pub label: str = ""
     pub kind: EntryKind
     pub uri: Option<music.Uri> = .None
     pub command: Option<CommandId> = .None
@@ -106,6 +108,8 @@ pub enum Msg {
     Activate
     QueueSelected
     Click(str)
+    /// Pick the visible row by index without building a key string.
+    ClickIndex(u64)
     /// Play one track on behalf of the Search page, which cannot hold the player capability.
     HostPlay(music.Uri)
     /// Request artwork for the Search page; the request id goes back as a Search.ArtRequest.
@@ -209,7 +213,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                             let entries_open = v.open_list("entries", ui.Box { w: .Fill, h: .Fixed { pt: list_h } }, at)
                             for i in at.first..at.end {
                                 if i < state.entries.len() {
-                                    draw_entry(state, i, state.entries[i].clone(), panel_w, pal, mut v)
+                                    draw_entry(state, i, panel_w, pal, mut v)
                                 }
                             }
                             v.end(move entries_open)
@@ -233,8 +237,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 v.row("hints", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
                     let available = panel_w - design.SPACE_4 * 2.0
                     let full_hints = desktop.text.palette_hints()
-                    let hints = design.fit_text(mut v, full_hints, hint_font, available)
-                    v.text("hints_text", hints, hint_st)
+                    design.fitted_text_box(mut v, "hints_text", full_hints, hint_font, available, .Fill, hint_st)
                     v.describe_label(full_hints)
                 }
             }
@@ -274,6 +277,14 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                     activate_index(mut state, index, ctx, mut cmds)
                 }
                 .None => desktop.shell.Outcome.none()
+            }
+        }
+        .ClickIndex(index) => {
+            if index < state.entries.len() {
+                state.selected_key = state.entries[index].key.clone()
+                activate_index(mut state, index, ctx, mut cmds)
+            } else {
+                desktop.shell.Outcome.none()
             }
         }
         .HostPlay(uri) => {
@@ -421,7 +432,8 @@ priv fn append_commands(mut state: State, needle: str) {
         if matches {
             state.entries.push(Entry {
                 key: command_key(id).clone()
-                title: label
+                title: label.clone()
+                label
                 kind: .Command
                 command: .Some(id)
             })
@@ -449,7 +461,8 @@ priv fn append_cached(mut state: State, needle: str) {
                         state.entries.push(Entry {
                             key
                             title: item.name.clone()
-                            subtitle
+                            subtitle: subtitle.clone()
+                            label: "${item.name}, ${subtitle}"
                             kind: .Playlist
                             uri: .Some(item.uri.clone())
                             art_url: artwork_url(item.artwork)
@@ -466,6 +479,7 @@ priv fn append_cached(mut state: State, needle: str) {
                             key
                             title: item.name.clone()
                             subtitle: item.artist_names.clone()
+                            label: "${item.name}, ${item.artist_names}"
                             kind: .Album
                             uri: .Some(item.uri.clone())
                             art_url: artwork_url(item.artwork)
@@ -478,10 +492,12 @@ priv fn append_cached(mut state: State, needle: str) {
                 if music.demo.contains_folded(item.name, needle) {
                     let key = key_for(.Artist, item.uri)
                     if !has_entry(state, key) {
+                        let subtitle = desktop.text.palette_kind_artist()
                         state.entries.push(Entry {
                             key
                             title: item.name.clone()
-                            subtitle: desktop.text.palette_kind_artist()
+                            subtitle
+                            label: "${item.name}, ${subtitle}"
                             kind: .Artist
                             uri: .Some(item.uri.clone())
                             art_url: artwork_url(item.artwork)
@@ -503,6 +519,7 @@ priv fn append_spotify(mut state: State) {
                 key
                 title: item.name.clone()
                 subtitle: item.artist_names.clone()
+                label: "${item.name}, ${item.artist_names}"
                 kind: .Track
                 uri: .Some(item.uri.clone())
                 playable: item.is_playable()
@@ -518,6 +535,7 @@ priv fn append_spotify(mut state: State) {
                 key
                 title: item.name.clone()
                 subtitle: item.artist_names.clone()
+                label: "${item.name}, ${item.artist_names}"
                 kind: .Album
                 uri: .Some(item.uri.clone())
                 art_url: artwork_url(item.artwork)
@@ -528,10 +546,12 @@ priv fn append_spotify(mut state: State) {
         let item = state.artists[i]
         let key = key_for(.Artist, item.uri)
         if !has_entry(state, key) {
+            let subtitle = desktop.text.palette_kind_artist()
             state.entries.push(Entry {
                 key
                 title: item.name.clone()
-                subtitle: desktop.text.palette_kind_artist()
+                subtitle
+                label: "${item.name}, ${subtitle}"
                 kind: .Artist
                 uri: .Some(item.uri.clone())
                 art_url: artwork_url(item.artwork)
@@ -546,7 +566,8 @@ priv fn append_spotify(mut state: State) {
             state.entries.push(Entry {
                 key
                 title: item.name.clone()
-                subtitle
+                subtitle: subtitle.clone()
+                label: "${item.name}, ${subtitle}"
                 kind: .Playlist
                 uri: .Some(item.uri.clone())
                 art_url: artwork_url(item.artwork)
@@ -1034,7 +1055,8 @@ priv fn draw_pending_row(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     }
 }
 
-priv fn draw_entry(state: State, ix: u64, entry: Entry, panel_w: f32, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let entry = state.entries[ix]
     let selected = entry.key == state.selected_key
     let disabled = !entry.playable
     let id = v.scope_id().index(ix)
@@ -1062,12 +1084,12 @@ priv fn draw_entry(state: State, ix: u64, entry: Entry, panel_w: f32, pal: desig
     let lead_w = if entry.kind is .Command { design.ICON_SM } else { design.ARTWORK_ROW_SIZE }
     let fixed = lead_w + design.SONG_ROW_GAP * 2.0 + KIND_COL_W
     let text_w = if row_inner > fixed + 80.0 { row_inner - fixed } else { 80.0 }
-    let label = if entry.subtitle.len() > 0u64 { "${entry.title}, ${entry.subtitle}" } else { entry.title.clone() }
+    let label = entry.label
     let kind_text = kind_label(entry.kind)
 
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
         if !disabled {
-            v.on_click(desktop.Msg.Palette(Msg.Click(entry.key.clone())))
+            v.on_click(desktop.Msg.Palette(Msg.ClickIndex(ix)))
         }
         v.describe_label(label)
         if disabled { v.describe(ui.DISABLED, "") }
@@ -1087,11 +1109,9 @@ priv fn draw_entry(state: State, ix: u64, entry: Entry, panel_w: f32, pal: desig
             }
         }
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-            let fitted = design.fit_text(mut v, entry.title, title_font, text_w)
-            v.text_box("title", fitted, .Fill, .Hug, title_st)
+            design.fitted_text_box(mut v, "title", entry.title, title_font, text_w, .Fill, title_st)
             if entry.subtitle.len() > 0u64 {
-                let fitted_sub = design.fit_text(mut v, entry.subtitle, sub_font, text_w)
-                v.text_box("subtitle", fitted_sub, .Fill, .Hug, sub_st)
+                design.fitted_text_box(mut v, "subtitle", entry.subtitle, sub_font, text_w, .Fill, sub_st)
             }
         }
         v.text_box("kind", kind_text, .Fixed { pt: KIND_COL_W }, .Hug, kind_st)

@@ -26,6 +26,9 @@ pub struct State {
     pub notice: Option<music.Problem>
     queue_pending: Option<music.RequestId>
     art: Vec<ArtSlot>
+    current_label: str
+    previous_labels: Vec<str>
+    upcoming_labels: Vec<str>
 }
 
 /// Queue's messages.
@@ -44,6 +47,9 @@ pub fn State.new() -> State {
         notice: .None
         queue_pending: .None
         art: []
+        current_label: ""
+        previous_labels: []
+        upcoming_labels: []
     }
 }
 
@@ -87,7 +93,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                     .Some(track) => {
                         v.text("heading_current", desktop.text.queue_now_playing(), section_style)
                         v.describe_heading()
-                        draw_row(state, pal, "row_current", track, state.playing, row_text_w, mut v)
+                        draw_row(state, pal, "row_current", track, state.current_label, state.playing, row_text_w, mut v)
                     }
                     .None => {}
                 }
@@ -96,7 +102,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                     v.text("heading_previous", desktop.text.queue_previous(), section_style)
                     v.describe_heading()
                     for i in 0..prev_count {
-                        draw_row(state, pal, "row_prev_${i}", state.queue.previous[i], false, row_text_w, mut v)
+                        draw_row(state, pal, "row_prev_${i}", state.queue.previous[i], state.previous_labels[i], false, row_text_w, mut v)
                     }
                 }
                 let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
@@ -104,15 +110,14 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
                     v.text("heading_upcoming", desktop.text.queue_up_next(), section_style)
                     v.describe_heading()
                     for i in 0..next_count {
-                        draw_row(state, pal, "row_next_${i}", state.queue.upcoming[i], false, row_text_w, mut v)
+                        draw_row(state, pal, "row_next_${i}", state.queue.upcoming[i], state.upcoming_labels[i], false, row_text_w, mut v)
                     }
                 }
             })
         }
         if state.notice is .Some(problem) {
-            let line = desktop.text.problem_line(problem.clone())
-            let shown = desktop.shell.fit_text(mut v, line, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), inner_w)
-            v.text_box("queue_notice", shown, .Fill, .Hug, notice_style)
+            let line = desktop.text.problem_line(problem)
+            design.fitted_text_box(mut v, "queue_notice", line, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), inner_w, .Fill, notice_style)
             v.describe_label(line)
         }
         if !empty {
@@ -124,11 +129,33 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
     }
 }
 
-priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
-    let artist = if track.artist_names.len() > 0u64 { track.artist_names.clone() } else { desktop.text.player_unknown_artist() }
+priv fn row_label(track: music.Track) -> str {
+    if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+}
+
+priv fn refresh_labels(mut state: State) {
+    state.current_label = match state.queue.current {
+        .Some(track) => row_label(track)
+        .None => ""
+    }
+    state.previous_labels.clear()
+    let prev_count = std.num.min<u64>(state.queue.previous.len(), music.QUEUE_SHARED_LIMIT)
+    for i in 0..prev_count {
+        state.previous_labels.push(row_label(state.queue.previous[i]))
+    }
+    state.upcoming_labels.clear()
+    let next_count = std.num.min<u64>(state.queue.upcoming.len(), music.QUEUE_SHARED_LIMIT)
+    for i in 0..next_count {
+        state.upcoming_labels.push(row_label(state.queue.upcoming[i]))
+    }
+}
+
+priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track, label: str, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
+    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
     let spec = design.SongRowSpec {
-        title: track.name.clone()
+        title: track.name
         artist
+        label
         show_artwork: true
         playing
         artwork_image: art_for(state, track)
@@ -136,9 +163,6 @@ priv fn draw_row(state: State, pal: design.Palette, key: str, track: music.Track
         artist_w: if text_w > 0.0 { text_w } else { 0.0 }
     }
     design.song_row(mut v, key, spec, pal, .None)
-    // The rows are display-only, so name the row with the full title and artist.
-    let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-    v.describe_label(label)
 }
 
 priv fn art_for(state: State, track: music.Track) -> Option<ui.ImageId> {
@@ -172,6 +196,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             .Player(ev) => match ev {
                 .Queue { queue } => {
                     state.queue = queue
+                    refresh_labels(mut state)
                     state.notice = .None
                     let count = if state.open { sync_art(mut state, ctx) } else { 0u64 }
                     desktop.shell.Outcome.requested(count)

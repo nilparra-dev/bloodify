@@ -388,6 +388,14 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
                 if s.nav.go(route) { enter_route(mut s, mut cmds) }
             }
         }
+        .PlaySearchTrack(index) => {
+            if index < s.search.tracks.len() {
+                let uri = s.search.tracks[index].uri.clone()
+                let me = s.background.shell_owner
+                let _ = music.Player.play(me, .Some(uri))
+                shell_started(mut s, 1u64, mut cmds)
+            }
+        }
         .SidebarScrolled(dy) => {
             s.sidebar.scroll(dy)
         }

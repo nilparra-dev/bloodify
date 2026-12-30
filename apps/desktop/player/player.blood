@@ -195,12 +195,10 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, mut v: u
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
             match state.playback.item {
                 .Some(track) => {
-                    let title_text = desktop.shell.fit_text(mut v, track.name, title_font, meta_w)
-                    v.text_box("title", title_text, .Fill, .Hug, title_style)
+                    design.fitted_text_box(mut v, "title", track.name, title_font, meta_w, .Fill, title_style)
                     v.describe_label(track.name)
-                    let artist = if track.artist_names.len() > 0u64 { track.artist_names.clone() } else { desktop.text.player_unknown_artist() }
-                    let artist_text = desktop.shell.fit_text(mut v, artist, meta_font, meta_w)
-                    v.text_box("artist", artist_text, .Fill, .Hug, meta_style)
+                    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+                    design.fitted_text_box(mut v, "artist", artist, meta_font, meta_w, .Fill, meta_style)
                     v.describe_label(artist)
                 }
                 .None => {
@@ -219,12 +217,11 @@ priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.
             draw_seek(state, pal, center_w, mut v)
         } else {
             let message = setup_message(state.setup)
-            let fitted = desktop.shell.fit_text(mut v, message, design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), center_w)
             let msg_style = v.style(ui.Style {
                 font: design.font_aligned(design.TYPE_CONTROL, design.WEIGHT_REGULAR, .Center)
                 color: .Some(pal.text_muted)
             })
-            v.text_box("setup_message", fitted, .Fixed { pt: center_w }, .Hug, msg_style)
+            design.fitted_text_box(mut v, "setup_message", message, design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), center_w, .Fixed { pt: center_w }, msg_style)
             v.describe_label(message)
             design.button(mut v, "setup_action", desktop.text.nav_setup(), design.ButtonSpec { kind: .Primary, size: .Sm }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
         }
@@ -276,7 +273,6 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
     }
     let icon_gap = design.SPACE_1
     let device_w = right_w - design.BUTTON_H_MD * 3.0 - icon_gap * 3.0 - design.SPACE_2
-    let device_shown = desktop.shell.fit_text(mut v, device, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), device_w)
 
     v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, align: .End, justify: .Center, gap: design.SPACE_1 }) { mut v =>
         v.row("extras", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center, gap: icon_gap }) { mut v =>
@@ -296,7 +292,7 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
             }
             design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec { kind: .Ghost, size: .Md }, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
             v.space()
-            v.text_box("device", device_shown, .Fixed { pt: device_w }, .Hug, meta_style)
+            design.fitted_text_box(mut v, "device", device, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), device_w, .Fixed { pt: device_w }, meta_style)
             v.describe_label(device)
         }
         if state.setup.is_ready() {
@@ -335,9 +331,8 @@ priv fn draw_notice(state: State, pal: design.Palette, width: f32, mut v: ui.Vie
     }
     if text.len() == 0u64 || width <= 0.0 { return }
     let font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
-    let shown = desktop.shell.fit_text(mut v, text, font, width)
     let st = v.style(ui.Style { font, color: .Some(pal.text_muted) })
-    v.text_box("notice", shown, .Fixed { pt: width }, .Hug, st)
+    design.fitted_text_box(mut v, "notice", text, font, width, .Fixed { pt: width }, st)
     v.describe_label(text)
 }
 

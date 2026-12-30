@@ -383,15 +383,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_owner(item.owner_name)
             let label = "${item.name}, ${sub_text}"
-            let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-                    v.text_box("title", title, .Fill, .Hug, styles.title)
-                    v.text_box("sub", sub, .Fill, .Hug, styles.subtitle)
+                    design.fitted_text_box(mut v, "title", item.name, title_font, styles.text_w, .Fill, styles.title)
+                    design.fitted_text_box(mut v, "sub", sub_text, subtitle_font, styles.text_w, .Fill, styles.subtitle)
                 })
             })
         }
@@ -402,15 +400,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_album(item.artist_names, item.release_year)
             let label = if sub_text.len() > 0u64 { "${item.name}, ${sub_text}" } else { item.name.clone() }
-            let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-                    v.text_box("title", title, .Fill, .Hug, styles.title)
-                    v.text_box("sub", sub, .Fill, .Hug, styles.subtitle)
+                    design.fitted_text_box(mut v, "title", item.name, title_font, styles.text_w, .Fill, styles.title)
+                    design.fitted_text_box(mut v, "sub", sub_text, subtitle_font, styles.text_w, .Fill, styles.subtitle)
                 })
             })
         }
@@ -421,15 +417,13 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let image = state.art.image_for_url(url)
             let sub_text = desktop.text.library_meta_followers(item.followers)
             let label = "${item.name}, ${sub_text}"
-            let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, sub_text, subtitle_font, styles.text_w)
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-                    v.text_box("title", title, .Fill, .Hug, styles.title)
-                    v.text_box("sub", sub, .Fill, .Hug, styles.subtitle)
+                    design.fitted_text_box(mut v, "title", item.name, title_font, styles.text_w, .Fill, styles.title)
+                    design.fitted_text_box(mut v, "sub", sub_text, subtitle_font, styles.text_w, .Fill, styles.subtitle)
                 })
             })
         }
@@ -439,16 +433,14 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let url = artwork_url(item.artwork, 64u64)
             let image = state.art.image_for_url(url)
             let label = if item.artist_names.len() > 0u64 { "${item.name}, ${item.artist_names}" } else { item.name.clone() }
-            let title = design.fit_text(mut v, item.name, title_font, styles.text_w)
-            let sub = design.fit_text(mut v, item.artist_names, subtitle_font, styles.text_w)
             let title_style = if item.is_playable() { styles.title } else { styles.title_dim }
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
                 v.describe_label(label)
                 design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
                 v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-                    v.text_box("title", title, .Fill, .Hug, title_style)
-                    v.text_box("sub", sub, .Fill, .Hug, styles.subtitle)
+                    design.fitted_text_box(mut v, "title", item.name, title_font, styles.text_w, .Fill, title_style)
+                    design.fitted_text_box(mut v, "sub", item.artist_names, subtitle_font, styles.text_w, .Fill, styles.subtitle)
                 })
             })
         }

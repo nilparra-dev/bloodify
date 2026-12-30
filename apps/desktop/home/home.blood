@@ -29,6 +29,10 @@ pub struct RecentItem {
     pub track: music.Track
     pub request: Option<music.RequestId> = .None
     pub image: Option<ui.ImageId> = .None
+    /// Accessible row name built once when the answer arrives.
+    pub label: str = ""
+    /// Formatted duration built once when the answer arrives.
+    pub duration: str = ""
 }
 
 /// One playlist card with the artwork request it waits on.
@@ -36,6 +40,8 @@ pub struct PlaylistItem {
     pub playlist: music.Playlist
     pub request: Option<music.RequestId> = .None
     pub image: Option<ui.ImageId> = .None
+    /// Accessible card name built once when the answer arrives.
+    pub label: str = ""
 }
 
 /// Home's state.
@@ -56,6 +62,7 @@ pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
     PlayRecent(u64)
+    OpenPlaylist(u64)
 }
 
 pub fn State.new() -> State {
@@ -176,27 +183,25 @@ priv fn draw_recent_section(state: State, pal: design.Palette, inner_w: f32, mut
                 let title_w = text_w * 0.55
                 let artist_w = text_w * 0.4
                 for i in 0..state.recent.len() {
-                    let track = state.recent[i].track.clone()
-                    let image = state.recent[i].image
-                    let playable = track.is_playable()
-                    let full = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+                    let item = state.recent[i]
+                    let playable = item.track.is_playable()
                     design.song_row(
                         mut v,
                         "recent_${i}",
                         design.SongRowSpec {
-                            title: track.name
-                            artist: track.artist_names
-                            duration: music.format_duration(track.duration_ms)
+                            title: item.track.name
+                            artist: item.track.artist_names
+                            label: item.label
+                            duration: item.duration
                             show_artwork: true
                             disabled: !playable
-                            artwork_image: image
+                            artwork_image: item.image
                             title_w
                             artist_w
                         },
                         pal,
                         .Some(desktop.Msg.Home(Msg.PlayRecent(i))),
                     )
-                    v.describe_label(full)
                 }
             }
         }
@@ -247,9 +252,8 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                         let j = i
                         while j < state.playlists.len() && j < i + GRID_COLUMNS {
                             let image = state.playlists[j].image
-                            let uri = state.playlists[j].playlist.uri.clone()
-                            let name = state.playlists[j].playlist.name.clone()
-                            let owner = state.playlists[j].playlist.owner_name.clone()
+                            let name = state.playlists[j].playlist.name
+                            let owner = state.playlists[j].playlist.owner_name
                             let card_id = v.scope_id().child("playlist_card_${j}")
                             let card_st = v.style(ui.Style {
                                 hover_bg: .Some(pal.hover)
@@ -262,15 +266,12 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                                 focus_for: card_id
                             })
                             v.col("playlist_card_${j}", ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: design.SPACE_2, style: card_st }) { mut v =>
-                                v.on_click(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
-                                let card_label = if owner.len() > 0u64 { "${name}, ${owner}" } else { name.clone() }
-                                v.describe_label(card_label)
+                                v.on_click(desktop.Msg.Home(Msg.OpenPlaylist(j)))
+                                v.describe_label(state.playlists[j].label)
                                 design.artwork(mut v, "cover", design.ArtworkSpec { size: art_size, large: false, image, label: "" }, pal)
-                                let fitted = design.fit_text(mut v, name, name_font, label_w)
-                                v.text("name", fitted, name_st)
+                                design.fitted_text_box(mut v, "name", name, name_font, label_w, .Fill, name_st)
                                 if owner.len() > 0u64 {
-                                    let owner_fit = design.fit_text(mut v, owner, meta_font, label_w)
-                                    v.text("owner", owner_fit, meta_st)
+                                    design.fitted_text_box(mut v, "owner", owner, meta_font, label_w, .Fill, meta_st)
                                 }
                             }
                             j += 1u64
@@ -335,6 +336,13 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let _ = music.Player.play(ctx.owner, .Some(uri))
             desktop.shell.Outcome.requested(1u64)
         }
+        .OpenPlaylist(index) => {
+            if index < state.playlists.len() {
+                let uri = state.playlists[index].playlist.uri.clone()
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+            }
+            desktop.shell.Outcome.none()
+        }
     }
 }
 
@@ -369,7 +377,9 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                             }
                             .None => {}
                         }
-                        items.push(RecentItem { track, request, image: .None })
+                        let label = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
+                        let duration = music.format_duration(track.duration_ms)
+                        items.push(RecentItem { track, request, image: .None, label, duration })
                     }
                     state.recent = items
                     state.recent_status = if state.recent.is_empty() { .Empty } else { .Ready }
@@ -397,7 +407,8 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
                             }
                             .None => {}
                         }
-                        items.push(PlaylistItem { playlist, request, image: .None })
+                        let label = if playlist.owner_name.len() > 0u64 { "${playlist.name}, ${playlist.owner_name}" } else { playlist.name.clone() }
+                        items.push(PlaylistItem { playlist, request, image: .None, label })
                     }
                     state.playlists = items
                     state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }

@@ -238,17 +238,15 @@ priv fn draw_album_row(state: State, raw: u64, pal: design.Palette, inner_w: f32
     let title_st = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
     let text_w = if row_w > 80.0 { row_w - 80.0 } else { 80.0 }
-    let title = design.fit_text(mut v, album.name, title_font, text_w)
     let sub_text = desktop.text.artist_album_meta(album.kind, album.release_year)
-    let sub = design.fit_text(mut v, sub_text, sub_font, text_w)
     let label = "${album.name}, ${sub_text}"
     v.row_ix(raw, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
         v.on_click(desktop.Msg.Artist(Msg.OpenAlbum(raw)))
         v.describe_label(label)
         design.artwork(mut v, "cover", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
         v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-            v.text_box("title", title, .Fill, .Hug, title_st)
-            v.text_box("sub", sub, .Fill, .Hug, sub_st)
+            design.fitted_text_box(mut v, "title", album.name, title_font, text_w, .Fill, title_st)
+            design.fitted_text_box(mut v, "sub", sub_text, sub_font, text_w, .Fill, sub_st)
         })
     })
 }

@@ -127,12 +127,12 @@ pub fn playing_indicator<Msg>(mut v: ui.View<Msg>, key: str, playing: bool, colo
 /// playing indicator and its title uses `accent_text`; an unplayable song is muted and cannot be
 /// activated. Set `title_w` and `artist_w` to cut long text with an ellipsis.
 pub struct SongRowSpec {
-    pub title: str
-    pub artist: str = ""
+    pub title: view str
+    pub artist: view str = ""
     /// Accessible label prepared by the caller. When empty, the row builds "title, artist" (or
     /// just the title) each draw.
-    pub label: str = ""
-    pub duration: str = ""
+    pub label: view str = ""
+    pub duration: view str = ""
     pub index: u64 = 0
     pub show_index: bool = false
     pub show_artwork: bool = true

@@ -33,6 +33,8 @@ pub enum ShellMsg {
     OpenPalette
     /// Open the playlist at this index in the sidebar's current list.
     SidebarPlaylist(u64)
+    /// Play the Search page track at this index.
+    PlaySearchTrack(u64)
     /// Scroll the sidebar playlist list by this many points.
     SidebarScrolled(f32)
     /// An artwork bitmap was uploaded or reused; tell every feature its image id.

@@ -57,6 +57,14 @@ pub struct ArtEntry {
     pub image: Option<ui.ImageId> = .None
 }
 
+/// Text prepared once per result row so drawing and scrolling allocate nothing.
+@derive(Eq, Show)
+pub struct ResultMeta {
+    pub label: str = ""
+    pub subtitle: str = ""
+    pub duration: str = ""
+}
+
 /// Search's state.
 pub struct State {
     pub status: LoadState
@@ -69,6 +77,10 @@ pub struct State {
     pub albums: Vec<music.Album>
     pub artists: Vec<music.Artist>
     pub playlists: Vec<music.Playlist>
+    track_meta: Vec<ResultMeta>
+    album_meta: Vec<ResultMeta>
+    artist_meta: Vec<ResultMeta>
+    playlist_meta: Vec<ResultMeta>
     pub tracks_next: Option<music.PageCursor>
     pub albums_next: Option<music.PageCursor>
     pub artists_next: Option<music.PageCursor>
@@ -93,6 +105,9 @@ pub enum Msg {
     LoadMore(Kind)
     ArtRequest { url: str, request: music.RequestId }
     ArtReady { url: str, image: ui.ImageId }
+    OpenAlbum(u64)
+    OpenArtist(u64)
+    OpenPlaylist(u64)
 }
 
 pub fn State.new() -> State {
@@ -107,6 +122,10 @@ pub fn State.new() -> State {
         albums: []
         artists: []
         playlists: []
+        track_meta: []
+        album_meta: []
+        artist_meta: []
+        playlist_meta: []
         tracks_next: .None
         albums_next: .None
         artists_next: .None
@@ -234,6 +253,27 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             }
             desktop.shell.Outcome.none()
         }
+        .OpenAlbum(index) => {
+            if index < state.albums.len() {
+                let uri = state.albums[index].uri.clone()
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri })))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .OpenArtist(index) => {
+            if index < state.artists.len() {
+                let uri = state.artists[index].uri.clone()
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri })))
+            }
+            desktop.shell.Outcome.none()
+        }
+        .OpenPlaylist(index) => {
+            if index < state.playlists.len() {
+                let uri = state.playlists[index].uri.clone()
+                cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri })))
+            }
+            desktop.shell.Outcome.none()
+        }
     }
 }
 
@@ -284,6 +324,10 @@ priv fn clear_results(mut state: State) {
     state.albums.clear()
     state.artists.clear()
     state.playlists.clear()
+    state.track_meta.clear()
+    state.album_meta.clear()
+    state.artist_meta.clear()
+    state.playlist_meta.clear()
     state.tracks_next = .None
     state.albums_next = .None
     state.artists_next = .None
@@ -441,21 +485,25 @@ priv fn apply_first(mut state: State, results: music.SearchResults, mut cmds: ui
     for i in 0..results.tracks.items.len() {
         let item = results.tracks.items[i].clone()
         n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.track_meta.push(track_result_meta(item.name, item.artist_names, item.duration_text()))
         state.tracks.push(item)
     }
     for i in 0..results.albums.items.len() {
         let item = results.albums.items[i].clone()
         n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.album_meta.push(label_meta(item.name, item.artist_names))
         state.albums.push(item)
     }
     for i in 0..results.artists.items.len() {
         let item = results.artists.items[i].clone()
         n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(item.followers)))
         state.artists.push(item)
     }
     for i in 0..results.playlists.items.len() {
         let item = results.playlists.items[i].clone()
         n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+        state.playlist_meta.push(label_meta(item.name, item.owner_name))
         state.playlists.push(item)
     }
 
@@ -472,6 +520,7 @@ priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, m
             for i in 0..results.tracks.items.len() {
                 let item = results.tracks.items[i].clone()
                 n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.track_meta.push(track_result_meta(item.name, item.artist_names, item.duration_text()))
                 state.tracks.push(item)
             }
             state.tracks_next = results.tracks.next
@@ -480,6 +529,7 @@ priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, m
             for i in 0..results.albums.items.len() {
                 let item = results.albums.items[i].clone()
                 n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.album_meta.push(label_meta(item.name, item.artist_names))
                 state.albums.push(item)
             }
             state.albums_next = results.albums.next
@@ -488,6 +538,7 @@ priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, m
             for i in 0..results.artists.items.len() {
                 let item = results.artists.items[i].clone()
                 n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(item.followers)))
                 state.artists.push(item)
             }
             state.artists_next = results.artists.next
@@ -496,6 +547,7 @@ priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, m
             for i in 0..results.playlists.items.len() {
                 let item = results.playlists.items[i].clone()
                 n += request_art(mut state, artwork_url(item.artwork), mut cmds)
+                state.playlist_meta.push(label_meta(item.name, item.owner_name))
                 state.playlists.push(item)
             }
             state.playlists_next = results.playlists.next
@@ -554,9 +606,19 @@ priv fn append_rows(mut state: State, kind: Kind) {
 
 priv fn artwork_url(art: music.Artwork) -> str {
     match art.image_for(ART_WANT_PX) {
-        .Some(img) => img.url.clone()
+        .Some(img) => img.url
         .None => ""
     }
+}
+
+priv fn track_result_meta(name: str, artist: str, duration: str) -> ResultMeta {
+    let label = if artist.len() > 0u64 { "${name}, ${artist}" } else { name.clone() }
+    ResultMeta { label, subtitle: artist.clone(), duration: duration.clone() }
+}
+
+priv fn label_meta(name: str, subtitle: str) -> ResultMeta {
+    let label = if subtitle.len() > 0u64 { "${name}, ${subtitle}" } else { name.clone() }
+    ResultMeta { label, subtitle: subtitle.clone() }
 }
 
 priv fn request_art(mut state: State, url: str, mut cmds: ui.Cmds<desktop.Msg>) -> u64 {
@@ -631,46 +693,47 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
             }
         }
         .Track(index) => {
-            if index < state.tracks.len() {
+            if index < state.tracks.len() && index < state.track_meta.len() {
                 let track = state.tracks[index]
+                let meta = state.track_meta[index]
                 let image = image_key(state, artwork_url(track.artwork))
                 let title_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 120.0 }
-                let playable = track.is_playable()
-                let on_play: Option<desktop.Msg> = .Some(desktop.Msg.Palette(desktop.palette.Msg.HostPlay(track.uri.clone())))
                 let spec = design.SongRowSpec {
-                    title: track.name.clone()
-                    artist: track.artist_names.clone()
-                    duration: track.duration_text()
+                    title: track.name
+                    artist: track.artist_names
+                    label: meta.label
+                    duration: meta.duration
                     show_artwork: true
-                    disabled: !playable
+                    disabled: !track.is_playable()
                     artwork_image: image
                     title_w
                     artist_w: title_w
                 }
-                design.song_row_ix(mut v, ix, spec, pal, on_play)
+                design.song_row_ix(mut v, ix, spec, pal, .Some(desktop.Msg.Shell(desktop.ShellMsg.PlaySearchTrack(index))))
             }
         }
         .Album(index) => {
-            if index < state.albums.len() {
+            if index < state.albums.len() && index < state.album_meta.len() {
                 let item = state.albums[index]
+                let meta = state.album_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                draw_nav_row(ix, item.name, item.artist_names, desktop.text.palette_kind_album(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Album { uri: item.uri.clone() })), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_album(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenAlbum(index)), mut v)
             }
         }
         .Artist(index) => {
-            if index < state.artists.len() {
+            if index < state.artists.len() && index < state.artist_meta.len() {
                 let item = state.artists[index]
+                let meta = state.artist_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                let subtitle = desktop.text.library_meta_followers(item.followers)
-                draw_nav_row(ix, item.name, subtitle, desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Artist { uri: item.uri.clone() })), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenArtist(index)), mut v)
             }
         }
         .Playlist(index) => {
-            if index < state.playlists.len() {
+            if index < state.playlists.len() && index < state.playlist_meta.len() {
                 let item = state.playlists[index]
+                let meta = state.playlist_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { "" }
-                draw_nav_row(ix, item.name, subtitle, desktop.text.palette_kind_playlist(), image, inner_w, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Playlist { uri: item.uri.clone() })), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_playlist(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenPlaylist(index)), mut v)
             }
         }
         .LoadMore(kind) => {
@@ -687,7 +750,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, pal: design.Pale
     }
 }
 
-priv fn draw_nav_row(ix: u64, title: str, subtitle: str, kind_label: str, image: Option<ui.ImageId>, inner_w: f32, pal: design.Palette, move msg: desktop.Msg, mut v: ui.View<desktop.Msg>) {
+priv fn draw_nav_row(ix: u64, title: str, subtitle: str, label: str, kind_label: str, image: Option<ui.ImageId>, inner_w: f32, pal: design.Palette, move msg: desktop.Msg, mut v: ui.View<desktop.Msg>) {
     let id = v.scope_id().index(ix)
     let st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
@@ -707,17 +770,14 @@ priv fn draw_nav_row(ix: u64, title: str, subtitle: str, kind_label: str, image:
     let sub_st = v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
     let kind_st = v.style(ui.Style { font: kind_font, color: .Some(pal.text_muted) })
     let text_w = if inner_w > ROW_EXTRA_W { inner_w - ROW_EXTRA_W } else { 80.0 }
-    let label = if subtitle.len() > 0u64 { "${title}, ${subtitle}" } else { title.clone() }
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
         v.on_click(move msg)
         v.describe_label(label)
         design.artwork(mut v, "art", design.ArtworkSpec { size: design.ARTWORK_ROW_SIZE, image, label: "" }, pal)
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-            let fitted = design.fit_text(mut v, title, title_font, text_w)
-            v.text_box("title", fitted, .Fill, .Hug, title_st)
+            design.fitted_text_box(mut v, "title", title, title_font, text_w, .Fill, title_st)
             if subtitle.len() > 0u64 {
-                let fitted_sub = design.fit_text(mut v, subtitle, sub_font, text_w)
-                v.text_box("subtitle", fitted_sub, .Fill, .Hug, sub_st)
+                design.fitted_text_box(mut v, "subtitle", subtitle, sub_font, text_w, .Fill, sub_st)
             }
         }
         v.text_box("kind", kind_label, .Fixed { pt: KIND_COL_W }, .Hug, kind_st)
