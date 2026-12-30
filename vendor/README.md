@@ -12,6 +12,8 @@ git log --oneline -- vendor
 
 What they change, all in `ui/win`:
 
+- A standard window is drawn with the processor (`soft_win.c`), so the app loads no graphics driver and uses no graphics memory. The window is cut into tiles of 64 pixels; a tile is drawn again only when the hash of what shows in it changes, and a scrolled list copies the tiles that only moved. The pixel functions follow `shaders.hlsl`, so change both together. Colours differ from the graphics card by at most 1 in 255, or 2 in a few pixels.
+- `BLOOD_UI_RENDERER=gpu` draws with Direct3D instead, for a comparison or to look into a drawing bug. The points below about the device apply to that path.
 - The device and the buffers of a standard window are made on another thread (`gpu_prepare`) while the window, the fonts and the first layout get ready. `gpu_join` waits for them. The swap chain stays on the window's thread, because DXGI can send it messages.
 - A window hidden or minimized for three seconds releases its device, buffers and textures (`ui_gpu_suspend`). `WM_QUERYOPEN` and `set_visible` rebuild them from the CPU copies of the images and the last frame.
 - Only panels and overlays use DirectComposition. A standard window paints every pixel, so it draws straight to its swap chain.

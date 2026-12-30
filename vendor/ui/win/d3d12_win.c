@@ -28,6 +28,7 @@
 #define COBJMACROS
 #endif
 #include "ui_win.h"
+#include "soft_win.h"
 #include "../ui_clips.h"
 #include "shaders_dxil.inc"
 
@@ -873,6 +874,8 @@ struct UiGpu {
     HANDLE                      prep;
     bool                        prep_ok;
     bool                        prep_running;
+    UiSoft                     *soft; // Draws with the processor and keeps every Direct3D field empty
+    uint32_t                    soft_gen[MAX_IMAGES]; // Counts uploads per image slot
     bool                        suspended; // Device released by ui_gpu_suspend until the next frame
     TexSlot                     externals[UI_MAX_EXTERNAL];
 
@@ -1386,6 +1389,11 @@ static bool configure_targets(UiGpu *g) {
     if (ph == 0u) ph = 1u;
     if (pw > MAX_IMAGE_DIM) pw = MAX_IMAGE_DIM;
     if (ph > MAX_IMAGE_DIM) ph = MAX_IMAGE_DIM;
+    if (g->soft) {
+        g->px_w = pw;
+        g->px_h = ph;
+        return true;
+    }
 
     bool is_dcomp = (g->surf.kind == UI_WIN_SURFACE_DCOMP);
     bool have_target = false;
@@ -2253,6 +2261,14 @@ static bool ensure_ct_atlas_gpu(UiGpu *g) {
     return true;
 }
 
+// Standard windows are drawn with the processor; BLOOD_UI_RENDERER=gpu asks for Direct3D.
+static bool wants_soft(const UiWinSurface *surf) {
+    if (!surf || surf->kind != UI_WIN_SURFACE_HWND) return false;
+    char buf[8];
+    DWORD n = GetEnvironmentVariableA("BLOOD_UI_RENDERER", buf, (DWORD)sizeof(buf));
+    return !(n == 3u && memcmp(buf, "gpu", 3u) == 0);
+}
+
 static DWORD WINAPI gpu_prepare(LPVOID param) {
     UiGpu *g = param;
     g->shared = shared_acquire(g->surf.prefer_warp);
@@ -2295,19 +2311,20 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
     g->imgs     = calloc(INITIAL_IMAGE_INSTS, sizeof(ImageInst));
     if (g->imgs) g->imgs_cap = INITIAL_IMAGE_INSTS;
     g->image_max_bytes = MAX_IMAGE_INST_BYTES;
-    if (surf && surf->kind == UI_WIN_SURFACE_HWND && g->fence_ev) {
+    if (wants_soft(surf)) g->soft = ui_soft_create();
+    if (!g->soft && surf && surf->kind == UI_WIN_SURFACE_HWND && g->fence_ev) {
         g->prep_running = true;
         g->prep = CreateThread(NULL, 0u, gpu_prepare, g, 0u, NULL);
         if (!g->prep) g->prep_running = false;
     }
     g->text     = ui_text_create(g->scale);
-    if (!g->prep) g->shared = shared_acquire(g->surf.prefer_warp);
+    if (!g->prep && !g->soft) g->shared = shared_acquire(g->surf.prefer_warp);
 
-    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->imgs || !g->text || (!g->prep && !g->shared)) {
+    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->imgs || !g->text || (!g->prep && !g->soft && !g->shared)) {
         ui_gpu_destroy(g);
         return NULL;
     }
-    if (!g->prep && !create_gpu_objects(g)) {
+    if (!g->prep && !g->soft && !create_gpu_objects(g)) {
         ui_gpu_destroy(g);
         return NULL;
     }
@@ -2317,6 +2334,8 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
 void ui_gpu_destroy(UiGpu *g) {
     if (!g) return;
     gpu_join(g);
+    ui_soft_destroy(g->soft);
+    g->soft = NULL;
     // Stop and join the async shader-reload worker before freeing any GPU objects or returning
     // to a shell that may subsequently destroy its HWND, wake event, or callback context.
     AcquireSRWLockExclusive(&g->pso_mu);
@@ -2555,6 +2574,10 @@ bool ui_gpu_recover_device_removed(UiGpu *g) {
 // a driver reset.
 bool ui_gpu_suspend(UiGpu *g) {
     gpu_join(g);
+    if (g && g->soft) {
+        ui_soft_rest(g->soft);
+        return false;
+    }
     if (!g || g->headless || g->suspended || g->device_lost || !g->shared) return false;
     // An image without a CPU copy could not come back.
     for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
@@ -2582,6 +2605,7 @@ bool ui_gpu_is_suspended(const UiGpu *g) {
 
 static bool check_device_ok(UiGpu *g) {
     if (!g) return false;
+    if (g->soft) return true;
     gpu_join(g);
     bool need_recover = g->device_lost;
     if (!g->shared || !g->shared->device) {
@@ -3787,7 +3811,7 @@ static const TexSlot *lookup_image_slot(const UiGpu *g, uint32_t raw) {
         }
         return NULL;
     }
-    if (raw >= 1u && raw <= MAX_IMAGES && g->images[raw - 1u].tex) {
+    if (raw >= 1u && raw <= MAX_IMAGES && (g->images[raw - 1u].tex || (g->soft && g->images[raw - 1u].shadow))) {
         return &g->images[raw - 1u];
     }
     return NULL;
@@ -3863,6 +3887,70 @@ static void snap_1to1_images(const UiGpu *g, ImageInst *imgs, uint32_t count, fl
 
 void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
     if (g) g->icon_run_prefix = count;
+}
+
+// Image slot as the processor renderer sees it.
+static const UiSoftImage *soft_image(void *ctx, uint32_t id) {
+    UiGpu *g = ctx;
+    if (id < 1u || id > MAX_IMAGES || !g->images[id - 1u].shadow) return NULL;
+    static __declspec(thread) UiSoftImage out;
+    const TexSlot *ts = &g->images[id - 1u];
+    out = (UiSoftImage){ .rgba = ts->shadow, .w = ts->w, .h = ts->h, .gen = g->soft_gen[id - 1u] };
+    return &out;
+}
+
+// Lists one layer's instances in the order draw_layer draws them.
+static uint32_t soft_layer(
+    const UiGpu *g, UiSoftRange *out, uint32_t n, uint32_t max_band, const uint32_t mask[UI_BAND_MASK_WORDS],
+    uint32_t q_first, uint32_t q_count, uint32_t t_first, uint32_t t_count, uint32_t i_first, uint32_t i_count,
+    uint32_t s_first, uint32_t s_count, const UiGlyphBand *s_bands, uint32_t s_band_n,
+    uint32_t ig_first, uint32_t ig_count, const UiGlyphBand *ig_bands, uint32_t ig_band_n,
+    uint32_t g_first, uint32_t g_count, const UiGlyphBand *g_bands, uint32_t g_band_n
+) {
+    if (max_band == 0u) {
+        out[n++] = (UiSoftRange){ UI_SOFT_QUAD, q_first, q_count };
+        out[n++] = (UiSoftRange){ UI_SOFT_TRI, t_first, t_count };
+        out[n++] = (UiSoftRange){ UI_SOFT_IMAGE, i_first, i_count };
+        out[n++] = (UiSoftRange){ UI_SOFT_STROKE, s_first, s_count };
+        out[n++] = (UiSoftRange){ UI_SOFT_GLYPH, ig_first, ig_count };
+        out[n++] = (UiSoftRange){ UI_SOFT_GLYPH, g_first, g_count };
+        return n;
+    }
+    uint32_t qi = q_first, qe = q_first + q_count, ti = t_first, te = t_first + t_count, ii = i_first, ie = i_first + i_count;
+    uint32_t si = 0u, igi = 0u, gi = 0u;
+    for (uint32_t b = ui_band_mask_next(mask, 0u); b <= max_band; b = ui_band_mask_next(mask, b + 1u)) {
+        if (qi < qe && ui_draw_band(g->quads[qi].flags) == b) {
+            uint32_t end = ui_quad_band_end(g->quads, qi, qe, b);
+            out[n++] = (UiSoftRange){ UI_SOFT_QUAD, qi, end - qi };
+            qi = end;
+        }
+        if (ti < te && ui_tri_band(&g->tris[ti]) == b) {
+            uint32_t end = ui_tri_band_end(g->tris, ti, te, b);
+            out[n++] = (UiSoftRange){ UI_SOFT_TRI, ti, end - ti };
+            ti = end;
+        }
+        if (ii < ie && ui_draw_band(g->imgs[ii].flags) == b) {
+            uint32_t end = ui_image_band_end(g->imgs, ii, ie, b);
+            out[n++] = (UiSoftRange){ UI_SOFT_IMAGE, ii, end - ii };
+            ii = end;
+        }
+        if (si < s_band_n && s_bands[si].band == b) { out[n++] = (UiSoftRange){ UI_SOFT_STROKE, s_bands[si].first, s_bands[si].count }; si++; }
+        if (igi < ig_band_n && ig_bands[igi].band == b) { out[n++] = (UiSoftRange){ UI_SOFT_GLYPH, ig_bands[igi].first, ig_bands[igi].count }; igi++; }
+        if (gi < g_band_n && g_bands[gi].band == b) { out[n++] = (UiSoftRange){ UI_SOFT_GLYPH, g_bands[gi].first, g_bands[gi].count }; gi++; }
+    }
+    return n;
+}
+
+void ui_gpu_rest_when_idle(UiGpu *g) {
+    if (g) ui_soft_rest_when_idle(g->soft);
+}
+
+bool ui_gpu_paint(UiGpu *g, void *dc, const void *area) {
+    return g && ui_soft_paint(g->soft, (HDC)dc, area);
+}
+
+void ui_gpu_invalidate(UiGpu *g) {
+    if (g) ui_soft_invalidate(g->soft);
 }
 
 uint64_t ui_gpu_render(
@@ -4017,7 +4105,7 @@ uint64_t ui_gpu_render(
     bool shader_allows_ct = (g->override_psos[UI_PSO_GLYPH] == NULL)
                          || (g->override_psos[UI_PSO_GLYPH_CT] != NULL);
     ReleaseSRWLockShared(&g->pso_mu);
-    bool ct_allowed = !g->surf.is_overlay && ct_env != 0 && shader_allows_ct
+    bool ct_allowed = !g->soft && !g->surf.is_overlay && ct_env != 0 && shader_allows_ct
                    && (ct_env == 1 || (!g->headless && ct_os_en));
     bool bg_opaque = (g->surf.kind != UI_WIN_SURFACE_DCOMP);
     bool ct_frame = false;
@@ -4062,6 +4150,40 @@ uint64_t ui_gpu_render(
         upload_cn = g->prev_clip_count;
     }
     g->prev_clip_count = cn;
+
+    if (g->soft) {
+        float sx = (g->width_pt > 0u) ? ((float)g->px_w / (float)g->width_pt) : 0.0f;
+        float sy = (g->height_pt > 0u) ? ((float)g->px_h / (float)g->height_pt) : 0.0f;
+        if (qn > 0u) snap_hairline_quads(g->quads, qn, sx, sy);
+        if (in_n > 0u) snap_1to1_images(g, g->imgs, in_n, sx, sy);
+        const StrokeInst *lines = strokes_sorted ? strokes : g->strokes;
+        lf->base_s_band_n = collect_stroke_bands(lines, 0u, base_s, base_max_band, lf->base_s_bands);
+        lf->ov_s_band_n = collect_stroke_bands(lines, base_s, ov_s, ov_max_band, lf->ov_s_bands);
+        UiSoftRange ranges[2u * 6u * (UI_MAX_DRAW_BAND + 1u)];
+        uint32_t rn = 0u;
+        rn = soft_layer(g, ranges, rn, base_max_band, base_mask, 0u, base_q, 0u, base_t, 0u, base_i, 0u, base_s,
+                        lf->base_s_bands, lf->base_s_band_n, base_g + ov_g, base_ig, lf->base_ig_bands, lf->base_ig_band_n,
+                        0u, base_g, lf->base_g_bands, lf->base_g_band_n);
+        rn = soft_layer(g, ranges, rn, ov_max_band, ov_mask, base_q, ov_q, base_t, ov_t, base_i, ov_i, base_s, ov_s,
+                        lf->ov_s_bands, lf->ov_s_band_n, base_g + ov_g + base_ig, ov_ig, lf->ov_ig_bands, lf->ov_ig_band_n,
+                        base_g, ov_g, lf->ov_g_bands, lf->ov_g_band_n);
+        float clear_rgba[4];
+        fill_target_clear_rgba(g, theme_light, clear_rgba);
+        uint32_t a0 = 0u, a1 = 0u;
+        (void)ui_text_take_dirty(g->text, &a0, &a1);
+        UiSoftFrame sf = {
+            .quads = g->quads, .tris = g->tris, .imgs = g->imgs, .strokes = lines, .glyphs = g->glyphs, .clips = g->clips,
+            .clip_count = cn, .ranges = ranges, .range_count = rn,
+            .atlas = ui_text_atlas(g->text), .atlas_gen = ui_text_atlas_gen(g->text),
+            .image = soft_image, .image_ctx = g,
+            .px_w = g->px_w, .px_h = g->px_h, .width_pt = (float)g->width_pt, .height_pt = (float)g->height_pt, .scale = g->scale,
+            .clear = { clear_rgba[0], clear_rgba[1], clear_rgba[2] },
+        };
+        uint64_t began = now_us();
+        if (!ui_soft_draw(g->soft, g->surf.hwnd, &sf)) return 0uLL;
+        uint64_t took = now_us() - began;
+        return took > 0uLL ? took : 1uLL;
+    }
 
     // 7. Acquire ring slot (wait for GPU to finish with this slot's previous submission).
     uint64_t t0 = now_us();
@@ -4460,7 +4582,7 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
     uint64_t need = (uint64_t)w * (uint64_t)h * 4uLL;
     if (len < need) return 0u;
     // A suspended window takes the image into its CPU copy; the next frame uploads it.
-    bool asleep = g->suspended;
+    bool asleep = g->suspended || g->soft != NULL;
     if (!asleep && !check_device_ok(g)) return 0u;
     uint32_t slot = 0u;
     if (image == 0u) {
@@ -4498,6 +4620,7 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
         }
     }
     if (asleep && !ts->shadow) return 0u;
+    g->soft_gen[slot - 1u]++;
     return slot;
 }
 
@@ -4524,6 +4647,7 @@ bool ui_gpu_upload_external_pixels(
     if (!g || slot == 0u || slot > UI_MAX_EXTERNAL || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
         return false;
     }
+    if (g->soft) return false; // External textures need Direct3D
     uint32_t rb = row_bytes >= w * 4u ? row_bytes : w * 4u;
     uint64_t min_len = (uint64_t)(h - 1u) * (uint64_t)rb + (uint64_t)w * 4uLL;
     if (min_len > pixels_len) return false;
@@ -4615,7 +4739,7 @@ static bool ensure_offscreen_rendered(UiGpu *g, bool *out_gpu_idle) {
 }
 
 uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
-    if (!g || g->px_w == 0u || g->px_h == 0u) return 0uLL;
+    if (!g || g->soft || g->px_w == 0u || g->px_h == 0u) return 0uLL;
     if (dst == NULL || dst_cap == 0uLL) {
         return ((uint64_t)g->px_w << 32) | (uint64_t)g->px_h;
     }

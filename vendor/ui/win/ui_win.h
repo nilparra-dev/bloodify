@@ -140,6 +140,8 @@ uint32_t       ui_text_shape_band(
 );
 bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
 const uint8_t *ui_text_atlas(const UiText *t);
+// Changes when glyphs already drawn may have moved in the atlas.
+uint32_t ui_text_atlas_gen(const UiText *t);
 // Forces the entire atlas dirty (e.g., after D3D12 device-removed recovery rebuilds the GPU atlas).
 void           ui_text_mark_all_dirty(UiText *t);
 // Restores a dirty row span [y0, y1) when an atlas upload command list aborts before submission.
@@ -258,6 +260,11 @@ uint64_t ui_gpu_device_removed_count(const UiGpu *g);
 uint64_t ui_gpu_recover_backoff_us(const UiGpu *g);
 bool     ui_gpu_recover_device_removed(UiGpu *g);
 bool     ui_gpu_suspend(UiGpu *g);
+// The window lost its picture: the next frame draws all of it.
+void     ui_gpu_invalidate(UiGpu *g);
+// Copies a RECT of the picture to an HDC again. False when it has to be drawn.
+bool     ui_gpu_paint(UiGpu *g, void *dc, const void *area);
+void     ui_gpu_rest_when_idle(UiGpu *g);
 bool     ui_gpu_is_suspended(const UiGpu *g);
 // Drains ID3D12InfoQueue (when BLOOD_UI_D3D12_DEBUG=1 is active), logs any messages to stderr,
 // and returns the number of Error/Corruption/Warning messages observed.

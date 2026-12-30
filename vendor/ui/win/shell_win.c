@@ -2060,6 +2060,21 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
+        case WM_PAINT: {
+            // Windows asks for the picture back, for example after the display was reset.
+            PAINTSTRUCT ps;
+            if (!s->uses_dcomp && !s->headless && BeginPaint(hwnd, &ps)) {
+                bool kept = ui_gpu_paint(s->gpu, ps.hdc, &ps.rcPaint);
+                EndPaint(hwnd, &ps);
+                if (!kept) {
+                    ui_gpu_invalidate(s->gpu);
+                    win_redraw_caption(s);
+                }
+                return 0;
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+        }
+
         case WM_ERASEBKGND:
             if (!s->uses_dcomp) return 1;
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
@@ -5399,6 +5414,7 @@ static bool win_out_of_sight(const WinShell *s) {
 static void win_suspend_if_away(WinShell *s, uint64_t now) {
     if (!win_out_of_sight(s)) {
         s->away_since_ns = 0uLL;
+        ui_gpu_rest_when_idle(s->gpu);
         return;
     }
     if (s->away_since_ns == 0uLL) s->away_since_ns = now;

@@ -49,7 +49,9 @@ static DWORD WINAPI prewarm_fonts(LPVOID param) {
 }
 
 void wh_prewarm(void) {
-    g_graphics_thread = CreateThread(NULL, 0u, prewarm_graphics, NULL, 0u, NULL);
+    char renderer[8];
+    DWORD named = GetEnvironmentVariableA("BLOOD_UI_RENDERER", renderer, (DWORD)sizeof(renderer));
+    if (named == 3u && memcmp(renderer, "gpu", 3u) == 0) g_graphics_thread = CreateThread(NULL, 0u, prewarm_graphics, NULL, 0u, NULL);
     HANDLE fonts = CreateThread(NULL, 0u, prewarm_fonts, NULL, 0u, NULL);
     if (fonts != NULL) (void)CloseHandle(fonts);
 }
