@@ -295,7 +295,7 @@ pub fn setup_try_again() -> str { "Try again" }
 pub fn setup_step_of(n: u64, total: u64) -> str { "Step ${n} of ${total}" }
 
 pub fn setup_intro_title() -> str { "Before you start" }
-pub fn setup_intro_body() -> str { "Setup takes about five minutes. You do a few things on Spotify's website, and this guide walks you through each one." }
+pub fn setup_intro_body() -> str { "Setup takes about five minutes. You open a few Spotify pages in your browser, and this guide walks you through each one." }
 pub fn setup_intro_needs_label() -> str { "You need:" }
 pub fn setup_intro_need_premium() -> str { "A Spotify Premium account. Free accounts cannot play through Soloist." }
 pub fn setup_intro_need_browser() -> str { "A web browser to sign in to Spotify and open your player key page." }
