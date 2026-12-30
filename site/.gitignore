@@ -1,0 +1,4 @@
+/.blood-web/
+/target/
+/dist/
+__pycache__/

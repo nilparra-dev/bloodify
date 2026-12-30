@@ -34,6 +34,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
 | `packages/windows_host` | Live `Http`, `Secrets`, `Hashing`, `Processes`, `Archives` and `Desktop` layers over Win32, WinHTTP, CNG, Credential Manager and WinRT (`Http.WinHttp`, `Secrets.CredMan`, `Hashing.Cng`, `Processes.Win32`, `Archives.Zip`, `Desktop.Windows`) and `NativeSys` for the C symbols. `caps: [.Fs, .Scheduler]`, `test_caps: [.Env, .Net]`. It is the only package allowed `ffi` with C sources. |
 | `apps/desktop/shell` | Program entry wiring for demo and live providers, font registration, layout, title bar, sidebar with the virtual playlist list, player bar host, navigation, background pump, notice banner and the one `update` and `draw`. The app root declares `caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]` and grants each live dependency its capabilities. |
 | `apps/desktop/text.blood` | Every user-facing sentence, in English. Views read strings from here. |
+| `site` | The website, in Blood with `blood-web`. A workspace of its own that `scripts\check.cmd` does not cover: run `site\build.ps1`, which checks and lints it. `site/README.md` says where its numbers and demo library come from. |
 | `apps/desktop/<feature>` | One folder each: `home`, `library`, `collection`, `artist`, `search`, `player`, `queue`, `palette`, `setup`, `settings`. Each owns its `State`, `Msg`, `draw` and `on`. `viewer` is a chrome feature that shows one cover large. |
 
 ## Filling a feature folder

@@ -267,3 +267,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## blood-lang.org and blood-web
+
+The website in `site/` takes its colours, spacing, stamps, tabs, paper grain, springs, ink water and bars from the source of blood-lang.org (`site/` in https://github.com/anomalyco/blood), and is built with blood-web (https://github.com/anomalyco/blood-web), whose runtime files are published with it. Both are copyright (c) 2026 Anomaly, under the same MIT licence as Switchblade above. The page serves Anton and the web versions of OpenMono from the same source under the SIL Open Font License 1.1, with their licences in `site/public/fonts/`. None of this is part of the desktop app.

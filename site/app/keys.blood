@@ -1,0 +1,211 @@
+/// The app's command palette on the page, over its demo library. What it plays starts in the bar at
+/// the top. Names and commands are those of apps/desktop/palette.
+namespace page
+
+priv const KEYS_WINDOW: u32 = 1
+/// Rows the list shows at once.
+const KEYS_SHOWN: u64 = 6
+const KEYS_PLAY: u64 = 0
+const KEYS_NEXT: u64 = 1
+const KEYS_THEME: u64 = 2
+
+pub struct KeysState {
+    pub query: str
+    pub found: Vec<Entry>
+    pub at: u64
+    pub first: u64
+    pub light: bool
+    pub playing: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum KeysMsg {
+    Typed
+    Key
+    Wheel
+    Point(u64)
+    Run(u64)
+}
+
+pub fn keys_new(_init: str) -> KeysState {
+    let s = KeysState { query: "", found: [], at: 0, first: 0, light: false, playing: true }
+    keys_search(mut s)
+    s
+}
+
+pub fn keys_init(mut _s: KeysState, mut cmds: web.Cmds<KeysMsg>) { cmds.subscribe(KEYS_WINDOW, "keydown") }
+
+priv fn keys_command(s: KeysState, ix: u64) -> str {
+    match ix {
+        KEYS_PLAY => if s.playing { "Pause" } else { "Play" }
+        KEYS_NEXT => "Next song"
+        _ => if s.light { "Use dark theme" } else { "Use light theme" }
+    }
+}
+
+priv fn keys_search(mut s: KeysState) {
+    let word = fold(s.query.trim())
+    s.at = 0
+    s.first = 0
+    s.found = if word.is_empty() { [] } else { find(word) }
+    for ix in 0..3u64 {
+        if word.is_empty() || fold(keys_command(s, ix)).contains(word) { s.found.push(Entry { kind: .Command, ix }) }
+    }
+    if word.is_empty() {
+        for ix in 0..3u64 { s.found.push(Entry { kind: .Playlist, ix: ix * 5u64 + 1u64 }) }
+    }
+}
+
+priv fn keys_move(mut s: KeysState, to: u64) {
+    if s.found.is_empty() { return }
+    s.at = std.num.min<u64>(to, s.found.len() - 1u64)
+    if s.at < s.first { s.first = s.at }
+    if s.at >= s.first + KEYS_SHOWN { s.first = s.at + 1u64 - KEYS_SHOWN }
+}
+
+priv fn keys_run(mut s: KeysState, ix: u64, mut cmds: web.Cmds<KeysMsg>) {
+    if ix >= s.found.len() { return }
+    let e = s.found[ix]
+    s.at = ix
+    if !(e.kind is .Command) {
+        cmds.broadcast("song", "${e.song()}")
+        return
+    }
+    match e.ix {
+        KEYS_PLAY => cmds.broadcast("play", if s.playing { "0" } else { "1" })
+        KEYS_NEXT => cmds.broadcast("next", "")
+        _ => s.light = !s.light
+    }
+}
+
+pub fn keys_on(mut s: KeysState, move msg: KeysMsg, ev: web.Event, mut cmds: web.Cmds<KeysMsg>) -> bool {
+    match msg {
+        .Typed => {
+            s.query = ev.value.clone()
+            keys_search(mut s)
+        }
+        .Key => {
+            let key = web.KeyEvent.parse(ev.value).key
+            let at = s.at
+            match key {
+                "ArrowDown" => keys_move(mut s, at + 1u64)
+                "ArrowUp" => keys_move(mut s, if at == 0u64 { 0u64 } else { at - 1u64 })
+                "Enter" => keys_run(mut s, at, mut cmds)
+                "Escape" => { s.query = ""; keys_search(mut s) }
+                _ => return false
+            }
+            cmds.prevent_default()
+        }
+        .Wheel => {
+            let count = s.found.len()
+            if count <= KEYS_SHOWN { return false }
+            let down = !ev.value.split(",")[1].starts_with("-")
+            let last = count - KEYS_SHOWN
+            if (down && s.first == last) || (!down && s.first == 0u64) { return false }
+            cmds.prevent_default()
+            s.first = if down { s.first + 1u64 } else { s.first - 1u64 }
+            s.at = std.num.max<u64>(s.first, std.num.min<u64>(s.at, s.first + KEYS_SHOWN - 1u64))
+        }
+        .Point(ix) => {
+            if s.at == ix { return false }
+            s.at = ix
+        }
+        .Run(ix) => keys_run(mut s, ix, mut cmds)
+    }
+    true
+}
+
+pub fn keys_notify(mut s: KeysState, kind: u32, _req_id: u32, payload: str, mut cmds: web.Cmds<KeysMsg>) -> bool {
+    match kind.to_u8() {
+        web.HOST_WINDOW_KEY => {
+            let key = web.KeyEvent.parse(payload)
+            if key.code != "KeyK" || (key.mods != web.MOD_CTRL && key.mods != web.MOD_META) { return false }
+            cmds.prevent_default()
+            cmds.scroll_to_sel("#keys", true)
+            cmds.focus_sel_no_scroll("#palette-field")
+            false
+        }
+        web.HOST_CUSTOM => {
+            let note = web.BroadcastMsg.parse(payload)
+            if note.topic != "playing" { return false }
+            s.playing = note.data == "1"
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn draw_entry(s: KeysState, ix: u64, mut v: web.View<KeysMsg>) {
+    let e = s.found[ix]
+    let command = e.kind is .Command
+    v.li { v =>
+        v.id("found-$ix")
+        v.role("option")
+        v.aria("selected", if ix == s.at { "true" } else { "false" })
+        v.on_pointer_enter(.Point(ix))
+        v.on_click(.Run(ix))
+        if command {
+            v.svg("0 0 16 16") { v =>
+                v.aria_hidden()
+                v.svg_path(match e.ix {
+                    KEYS_PLAY => if s.playing { "M5 3v10M11 3v10" } else { "M4.6 2.8v10.4L13 8z" }
+                    KEYS_NEXT => "M3.5 3.2v9.6L10.5 8zM12.5 3v10"
+                    _ => "M12.8 9.8A5.4 5.4 0 0 1 6.2 3.2a5.4 5.4 0 1 0 6.6 6.6z"
+                })
+            }
+        } else {
+            draw_cover(e, mut v)
+        }
+        v.div { v =>
+            v.strong { v => v.text(if command { keys_command(s, e.ix) } else { e.name() }) }
+            let detail = e.detail()
+            if !detail.is_empty() { v.small { v => v.text(detail) } }
+        }
+        v.span { v =>
+            v.text(match e.kind {
+                .Command => "Command"
+                .Playlist => "Playlist"
+                .Album => "Album"
+                .Artist => "Artist"
+                .Song => "Song"
+            })
+        }
+    }
+}
+
+pub fn keys_draw(s: KeysState, mut v: web.View<KeysMsg>) {
+    v.div { v =>
+        v.class("palette")
+        v.data("theme", if s.light { "light" } else { "dark" })
+        v.div { v =>
+            v.class("field")
+            v.svg("0 0 16 16") { v => v.aria_hidden(); v.svg_path("M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0m-1.1 3.4 3.4 3.4") }
+            v.input { v =>
+                v.id("palette-field")
+                v.type_attr("text")
+                v.placeholder("Search and commands")
+                v.attr("autocomplete", "off")
+                v.attr("spellcheck", "false")
+                v.role("combobox")
+                v.aria("expanded", "true")
+                v.aria("controls", "found")
+                if !s.found.is_empty() { v.aria("activedescendant", "found-${s.at}") }
+                v.aria_label("Search the demo library or run a command")
+                v.value_prop(s.query)
+                v.on_input(.Typed)
+                v.on_keydown(.Key)
+            }
+        }
+        v.ul { v =>
+            v.id("found")
+            v.role("listbox")
+            v.aria_label("Results")
+            v.on_wheel(.Wheel)
+            if s.found.is_empty() {
+                v.li { v => v.class("none"); v.text("Nothing matches. Try another word or command.") }
+            }
+            for ix in s.first..std.num.min<u64>(s.found.len(), s.first + KEYS_SHOWN) { draw_entry(s, ix, mut v) }
+        }
+        v.p { v => v.text("Up/Down move, Enter plays or runs") }
+    }
+}

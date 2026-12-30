@@ -1,0 +1,142 @@
+/// The entry points of `page.wasm`. The page has one island for each `Slot`, named in the builder;
+/// all share this module, after blood-lang.org (site/app/main.blood, MIT).
+namespace page
+
+pub enum Slot {
+    Hero(web.IslandHost<HeroState, HeroMsg>)
+    Chart(web.IslandHost<ChartState, ChartMsg>)
+    Drop(web.IslandHost<DropState, DropMsg>)
+    Keys(web.IslandHost<KeysState, KeysMsg>)
+    Facts(web.IslandHost<FactsState, FactsMsg>)
+}
+
+priv fn open_slot(entry: str) -> Slot {
+    match entry {
+        "chart" => Slot.Chart(web.IslandHost.new<ChartState, ChartMsg>(chart_new("")))
+        "drop" => Slot.Drop(web.IslandHost.new<DropState, DropMsg>(drop_new("")))
+        "keys" => Slot.Keys(web.IslandHost.new<KeysState, KeysMsg>(keys_new("")))
+        "facts" => Slot.Facts(web.IslandHost.new<FactsState, FactsMsg>(facts_new("")))
+        _ => Slot.Hero(web.IslandHost.new<HeroState, HeroMsg>(hero_new("")))
+    }
+}
+
+/// Encodes what a message or a notice changed: the view when it is dirty, else only the commands.
+priv fn commit<S: std.Storable, M: std.Storable>(mut h: web.IslandHost<S, M>, dirty: bool, draw: fn(S, mut web.View<M>) -> (), mut out: [u8]) -> u32 {
+    if !dirty { return h.emit_cmds_only(mut out) }
+    let v = h.begin_view()
+    draw(h.state, mut v)
+    h.commit(move v, mut out)
+}
+
+priv fn notify<S: std.Storable, M: std.Storable>(
+    mut h: web.IslandHost<S, M>,
+    kind: u32,
+    req_id: u32,
+    payload: str,
+    on: fn(mut S, u32, u32, str, mut web.Cmds<M>) -> bool,
+    draw: fn(S, mut web.View<M>) -> (),
+    mut out: [u8],
+) -> u32 {
+    h.cmds.clear()
+    let dirty = on(mut h.state, kind, req_id, payload, mut h.cmds)
+    commit(mut h, dirty, draw, mut out)
+}
+
+/// Takes the slot behind `handle` out of its box, runs `body` on it and puts back what it returns.
+priv fn with_slot(handle: u64, body: (move Slot) -> (Slot, u32)) -> u32 {
+    let .Some(slot) = std.hot.try_box_take<Slot>(handle) else { return 0u32 }
+    let (next, n) = body(move slot)
+    let _ = std.hot.try_box_put<Slot>(handle, move next)
+    n
+}
+
+priv fn open_box(entry: [u8]) -> u64 { std.hot.box_new<Slot>(open_slot(std.text.from_utf8_lossy(entry))) }
+
+priv fn close_box(handle: u64) -> u32 { if std.hot.try_box_drop<Slot>(handle) { 1u32 } else { 0u32 } }
+
+priv fn mount_slot(handle: u64, mut out: [u8]) -> u32 {
+    with_slot(handle) { move slot => match move slot {
+        .Hero(h) => { let n = h.mount_with(hero_init, hero_draw, mut out); (Slot.Hero(move h), n) }
+        .Chart(h) => { let n = h.mount_with(chart_init, chart_draw, mut out); (Slot.Chart(move h), n) }
+        .Drop(h) => { let n = h.mount_with(drop_init, drop_draw, mut out); (Slot.Drop(move h), n) }
+        .Keys(h) => { let n = h.mount_with(keys_init, keys_draw, mut out); (Slot.Keys(move h), n) }
+        .Facts(h) => { let n = h.mount_with(facts_init, facts_draw, mut out); (Slot.Facts(move h), n) }
+    } }
+}
+
+priv fn resume_slot(handle: u64, mut out: [u8]) -> u32 {
+    with_slot(handle) { move slot => match move slot {
+        .Hero(h) => { let n = h.resume_with(hero_init, hero_draw, mut out); (Slot.Hero(move h), n) }
+        .Chart(h) => { let n = h.resume_with(chart_init, chart_draw, mut out); (Slot.Chart(move h), n) }
+        .Drop(h) => { let n = h.resume_with(drop_init, drop_draw, mut out); (Slot.Drop(move h), n) }
+        .Keys(h) => { let n = h.resume_with(keys_init, keys_draw, mut out); (Slot.Keys(move h), n) }
+        .Facts(h) => { let n = h.resume_with(facts_init, facts_draw, mut out); (Slot.Facts(move h), n) }
+    } }
+}
+
+priv fn send_event(handle: u64, binding: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let value = std.text.from_utf8_lossy(payload)
+    with_slot(handle) { move slot => match move slot {
+        .Hero(h) => { let n = h.dispatch(binding, value, hero_on, hero_draw, mut out); (Slot.Hero(move h), n) }
+        .Chart(h) => { let n = h.dispatch(binding, value, chart_on, chart_draw, mut out); (Slot.Chart(move h), n) }
+        .Drop(h) => { let n = h.dispatch(binding, value, drop_on, drop_draw, mut out); (Slot.Drop(move h), n) }
+        .Keys(h) => { let n = h.dispatch(binding, value, keys_on, keys_draw, mut out); (Slot.Keys(move h), n) }
+        .Facts(h) => { let n = h.dispatch(binding, value, facts_on, facts_draw, mut out); (Slot.Facts(move h), n) }
+    } }
+}
+
+priv fn send_notice(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let data = std.text.from_utf8_lossy(payload)
+    with_slot(handle) { move slot => match move slot {
+        .Hero(h) => { let n = notify(mut h, kind, req_id, data, hero_notify, hero_draw, mut out); (Slot.Hero(move h), n) }
+        .Chart(h) => { let n = notify(mut h, kind, req_id, data, chart_notify, chart_draw, mut out); (Slot.Chart(move h), n) }
+        .Drop(h) => { let n = notify(mut h, kind, req_id, data, drop_notify, drop_draw, mut out); (Slot.Drop(move h), n) }
+        .Keys(h) => { let n = notify(mut h, kind, req_id, data, keys_notify, keys_draw, mut out); (Slot.Keys(move h), n) }
+        .Facts(h) => { let n = notify(mut h, kind, req_id, data, facts_notify, facts_draw, mut out); (Slot.Facts(move h), n) }
+    } }
+}
+
+priv fn flush_slot(handle: u64, mut out: [u8]) -> u32 {
+    with_slot(handle) { move slot => match move slot {
+        .Hero(h) => { let n = h.flush(mut out); (Slot.Hero(move h), n) }
+        .Chart(h) => { let n = h.flush(mut out); (Slot.Chart(move h), n) }
+        .Drop(h) => { let n = h.flush(mut out); (Slot.Drop(move h), n) }
+        .Keys(h) => { let n = h.flush(mut out); (Slot.Keys(move h), n) }
+        .Facts(h) => { let n = h.flush(mut out); (Slot.Facts(move h), n) }
+    } }
+}
+
+// --- Exports ---
+
+@export("bw_open_entry")
+pub fn bw_open_entry(entry: [u8], _state: [u8]) -> u64 { open_box(entry) }
+
+@export("bw_close")
+pub fn bw_close(handle: u64) -> u32 { close_box(handle) }
+
+@export("bw_mount")
+pub fn bw_mount(handle: u64, mut out: [u8]) -> u32 { mount_slot(handle, mut out) }
+
+@export("bw_resume")
+pub fn bw_resume(handle: u64, mut out: [u8]) -> u32 { resume_slot(handle, mut out) }
+
+@export("bw_event")
+pub fn bw_event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 { send_event(handle, slot, payload, mut out) }
+
+@export("bw_notify")
+pub fn bw_notify(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 { send_notice(handle, kind, req_id, payload, mut out) }
+
+@export("bw_flush")
+pub fn bw_flush(handle: u64, mut out: [u8]) -> u32 { flush_slot(handle, mut out) }
+
+/// The library's root. It reaches every entry point so the compiler keeps them; the page never
+/// calls it.
+@export("bw_root")
+pub fn root(flag: u32) -> u32 {
+    if flag != 0x4257_4f50u32 { return 0u32 }
+    let empty: [u8; 1] = [0u8]
+    let out: [u8; 256] = [0u8; 256]
+    let h = open_box(empty)
+    let sizes = mount_slot(h, mut out) | resume_slot(h, mut out) | send_event(h, 0u32, empty, mut out) | send_notice(h, 0u32, 0u32, empty, mut out) | flush_slot(h, mut out)
+    sizes | close_box(h)
+}

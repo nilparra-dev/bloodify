@@ -1,0 +1,109 @@
+/// What Bloodify does today and what it does not, under two tabs.
+namespace page
+
+priv const FACTS_FRAME: u32 = 1
+priv const FACTS_TABS: u32 = 2
+priv const FACTS_REDUCED: u32 = 3
+
+pub struct FactsState {
+    pub tab: u32
+    pub spot: TabSpot
+    pub reduced: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum FactsMsg {
+    Tab(u32)
+    TabKey
+}
+
+const DOES: [(str, str); 6] = [
+    ("library", "playlists, albums, artists and liked songs, with sorting and filters. a list of 10,000 songs loads as you scroll."),
+    ("sound", "Spotify's own player does the streaming. Bloodify shows the quality you are really getting, such as lossless, 24-bit."),
+    ("windows", "media keys, buttons on the taskbar, a tray menu and a sleep timer."),
+    ("devices", "moves the music to your other Spotify devices and back."),
+    ("memory", "opens on your last song, at the second you left it."),
+    ("updates", "checks the signature before installing one, and goes back if the new version does not start."),
+]
+
+const DOES_NOT: [(str, str); 5] = [
+    ("listening", "podcasts, audiobooks, video, lyrics and an equalizer."),
+    ("offline", "downloads. every song is streamed."),
+    ("people", "friends, shared sessions and recommendations."),
+    ("accounts", "free ones. playback needs Spotify Premium."),
+    ("systems", "macOS and Linux."),
+]
+
+pub fn facts_new(_init: str) -> FactsState { FactsState { tab: 0u32, spot: TabSpot.new(0u32), reduced: false } }
+
+pub fn facts_init(mut s: FactsState, mut cmds: web.Cmds<FactsMsg>) {
+    cmds.match_media(FACTS_REDUCED, "(prefers-reduced-motion: reduce)")
+    cmds.observe_resize(FACTS_TABS, "#facts .tabs")
+    cmds.fonts_ready(FACTS_TABS)
+    s.spot.request_measure(FACTS_TABS, "#facts .tabs", mut cmds)
+}
+
+priv fn facts_pick(mut s: FactsState, tab: u32, mut cmds: web.Cmds<FactsMsg>) -> bool {
+    if tab == s.tab { return false }
+    s.tab = tab
+    let reduced = s.reduced
+    if s.spot.select(tab, reduced) { cmds.raf(FACTS_FRAME) }
+    true
+}
+
+pub fn facts_on(mut s: FactsState, move msg: FactsMsg, ev: web.Event, mut cmds: web.Cmds<FactsMsg>) -> bool {
+    match msg {
+        .Tab(tab) => facts_pick(mut s, tab, mut cmds)
+        .TabKey => {
+            let .Some(tab) = tab_after(web.KeyEvent.parse(ev.value).key, s.tab, 2u32) else { return false }
+            cmds.prevent_default()
+            cmds.focus_sel_no_scroll("#facts-tab-$tab")
+            facts_pick(mut s, tab, mut cmds)
+        }
+    }
+}
+
+pub fn facts_notify(mut s: FactsState, kind: u32, _req_id: u32, payload: str, mut cmds: web.Cmds<FactsMsg>) -> bool {
+    match kind.to_u8() {
+        web.HOST_RAF => {
+            let dt = mot_dt(web.FrameEvent.parse(payload).dt_ms)
+            let reduced = s.reduced
+            if s.spot.step(dt, reduced) { cmds.raf(FACTS_FRAME) }
+            true
+        }
+        web.HOST_RESIZE | web.HOST_FONTS_READY => {
+            s.spot.request_measure(FACTS_TABS, "#facts .tabs", mut cmds)
+            false
+        }
+        web.HOST_MEASURE_ALL => { let tab = s.tab; s.spot.apply_measure(payload, tab) }
+        web.HOST_MEDIA => { s.reduced = payload.trim() == "1"; false }
+        _ => false
+    }
+}
+
+pub fn facts_draw(s: FactsState, mut v: web.View<FactsMsg>) {
+    v.div { v =>
+        v.id("facts")
+        v.div { v =>
+            v.class("tabs")
+            v.role("tablist")
+            v.aria_label("What Bloodify does")
+            s.spot.list_attrs(mut v)
+            v.on_keydown(.TabKey)
+            draw_tab(s.spot, 0u32, s.tab, "facts-tab-0", "does", FactsMsg.Tab(0u32), mut v)
+            draw_tab(s.spot, 1u32, s.tab, "facts-tab-1", "does not", FactsMsg.Tab(1u32), mut v)
+        }
+        v.dl { v =>
+            v.class("facts")
+            v.role("tabpanel")
+            v.aria("labelledby", "facts-tab-${s.tab}")
+            let rows: [(str, str)] = if s.tab == 0u32 { DOES } else { DOES_NOT }
+            for (name, text) in rows {
+                v.div { v =>
+                    v.dt { v => v.text(name) }
+                    v.dd { v => v.text(text) }
+                }
+            }
+        }
+    }
+}

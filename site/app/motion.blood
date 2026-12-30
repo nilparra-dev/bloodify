@@ -1,0 +1,281 @@
+/// Springs and the gliding tab spotlight, from blood-lang.org (site/app/motion.blood, MIT). Every type
+/// is plain data in an island's state. A `set` or `step` answers whether another frame is needed, so
+/// an island at rest requests none.
+namespace page
+
+priv const MOT_TAU: f32 = 6.2831855
+priv const MOT_SPOT_SECS: f32 = 0.18
+priv const MOT_FRAME_MAX: f32 = 0.033333335
+
+// ── Numbers as CSS ───────────────────────────────────────────────────────────
+
+pub fn mot_fix(v: f32, decimals: u64) -> str { std.text.fmt_f32_fixed(v, decimals) }
+
+/// A host frame's milliseconds as a spring step in seconds, at most a thirtieth.
+pub fn mot_dt(dt_ms: f64) -> f32 {
+    std.f32.clamp(dt_ms.to_f32() / 1000.0, 0.0, MOT_FRAME_MAX)
+}
+
+// ── Springs ──────────────────────────────────────────────────────────────────
+
+/// One critically damped step of `dt` seconds at angular rate `rate`.
+pub fn mot_glide_step(x: f32, v: f32, target: f32, rate: f32, dt: f32) -> (f32, f32) {
+    let off: f32 = x - target
+    let k: f32 = v + rate * off
+    let decay: f32 = std.f32.exp(0.0 - rate * dt)
+    (target + (off + k * dt) * decay, (v - rate * k * dt) * decay)
+}
+
+/// Position and speed `t` seconds after leaving `x0` at `v0` toward `target`, in closed form for
+/// every damping: the rate is a full turn per `duration`, the damping ratio `1 - bounce`.
+pub fn mot_spring_at(duration: f32, bounce: f32, x0: f32, v0: f32, target: f32, t: f32) -> (f32, f32) {
+    let w: f32 = MOT_TAU / std.f32.max(0.01, duration)
+    let b: f32 = std.f32.max(-0.999, std.f32.min(0.999, bounce))
+    let z: f32 = if b >= 0.0 { 1.0 - b } else { 1.0 / (1.0 + b) }
+    let a: f32 = x0 - target
+    if a == 0.0 && v0 == 0.0 { return (target, 0.0) }
+    if std.f32.abs(z - 1.0) < 0.0001 { return mot_glide_step(x0, v0, target, w, t) }
+    if z < 1.0 {
+        let sigma: f32 = z * w
+        let wd: f32 = w * std.f32.sqrt(1.0 - z * z)
+        let sb: f32 = (v0 + sigma * a) / wd
+        let e: f32 = std.f32.exp(0.0 - sigma * t)
+        let sn: f32 = std.f32.sin(wd * t)
+        let cs: f32 = std.f32.cos(wd * t)
+        let vc: f32 = sb * wd - sigma * a
+        let vs: f32 = 0.0 - a * wd - sigma * sb
+        return (target + e * (a * cs + sb * sn), e * (vc * cs + vs * sn))
+    }
+    let root: f32 = std.f32.sqrt(z * z - 1.0)
+    let sum: f32 = z + root
+    let slow: f32 = 0.0 - w / sum
+    let fast: f32 = 0.0 - w * sum
+    let x_slow: f32 = (v0 - fast * a) / (slow - fast)
+    let x_fast: f32 = a - x_slow
+    let d_slow: f32 = x_slow * std.f32.exp(slow * t)
+    let d_fast: f32 = x_fast * std.f32.exp(fast * t)
+    (target + d_slow + d_fast, d_slow * slow + d_fast * fast)
+}
+
+/// A value on a spring. A new target keeps its position and speed. It lands once it is within
+/// `eps` of the target and slower than `eps` a radian.
+@derive(Copy)
+pub struct MotSpring {
+    pub x: f32
+    pub v: f32
+    pub target: f32
+    pub duration: f32
+    pub bounce: f32
+    pub delay: f32
+    pub eps: f32
+    pub moving: bool
+}
+
+pub fn MotSpring.new(x: f32, duration: f32, bounce: f32) -> MotSpring {
+    MotSpring { x: x, v: 0.0, target: x, duration: duration, bounce: bounce, delay: 0.0, eps: 0.001, moving: false }
+}
+
+/// The same spring with its own landing distance (pixels want a coarser one than fractions).
+pub fn MotSpring.with_eps(s: MotSpring, eps: f32) -> MotSpring {
+    MotSpring { eps: eps, ..s }
+}
+
+pub fn MotSpring.set_target(mut s: MotSpring, target: f32) {
+    let duration: f32 = s.duration
+    let bounce: f32 = s.bounce
+    s.set_target_with(target, duration, bounce, 0.0)
+}
+
+pub fn MotSpring.set_target_with(mut s: MotSpring, target: f32, duration: f32, bounce: f32, delay: f32) {
+    if !s.moving && s.target == target && s.x == target { return }
+    s.target = target
+    s.duration = duration
+    s.bounce = bounce
+    s.delay = delay
+    s.moving = true
+}
+
+/// At `x`, at rest, with no animation.
+pub fn MotSpring.snap(mut s: MotSpring, x: f32) {
+    s.x = x
+    s.v = 0.0
+    s.target = x
+    s.delay = 0.0
+    s.moving = false
+}
+
+/// Advances `dt` seconds. True while it still moves (or waits out its delay).
+pub fn MotSpring.step(mut s: MotSpring, dt: f32) -> bool {
+    if !s.moving { return false }
+    if s.delay > 0.0 {
+        s.delay = std.f32.max(0.0, s.delay - dt)
+        return true
+    }
+    let (x, v) = mot_spring_at(s.duration, s.bounce, s.x, s.v, s.target, dt)
+    let slow: f32 = s.eps * MOT_TAU / std.f32.max(0.01, s.duration)
+    if std.f32.abs(x - s.target) <= s.eps && std.f32.abs(v) <= slow {
+        s.x = s.target
+        s.v = 0.0
+        s.moving = false
+        return false
+    }
+    s.x = x
+    s.v = v
+    true
+}
+
+/// One line of a `measure_all` reply.
+@derive(Copy)
+pub struct MotRect { pub left: f32, pub top: f32, pub width: f32, pub height: f32 }
+
+/// Every `left,top,width,height,id` line of a `HOST_MEASURE_ALL` payload, in document order.
+pub fn mot_rects(payload: str) -> Vec<MotRect> {
+    let out: Vec<MotRect> = []
+    let rows = payload.split("\n")
+    for i in 0..rows.len() {
+        let p = rows[i].split(",")
+        if p.len() >= 4u64 {
+            out.push(MotRect {
+                left: std.num.parse_f32(p[0]) ?? 0.0,
+                top: std.num.parse_f32(p[1]) ?? 0.0,
+                width: std.num.parse_f32(p[2]) ?? 0.0,
+                height: std.num.parse_f32(p[3]) ?? 0.0,
+            })
+        }
+    }
+    out
+}
+
+/// One lit window over a row of tabs. Its two edges ride springs from the old tab to the new one,
+/// and style.css lights the labels and uncovers the red ink from
+/// `--spot-l`/`--spot-r` on the row and `--spot-o` on each tab. Until the row has been measured each
+/// tab carries its own window, all of the selected tab and none of the others, so the server's
+/// markup already looks as the settled row does.
+pub struct TabSpot {
+    pub ready: bool
+    pub active: u32
+    /// Each tab's left edge along the row, from the first tab's.
+    pub offsets: Vec<f32>
+    pub widths: Vec<f32>
+    pub row_width: f32
+    pub scroll: f32
+    /// More tabs lie beyond the right edge, or the left one.
+    pub more: bool
+    pub less: bool
+    pub left: MotSpring
+    pub right: MotSpring
+}
+
+pub fn TabSpot.new(active: u32) -> TabSpot {
+    TabSpot {
+        ready: false, active: active, offsets: [], widths: [], row_width: 0.0, scroll: 0.0,
+        more: false, less: false,
+        left: MotSpring.new(0.0, MOT_SPOT_SECS, 0.0).with_eps(0.05),
+        right: MotSpring.new(0.0, MOT_SPOT_SECS, 0.0).with_eps(0.05),
+    }
+}
+
+/// Asks for the row's box and every tab's. Call on init, resize, fonts ready, and whenever the
+/// labels or their font change.
+pub fn TabSpot.request_measure<M>(_s: TabSpot, req_id: u32, tablist_sel: str, mut cmds: web.Cmds<M>) {
+    cmds.measure_all(req_id, "${tablist_sel}, ${tablist_sel} > [role=tab]")
+}
+
+priv fn TabSpot.aim(mut s: TabSpot, glide: bool) {
+    let i = s.active.to_u64()
+    if i >= s.offsets.len() { return }
+    let l: f32 = s.offsets[i]
+    let r: f32 = l + s.widths[i]
+    if glide {
+        s.left.set_target(l)
+        s.right.set_target(r)
+    } else {
+        s.left.snap(l)
+        s.right.snap(r)
+    }
+}
+
+/// Takes the reply to `request_measure`. The first one, and any that finds the window at rest,
+/// places it with no glide; one mid-glide only corrects where it is going. True when the view has
+/// to be drawn again.
+pub fn TabSpot.apply_measure(mut s: TabSpot, payload: str, active_idx: u32) -> bool {
+    let rects = mot_rects(payload)
+    let n = rects.len()
+    if n < 2u64 { return false }
+    let row: MotRect = rects[0]
+    let first: MotRect = rects[1]
+    if row.width <= 0.0 || first.height <= 0.0 { return false }
+    let changed = !s.ready || s.active != active_idx || s.offsets.len() != n - 1u64
+    let offsets: Vec<f32> = []
+    let widths: Vec<f32> = []
+    for i in 1u64..n {
+        let r: MotRect = rects[i]
+        // A wrapped row reads as one long line, each line laid after the one above it.
+        let line: f32 = std.f32.round((r.top - first.top) / first.height)
+        let at: f32 = r.left - first.left + line * row.width
+        if !changed {
+            if std.f32.abs(s.offsets[i - 1u64] - at) > 0.005 { changed = true }
+            else if std.f32.abs(s.widths[i - 1u64] - r.width) > 0.005 { changed = true }
+        }
+        offsets.push(at)
+        widths.push(r.width)
+    }
+    let last: MotRect = rects[n - 1u64]
+    let more = last.left + last.width > row.left + row.width + 1.0
+    let less = first.left < row.left - 1.0
+    if more != s.more || less != s.less { changed = true }
+    let glide = s.ready && (s.left.moving || s.right.moving)
+    s.ready = true
+    s.active = active_idx
+    s.offsets = move offsets
+    s.widths = move widths
+    s.row_width = row.width
+    s.scroll = std.f32.max(0.0, row.left - first.left)
+    s.more = more
+    s.less = less
+    s.aim(glide)
+    changed
+}
+
+/// The selection moved. True when a glide needs frames.
+pub fn TabSpot.select(mut s: TabSpot, active_idx: u32, reduced: bool) -> bool {
+    let moved = s.active != active_idx
+    s.active = active_idx
+    if !s.ready { return false }
+    if reduced { s.aim(false) } else if moved { s.aim(true) }
+    s.left.moving || s.right.moving
+}
+
+pub fn TabSpot.step(mut s: TabSpot, dt: f32, reduced: bool) -> bool {
+    if reduced {
+        s.aim(false)
+        return false
+    }
+    let a = s.left.step(dt)
+    let b = s.right.step(dt)
+    a || b
+}
+
+pub fn TabSpot.list_style(s: TabSpot) -> str {
+    if !s.ready { return "" }
+    "--spot-l:${mot_fix(s.left.x, 2u64)}px;--spot-r:${mot_fix(s.right.x, 2u64)}px"
+}
+
+/// Tab `idx`'s own style. `active_idx` is the selected tab and only counts before the first measure.
+pub fn TabSpot.tab_style(s: TabSpot, idx: u32, active_idx: u32) -> str {
+    if !s.ready {
+        if idx == active_idx { return "--spot-o:0px;--spot-l:0px;--spot-r:100%" }
+        return "--spot-o:0px;--spot-l:-999px;--spot-r:-999px"
+    }
+    let i = idx.to_u64()
+    let at: f32 = if i < s.offsets.len() { s.offsets[i] } else { 0.0 }
+    "--spot-o:${mot_fix(at, 2u64)}px"
+}
+
+/// Attributes for the open `role="tablist"` element.
+pub fn TabSpot.list_attrs<M>(s: TabSpot, mut v: web.View<M>) {
+    v.attr("data-spot", "")
+    if s.more { v.attr("data-more", "") }
+    if s.less { v.attr("data-less", "") }
+    if s.ready { v.style_attr(s.list_style()) }
+}

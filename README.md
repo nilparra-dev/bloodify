@@ -143,6 +143,7 @@ packages/windows_host/ live Windows system services, the only package with C sou
 assets/                logo, app icon and bundled fonts with their licences
 installer/             per-user Inno Setup script and build script
 scripts/               toolchain, check and build
+site/                  the website, a workspace of its own
 docs/                  architecture and release guide for maintainers
 .github/workflows/     CI check and draft release workflow
 ```
@@ -153,4 +154,5 @@ More detail:
 - [docs/releasing.md](docs/releasing.md): cutting a release, the installer, signed updates, rollback and manual publishing.
 - [SECURITY.md](SECURITY.md): supported versions, private reports and how secrets are handled.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): notices for Switchblade, Inter, OpenMono and bundled Blood packages.
+- [site/README.md](site/README.md): the website, its film and how to build them.
 - [installer/README.md](installer/README.md) and [apps/desktop/updates/README.md](apps/desktop/updates/README.md): installer and updater details.

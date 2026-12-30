@@ -1,0 +1,303 @@
+/// Bloodify's numbers beside the other players', in bars. The bars are those of blood-lang.org
+/// (site/app/ex_bench_gpu.blood, MIT): ours in red ink, the others hatched, each to its own length.
+namespace page
+
+priv const CHART_FRAME: u32 = 1
+priv const CHART_BOX: u32 = 2
+priv const CHART_REDUCED: u32 = 3
+priv const CHART_TABS: u32 = 4
+priv const CHART_SEEN: u32 = 5
+/// Below this window width each bar sits under its label (see style.css).
+const CHART_NARROW: f32 = 760.0
+
+priv struct Row {
+    name: str
+    amount: f32
+    value: str
+    gap: str
+}
+
+priv struct Measure {
+    label: str
+    rows: Vec<Row>
+    note: str
+}
+
+/// Measured with scripts/compare.ps1 and scripts/measure.ps1 for pull requests 7, 11 and 13.
+priv fn measure(ix: u32) -> Measure {
+    match ix {
+        0u32 => Measure {
+            label: "memory"
+            rows: [
+                Row { name: "Bloodify", amount: 9.3, value: "9.3 MB", gap: "" },
+                Row { name: "psst", amount: 38.4, value: "38.4 MB", gap: "4× more" },
+                Row { name: "Spotify", amount: 704.0, value: "704 MB", gap: "75× more" },
+            ]
+            note: "memory in use at rest. Bloodify hands unused pages back to Windows ten seconds after it opens, and psst was made to do the same. Spotify is measured as it runs. psst was signed out."
+        }
+        1u32 => Measure {
+            label: "reserved"
+            rows: [
+                Row { name: "Bloodify", amount: 115.8, value: "115.8 MB", gap: "" },
+                Row { name: "psst", amount: 61.9, value: "61.9 MB", gap: "2× less" },
+                Row { name: "Spotify", amount: 852.0, value: "852 MB", gap: "7× more" },
+            ]
+            note: "memory each app has asked Windows for, in use or not. psst asks for less than Bloodify."
+        }
+        2u32 => Measure {
+            label: "processor"
+            rows: [
+                Row { name: "Bloodify", amount: 0.5, value: "0.5%", gap: "" },
+                Row { name: "Spotify", amount: 11.9, value: "11.9%", gap: "24× more" },
+            ]
+            note: "share of one core while a song plays. scrolling is the exception: Bloodify draws its window with the processor, and a list that moves in a large window takes up to two thirds of a core."
+        }
+        _ => Measure {
+            label: "start"
+            rows: [
+                Row { name: "Bloodify", amount: 60.0, value: "60 ms", gap: "" },
+                Row { name: "psst", amount: 63.0, value: "63 ms", gap: "" },
+            ]
+            note: "from launch until the window has something in it, median of five. psst was signed out, so it opened an almost empty page. Spotify was not timed."
+        }
+    }
+}
+
+pub struct ChartState {
+    pub tab: u32
+    pub spot: TabSpot
+    pub bars: Vec<MotSpring>
+    pub w: f32
+    pub h: f32
+    pub dpr: f32
+    pub narrow: bool
+    pub time: f32
+    pub seen: bool
+    pub reduced: bool
+    pub raf_on: bool
+    pub gpu_ready: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum ChartMsg {
+    Tab(u32)
+    TabKey
+}
+
+pub fn chart_new(_init: str) -> ChartState {
+    let bars: Vec<MotSpring> = []
+    for _ in 0..3u64 { bars.push(MotSpring.new(0.0, 0.55, 0.1)) }
+    ChartState {
+        tab: 0u32, spot: TabSpot.new(0u32), bars, w: 0.0, h: 0.0, dpr: 1.0, narrow: false, time: 0.0,
+        seen: false, reduced: false, raf_on: false, gpu_ready: false,
+    }
+}
+
+pub fn chart_init(mut s: ChartState, mut cmds: web.Cmds<ChartMsg>) {
+    cmds.match_media(CHART_REDUCED, "(prefers-reduced-motion: reduce)")
+    cmds.observe_resize(CHART_BOX, "#bars")
+    cmds.observe_visible(CHART_SEEN, "#bars")
+    cmds.fonts_ready(CHART_TABS)
+    s.spot.request_measure(CHART_TABS, "#chart .tabs", mut cmds)
+}
+
+/// Sends each bar to its length, one after another.
+priv fn chart_aim(mut s: ChartState) {
+    let rows = measure(s.tab).rows
+    let top: f32 = 0.0
+    for row in rows { top = std.f32.max(top, row.amount) }
+    for i in 0..s.bars.len() {
+        let to: f32 = if s.seen && i < rows.len() { rows[i].amount / top } else { 0.0 }
+        if s.reduced { s.bars[i].snap(to) } else { s.bars[i].set_target_with(to, 0.55, 0.1, i.to_f32() * 0.022) }
+    }
+}
+
+priv fn chart_wake(mut s: ChartState, mut cmds: web.Cmds<ChartMsg>) {
+    if s.raf_on || !s.seen { return }
+    s.raf_on = true
+    cmds.raf(CHART_FRAME)
+}
+
+priv fn chart_paint(mut s: ChartState, mut cmds: web.Cmds<ChartMsg>) {
+    if s.w <= 0.0 || s.h <= 0.0 { return }
+    let g = web.GpuBuf.new()
+    g.resize(s.w, s.h, s.dpr)
+    if !s.gpu_ready {
+        g.create_frag_program(1u32, chart_frag())
+        s.gpu_ready = true
+    }
+    let row_h: f32 = if s.narrow { 64.0 } else { 46.0 }
+    let fracs: [f32; 4] = [0.0f32; 4]
+    for i in 0..s.bars.len() { fracs[i] = std.f32.max(0.0, s.bars[i].x) }
+    g.use_program(1u32)
+    g.uniform_2f("resolution", std.f32.round(s.w * s.dpr), std.f32.round(s.h * s.dpr))
+    g.uniform_1f("time", if s.reduced { 0.0 } else { s.time })
+    g.uniform_1f("dpr", s.dpr)
+    g.uniform_1f("rowH", row_h)
+    g.uniform_1f("barCy", if s.narrow { 42.0 } else { 23.0 })
+    g.uniform_1fv("fracs[0]", fracs)
+    g.draw_fullscreen()
+    cmds.gpu_owned("#bars", g.to_vec())
+}
+
+priv fn chart_pick(mut s: ChartState, tab: u32, mut cmds: web.Cmds<ChartMsg>) -> bool {
+    if tab == s.tab { return false }
+    s.tab = tab
+    let reduced = s.reduced
+    let _ = s.spot.select(tab, reduced)
+    chart_aim(mut s)
+    chart_wake(mut s, mut cmds)
+    true
+}
+
+pub fn chart_on(mut s: ChartState, move msg: ChartMsg, ev: web.Event, mut cmds: web.Cmds<ChartMsg>) -> bool {
+    match msg {
+        .Tab(tab) => chart_pick(mut s, tab, mut cmds)
+        .TabKey => {
+            let .Some(tab) = tab_after(web.KeyEvent.parse(ev.value).key, s.tab, 4u32) else { return false }
+            cmds.prevent_default()
+            cmds.focus_sel_no_scroll("#chart-tab-$tab")
+            chart_pick(mut s, tab, mut cmds)
+        }
+    }
+}
+
+pub fn chart_notify(mut s: ChartState, kind: u32, _req_id: u32, payload: str, mut cmds: web.Cmds<ChartMsg>) -> bool {
+    match kind.to_u8() {
+        web.HOST_RAF => {
+            s.raf_on = false
+            let frame = web.FrameEvent.parse(payload)
+            let dt = mot_dt(frame.dt_ms)
+            s.time += dt
+            let redraw = s.spot.left.moving || s.spot.right.moving
+            let reduced = s.reduced
+            let _ = s.spot.step(dt, reduced)
+            let moving = false
+            for bar in mut s.bars { if bar.step(dt) { moving = true } }
+            chart_paint(mut s, mut cmds)
+            if !s.reduced || moving || redraw { chart_wake(mut s, mut cmds) }
+            redraw
+        }
+        web.HOST_RESIZE => {
+            let box = web.ResizeEvent.parse(payload)
+            s.w = box.width.to_f32()
+            s.h = box.height.to_f32()
+            s.dpr = std.f32.clamp(box.dpr.to_f32(), 1.0, 2.0)
+            s.spot.request_measure(CHART_TABS, "#chart .tabs", mut cmds)
+            cmds.measure(CHART_BOX, "window")
+            false
+        }
+        web.HOST_MEASURE => {
+            // For the window the reply is scroll x, scroll y, width and height.
+            s.narrow = web.Rect.parse(payload).width.to_f32() <= CHART_NARROW
+            chart_paint(mut s, mut cmds)
+            false
+        }
+        web.HOST_FONTS_READY => {
+            s.spot.request_measure(CHART_TABS, "#chart .tabs", mut cmds)
+            false
+        }
+        web.HOST_MEASURE_ALL => { let tab = s.tab; s.spot.apply_measure(payload, tab) }
+        web.HOST_VISIBLE => {
+            let seen = web.VisibleEvent.parse(payload).visible
+            if seen == s.seen { return false }
+            s.seen = seen
+            if seen { chart_aim(mut s) }
+            chart_wake(mut s, mut cmds)
+            false
+        }
+        web.HOST_MEDIA => {
+            s.reduced = payload.trim() == "1"
+            chart_aim(mut s)
+            chart_wake(mut s, mut cmds)
+            false
+        }
+        web.HOST_GPU_CONTEXT_LOST => { s.gpu_ready = false; false }
+        _ => false
+    }
+}
+
+pub fn chart_draw(s: ChartState, mut v: web.View<ChartMsg>) {
+    let shown = measure(s.tab)
+    v.div { v =>
+        v.class("chart")
+        v.id("chart")
+        v.div { v =>
+            v.class("tabs")
+            v.role("tablist")
+            v.aria_label("Measurements")
+            s.spot.list_attrs(mut v)
+            v.on_keydown(.TabKey)
+            for ix in 0..4u32 {
+                draw_tab(s.spot, ix, s.tab, "chart-tab-$ix", measure(ix).label, ChartMsg.Tab(ix), mut v)
+            }
+        }
+        v.div { v =>
+            v.class("rows")
+            v.role("tabpanel")
+            v.aria("labelledby", "chart-tab-${s.tab}")
+            v.canvas { v => v.id("bars"); v.aria_hidden() }
+            v.ol { v =>
+                for i in 0..shown.rows.len() {
+                    let row = shown.rows[i]
+                    v.li { v =>
+                        if i == 0u64 { v.class("us") }
+                        v.span { v => v.text(row.name) }
+                        v.span { v => v.text(row.value) }
+                        v.span { v => v.text(row.gap) }
+                    }
+                }
+            }
+        }
+        v.p { v => v.class("note"); v.text(shown.note) }
+        v.p { v => v.class("note rig"); v.text("i5-11400H, Windows 10, December 2026. child processes included. Spotify 1.3.14.") }
+    }
+}
+
+priv fn chart_frag() -> str {
+    """
+    #version 300 es
+    precision highp float;
+    out vec4 color;
+    uniform vec2 resolution;
+    uniform float time, dpr, rowH, barCy;
+    uniform float fracs[4];
+    const vec3 BG = vec3(10. / 255.);
+    const vec3 RED = vec3(220., 31., 58.) / 255.;
+    const vec3 HATCH = vec3(.36);
+    float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float noise(vec2 p) {
+      vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+    }
+    float fbm(vec2 p) {
+      float v = 0., a = .5;
+      mat2 r = mat2(.8, .6, -.6, .8);
+      for (int i = 0; i < 4; i++) { v += a * noise(p); p = r * p * 2.03 + 11.7; a *= .5; }
+      return v;
+    }
+    float ign(vec2 px) { return fract(52.9829189 * fract(.06711056 * px.x + .00583715 * px.y)); }
+    float caustic(vec2 css, float t) {
+      vec2 p = vec2(css.x / 30., css.y / 14.) + vec2(15.5, 8.5);
+      float a = sin(p.x * 2.1 - t * 1.1 + fbm(p + vec2(-t * .35, 0.)) * 3.6);
+      float b = sin(p.y * 2.8 + t * .85 + fbm(p * 1.2 + vec2(0., t * .25)) * 3.);
+      return pow(clamp(.5 + .5 * a * b, 0., 1.), 1.3);
+    }
+    void main() {
+      vec2 px = gl_FragCoord.xy;
+      float W = resolution.x / dpr;
+      vec2 css = vec2(px.x, resolution.y - px.y) / dpr;
+      int i = int(floor(css.y / rowH));
+      color = vec4(BG, 1.);
+      if (i < 0 || i > 3) return;
+      float y = css.y - (float(i) * rowH + barCy);
+      if (abs(y) > 8.) return;
+      float end = fracs[i] <= 0. ? 0. : max(3., fracs[i] * (W - 1.));
+      if (css.x > end) return;
+      if (i == 0) {
+        float lit = .44 + .60 * caustic(vec2(css.x, y), time * .8) + smoothstep(.68, 1., css.x / end) * .28;
+        color = vec4(mix(BG, RED, step(ign(floor(px / max(1., floor(dpr)))), lit)), 1.);
+      } else if (mod(css.x + y, 6.) < 1.6) color = vec4(HATCH, 1.);
+    }
+    """
+}

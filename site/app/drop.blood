@@ -1,0 +1,295 @@
+/// A drop of blood and a Bloodify window over the 60 ms the window takes to open. The fall is to
+/// scale: 1.8 cm at 60 ms. Printed in dots, like the drawings of blood-lang.org.
+namespace page
+
+priv const DROP_FRAME: u32 = 1
+priv const DROP_BOX: u32 = 2
+priv const DROP_SEEN: u32 = 3
+priv const DROP_REDUCED: u32 = 4
+priv const DROP_START: u32 = 5
+/// Milliseconds until the window is ready.
+const OPEN: f32 = 60.0
+/// A replay runs this many times slower.
+const SLOW: f32 = 45.0
+/// Gravity in cm/s2.
+const FALL: f32 = 981.0
+/// CSS pixels for each printed dot.
+const DOT: f32 = 2.0
+
+@derive(Copy)
+pub struct DropState {
+    pub ms: f32
+    pub w: u64
+    pub h: u64
+    pub running: bool
+    pub dragging: bool
+    pub seen_once: bool
+    pub reduced: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum DropMsg {
+    Replay
+    Down
+    Move
+    Up
+    Key
+}
+
+pub fn drop_new(_init: str) -> DropState {
+    DropState { ms: OPEN, w: 0, h: 0, running: false, dragging: false, seen_once: false, reduced: false }
+}
+
+pub fn drop_init(mut _s: DropState, mut cmds: web.Cmds<DropMsg>) {
+    cmds.match_media(DROP_REDUCED, "(prefers-reduced-motion: reduce)")
+    cmds.observe_resize(DROP_BOX, "#drop canvas")
+    cmds.observe_visible(DROP_SEEN, "#drop canvas")
+}
+
+/// Centimetres fallen after `ms`.
+priv fn fallen(ms: f32) -> f32 { 0.5 * FALL * (ms / 1000.0) * (ms / 1000.0) }
+
+priv fn drop_set(mut s: DropState, ms: f32, mut cmds: web.Cmds<DropMsg>) {
+    s.ms = std.f32.clamp(ms, 0.0, OPEN)
+    drop_paint(s, mut cmds)
+}
+
+priv fn drop_replay(mut s: DropState, mut cmds: web.Cmds<DropMsg>) {
+    drop_set(mut s, 0.0, mut cmds)
+    s.running = false
+    cmds.timeout(DROP_START, 250u32)
+}
+
+pub fn drop_on(mut s: DropState, move msg: DropMsg, ev: web.Event, mut cmds: web.Cmds<DropMsg>) -> bool {
+    match msg {
+        .Replay => drop_replay(mut s, mut cmds)
+        .Down | .Move => {
+            if msg is .Move && !s.dragging { return false }
+            let p = web.PointerEvent.parse(ev.value)
+            if msg is .Down { cmds.pointer_capture_sel("#drop", p.pointer_id, true) }
+            s.dragging = true
+            s.running = false
+            drop_set(mut s, (p.x / std.f64.max(1.0, p.width)).to_f32() * OPEN, mut cmds)
+        }
+        .Up => { s.dragging = false; return false }
+        .Key => {
+            let to = match web.KeyEvent.parse(ev.value).key {
+                "ArrowRight" | "ArrowUp" => s.ms + 1.0
+                "ArrowLeft" | "ArrowDown" => s.ms - 1.0
+                "Home" => 0.0
+                "End" => OPEN
+                _ => return false
+            }
+            cmds.prevent_default()
+            s.running = false
+            drop_set(mut s, to, mut cmds)
+        }
+    }
+    true
+}
+
+pub fn drop_notify(mut s: DropState, kind: u32, _req_id: u32, payload: str, mut cmds: web.Cmds<DropMsg>) -> bool {
+    match kind.to_u8() {
+        web.HOST_TIMEOUT => { s.running = true; cmds.raf(DROP_FRAME); false }
+        web.HOST_RAF => {
+            if !s.running { return false }
+            let next = s.ms + web.FrameEvent.parse(payload).dt_ms.to_f32() / SLOW
+            drop_set(mut s, next, mut cmds)
+            if s.ms < OPEN { cmds.raf(DROP_FRAME) } else { s.running = false }
+            true
+        }
+        web.HOST_RESIZE => {
+            let box = web.ResizeEvent.parse(payload)
+            s.w = (box.width.to_f32() / DOT).to_u64()
+            s.h = (box.height.to_f32() / DOT).to_u64()
+            drop_paint(s, mut cmds)
+            false
+        }
+        web.HOST_VISIBLE => {
+            if s.seen_once || web.VisibleEvent.parse(payload).ratio < 0.74 { return false }
+            s.seen_once = true
+            if s.reduced { return false }
+            drop_replay(mut s, mut cmds)
+            true
+        }
+        web.HOST_MEDIA => { s.reduced = payload.trim() == "1"; false }
+        _ => false
+    }
+}
+
+pub fn drop_draw(s: DropState, mut v: web.View<DropMsg>) {
+    let ms = std.f32.round(s.ms).to_u32()
+    let cm = mot_fix(fallen(s.ms), 1u64)
+    v.div { v =>
+        v.class("line")
+        try_line("a drop and a window, let go at the same moment.", "drag along the drawing to move time.", mut v)
+        v.button { v => v.type_attr("button"); v.class("action"); v.on_click(.Replay); v.text("replay") }
+    }
+    v.div { v =>
+        v.id("drop")
+        v.role("slider")
+        v.tabindex("0")
+        v.aria_label("Time since launch")
+        v.aria("valuemin", "0")
+        v.aria("valuemax", "60")
+        v.aria("valuenow", "$ms")
+        v.aria("valuetext", "$ms milliseconds, $cm centimetres")
+        v.on_pointer_down(.Down)
+        v.on_pointer_move(.Move)
+        v.on_pointer_up(.Up)
+        v.on_pointer_cancel(.Up)
+        v.on_keydown(.Key)
+        v.canvas { v => v.aria_hidden() }
+    }
+    v.p { v =>
+        v.class("readout")
+        v.strong { v => v.text("$ms ms") }
+        v.span { v => v.text("$cm cm") }
+        v.span { v => v.text(if s.ms < 6.0 { "launched" } else if s.ms < 34.0 { "getting ready" } else if s.ms < OPEN { "drawing" } else { "window ready" }) }
+    }
+}
+
+// --- Dots ---
+
+priv struct Print {
+    w: i32
+    h: i32
+    dots: Vec<u8>
+}
+
+priv fn Print.new(w: u64, h: u64) -> Print {
+    Print { w: w.to_i32(), h: h.to_i32(), dots: Vec.filled<u8>(w * h * 4u64, 0u8) }
+}
+
+/// Prints the dot at (`x`, `y`) if `light`, from 0 to 1, passes the screen there.
+priv fn Print.dot(mut p: Print, x: i32, y: i32, light: f32, red: bool) {
+    if x < 0i32 || y < 0i32 || x >= p.w || y >= p.h { return }
+    let grid = 0.06711056 * x.to_f32() + 0.00583715 * y.to_f32()
+    let step = 52.9829189 * (grid - std.f32.floor(grid))
+    if light <= step - std.f32.floor(step) { return }
+    let at = (y * p.w + x).to_u64() * 4u64
+    p.dots[at] = if red { 220u8 } else { 232u8 }
+    p.dots[at + 1u64] = if red { 31u8 } else { 228u8 }
+    p.dots[at + 2u64] = if red { 58u8 } else { 220u8 }
+    p.dots[at + 3u64] = 255u8
+}
+
+priv fn Print.fill(mut p: Print, x: f32, y: f32, w: f32, h: f32, light: f32, red: bool) {
+    let (x0, y0) = (std.f32.round(x).to_i32(), std.f32.round(y).to_i32())
+    for j in 0i32..std.f32.max(0.0, h).to_i32() {
+        for i in 0i32..std.f32.max(0.0, w).to_i32() { p.dot(x0 + i, y0 + j, light, red) }
+    }
+}
+
+priv fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = std.f32.clamp((v - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn drop_paint(s: DropState, mut cmds: web.Cmds<DropMsg>) {
+    if s.w < 120u64 || s.h < 60u64 { return }
+    let p = Print.new(s.w, s.h)
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    let (top, floor): (f32, f32) = (26.0, h - 14.0)
+    let cm = (floor - top) / fallen(OPEN)
+    let x = std.f32.round(std.f32.max(50.0, w * 0.2))
+    print_ruler(mut p, x, top, floor, cm)
+    print_drop(mut p, x, top, top + fallen(s.ms) * cm, floor, 0.17 * cm, s.ms)
+    let tall = floor - top + 12.0
+    let wide = std.f32.round(std.f32.min(tall * 1.56, w - x - 58.0))
+    print_window(mut p, std.f32.round(std.f32.min(w * 0.96, w - 4.0) - wide), top - 10.0, wide, tall, s.ms)
+    let c = web.Canvas2d.new()
+    c.size(w, h, 1.0)
+    c.clear_rect(0.0, 0.0, w, h)
+    c.put_rgba(0u32, 0u32, s.w.to_u32(), s.h.to_u32(), p.dots.view_of())
+    cmds.canvas2d_owned("#drop canvas", c.to_vec())
+}
+
+/// Millimetres from the hand that lets go to the floor.
+priv fn print_ruler(mut p: Print, x: f32, top: f32, floor: f32, cm: f32) {
+    for mm in 0..18u32 {
+        let long: f32 = if mm % 10u32 == 0u32 { 14.0 } else if mm % 5u32 == 0u32 { 9.0 } else { 5.0 }
+        p.fill(x - 46.0, top + mm.to_f32() / 10.0 * cm, long, 1.0, 1.0, false)
+    }
+    p.fill(x - 46.0, floor + 1.0, 96.0, 1.0, 1.0, false)
+}
+
+/// A lit ball with a tail, longer the faster it falls, and the trail it leaves in the exposure.
+priv fn print_drop(mut p: Print, x: f32, top: f32, tip: f32, floor: f32, r: f32, ms: f32) {
+    let long = r * (1.0 + ms / OPEN * 0.22)
+    let cy = tip - long
+    for j in (cy - r * 3.0).to_i32()..std.f32.min(floor, cy + r * 2.0).to_i32() + 1i32 {
+        for i in (x - r * 2.0).to_i32()..(x + r * 2.0).to_i32() {
+            let u = (i.to_f32() - x) / r
+            let v = (j.to_f32() - cy) / long
+            let wide: f32 = if v < 0.0 { 1.0 - 0.42 * std.f32.min(1.0, 0.0 - v / 1.35) } else { 1.0 }
+            if v < 0.0 { v = v / 1.35 }
+            let d = (u / wide) * (u / wide) + v * v
+            if d > 1.0 { continue }
+            let lit = std.f32.clamp(0.6 * std.f32.sqrt(1.0 - d) - 0.5 * u - 0.62 * v, 0.0, 1.0)
+            p.dot(i, j, 0.16 + 0.8 * lit, true)
+            if (u + 0.36) * (u + 0.36) * 3.0 + (v + 0.3) * (v + 0.3) < 0.045 { p.dot(i, j, 1.0, false) }
+        }
+    }
+    let run = std.f32.max(1.0, cy - top)
+    for j in top.to_i32()..std.f32.max(top, cy - r).to_i32() {
+        p.fill(x - 1.0, j.to_f32(), 3.0, 1.0, 0.34 * (j.to_f32() - top) / run, true)
+    }
+}
+
+/// The window: its frame first, then the library in it, and the play button when it is ready.
+priv fn print_window(mut p: Print, x: f32, y: f32, w: f32, h: f32, ms: f32) {
+    let frame = 0.2 + 0.8 * ease(6.0, 26.0, ms)
+    p.fill(x, y, w, 1.0, frame, false)
+    p.fill(x, y + h, w, 1.0, frame, false)
+    p.fill(x, y, 1.0, h, frame, false)
+    p.fill(x + w, y, 1.0, h, frame, false)
+    let ink = ease(34.0, 58.0, ms)
+    if ink <= 0.0 { return }
+    let side = std.f32.round(w * 0.24)
+    for i in 0..7u32 {
+        let row = y + 14.0 + i.to_f32() * (h - 44.0) / 7.0
+        p.fill(x + 6.0, row, 9.0, 9.0, ink * (0.35 + 0.09 * ((i * 5u32) % 7u32).to_f32()), false)
+        p.fill(x + 20.0, row + 2.0, side - 38.0 + ((i * 7u32) % 9u32).to_f32(), 2.0, ink * 0.7, false)
+        p.fill(x + 20.0, row + 6.0, side - 44.0 + ((i * 5u32) % 8u32).to_f32(), 2.0, ink * 0.3, false)
+    }
+    p.fill(x + side + 6.0, y + 10.0, w * 0.16, 4.0, ink * 0.9, false)
+    // A phone has room for two covers in a row.
+    let across: u32 = if w < 130.0 { 2u32 } else { 4u32 }
+    let step = (w - side - 14.0) / across.to_f32()
+    let line = (h - 50.0) / 2.0
+    let edge = std.f32.min(step - if across == 2u32 { 4.0 } else { 8.0 }, line - 16.0)
+    for n in 0..across * 2u32 {
+        let left = x + side + 6.0 + (n % across).to_f32() * step
+        let up = y + 22.0 + (n / across).to_f32() * line
+        print_cover(mut p, left, up, edge, n % 4u32, ink)
+        p.fill(left, up + edge + 4.0, edge * 0.7, 2.0, ink * 0.7, false)
+    }
+    let bar = y + h - 13.0
+    p.fill(x + 8.0, bar, 8.0, 8.0, ink * 0.6, false)
+    p.fill(x + 20.0, bar + 3.0, side * 0.5, 2.0, ink * 0.7, false)
+    p.fill(x + w * 0.36, bar + 3.0, w * 0.34, 2.0, ink * 0.35, false)
+    p.fill(x + w * 0.36, bar + 3.0, w * 0.12, 2.0, ink, true)
+    let lit = ink * 0.3 + ease(OPEN - 1.2, OPEN, ms) * 1.1
+    for j in -5i32..6i32 {
+        for i in -5i32..6i32 {
+            if i * i + j * j < 26i32 { p.dot((x + w * 0.31).to_i32() + i, (bar + 4.0).to_i32() + j, lit, true) }
+        }
+    }
+}
+
+/// One of the four cover shapes of the demo library.
+priv fn print_cover(mut p: Print, x: f32, y: f32, edge: f32, shape: u32, ink: f32) {
+    for j in 0i32..std.f32.max(0.0, edge).to_i32() {
+        for i in 0i32..std.f32.max(0.0, edge).to_i32() {
+            let (a, b) = (i.to_f32() / edge, j.to_f32() / edge)
+            let on = match shape {
+                0u32 => std.f32.hypot(a - 0.5, b - 0.5) < 0.3
+                1u32 => a + b > 1.0
+                2u32 => std.f32.hypot(a, 1.0 - b) < 0.78
+                _ => std.f32.abs(b - 0.62) < 0.1
+            }
+            p.dot(x.to_i32() + i, y.to_i32() + j, ink * if on { 0.78 } else { 0.2 + 0.05 * shape.to_f32() }, on && shape == 1u32)
+        }
+    }
+}
