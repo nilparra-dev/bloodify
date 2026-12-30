@@ -66,7 +66,8 @@ pub fn light() -> Palette {
         raised_strong: ui.Color.srgb(0xf2u8, 0xf2u8, 0xf2u8, 1.0)
         text: ui.Color.srgb(0x16u8, 0x16u8, 0x16u8, 1.0)
         text_muted: ui.Color.srgb(0x5cu8, 0x5cu8, 0x5cu8, 1.0)
-        text_faint: ui.Color.srgb(0x80u8, 0x80u8, 0x80u8, 1.0)
+        // 5.1:1 on panel white and 4.9:1 on backdrop #fafafa, so placeholders stay readable.
+        text_faint: ui.Color.srgb(0x6eu8, 0x6eu8, 0x6eu8, 1.0)
         border: ui.Color.srgb(0u8, 0u8, 0u8, 0.08)
         border_strong: ui.Color.srgb(0u8, 0u8, 0u8, 0.20)
         hover: ui.Color.srgb(0u8, 0u8, 0u8, 0.04)

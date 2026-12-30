@@ -371,11 +371,13 @@ priv fn row_styles(mut v: ui.View<desktop.Msg>, pal: design.Palette) -> RowStyle
     RowStyles {
         title: v.style(ui.Style { font: title_font, color: .Some(pal.text) })
         title_current: v.style(ui.Style { font: title_font, color: .Some(pal.accent_text) })
-        title_faint: v.style(ui.Style { font: title_font, color: .Some(pal.text_faint) })
+        // Unplayable rows stay clickable and selectable, so they use readable muted ink rather
+        // than the placeholder/disabled faint colour.
+        title_faint: v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
         sub: v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
-        sub_faint: v.style(ui.Style { font: sub_font, color: .Some(pal.text_faint) })
+        sub_faint: v.style(ui.Style { font: sub_font, color: .Some(pal.text_muted) })
         number: v.style(ui.Style { font: num_font, color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
-        number_faint: v.style(ui.Style { font: num_font, color: .Some(pal.text_faint), text_align: .Some(ui.TextAlign.Right) })
+        number_faint: v.style(ui.Style { font: num_font, color: .Some(pal.text_muted), text_align: .Some(ui.TextAlign.Right) })
     }
 }
 

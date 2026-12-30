@@ -121,6 +121,8 @@ test "text pairs used by the screens pass contrast in both themes" {
             assert contrast(p.text, surface) >= 4.5
             assert contrast(p.text_muted, surface) >= 4.5
         }
+        assert contrast(p.text_faint, p.panel) >= 4.5
+        assert contrast(p.text_faint, p.backdrop) >= 4.5
         assert contrast(p.accent_text, p.backdrop) >= 4.5
         assert contrast(p.accent_text, p.panel) >= 4.5
         assert contrast(p.accent_text, p.raised) >= 4.5

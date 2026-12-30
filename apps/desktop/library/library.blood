@@ -155,7 +155,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let subtitle_font = design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR)
     let row_title = v.style(ui.Style { font: title_font, color: .Some(pal.text) })
     let row_subtitle = v.style(ui.Style { font: subtitle_font, color: .Some(pal.text_muted) })
-    let row_title_dim = v.style(ui.Style { font: title_font, color: .Some(pal.text_faint) })
+    let row_title_dim = v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
     let styles = ListStyles {
         title: row_title
         subtitle: row_subtitle
