@@ -294,3 +294,25 @@ test "rules read build dates, expiry windows, restart backoff, keys and the down
         assert device_name == music.product.NAME
     } else { assert false }
 }
+
+test "posting a job ends the wait of a connected worker" {
+    provide { std.sys.Poll.Live } {
+        let (poller, waker) = soloist.open_poller()
+        let .Some(p) = move poller else {
+            if move waker is .Some(w) { w.release() }
+            assert false
+            return
+        }
+        let jobs = std.sync.Channel.new<soloist.Job>(4u64)
+        defer std.sync.Channel.release(move jobs)
+        let inbox = soloist.JobInbox { sink: jobs.sink(), waker }
+        defer inbox.release()
+        let ready: Vec<std.sys.PollEvent> = []
+        assert inbox.post(.RefreshPlayback)
+        // Without the wake this waits out the five seconds and finds nothing.
+        assert std.sys.Poll.wait(mut p, mut ready, .Some(5_000_000_000u64))? == 1u64
+        assert ready[0].token == soloist.JOBS_TOKEN
+        assert jobs.try_recv() is .Ok(.RefreshPlayback)
+        std.sys.Poll.close(mut p)?
+    }
+}

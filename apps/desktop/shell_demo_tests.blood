@@ -129,8 +129,29 @@ test "image uploads are bounded and reuse or evict by URL and pixel size" {
     assert registry.find("0", 64u32, 64u32) == .Some(id0)
     assert registry.find("1", 64u32, 64u32) is .None
     assert !registry.is_over_limit()
-    assert registry.take_all().len() == desktop.shell.MAX_UPLOADED_IMAGES
+    // Few images can still be too many when they are large.
+    registry.insert(desktop.shell.ImageKey { url: "large", width: 2048u32, height: 2048u32 }, id1)
+    let _ = registry.trim(in_use)
+    assert !registry.is_over_limit()
+    assert registry.find("0", 64u32, 64u32) == .Some(id0)
+    let _ = registry.take_all()
     assert registry.find("0", 64u32, 64u32) is .None
+}
+
+test "memory goes back once after the start and once each time the window is out of sight" {
+    let start = desktop.shell.START_RELEASE_NS
+    let hidden = desktop.shell.HIDDEN_RELEASE_NS
+    let m = desktop.shell.MemoryRelease.new(0u64)
+    assert !m.is_due(false, start - 1u64)
+    assert m.is_due(false, start)
+    assert !m.is_due(false, start * 2u64)
+    assert !m.is_due(true, start * 3u64)
+    // Back on screen before the wait ends: someone is using it.
+    assert !m.is_due(false, start * 3u64 + 1u64)
+    assert !m.is_due(false, start * 4u64)
+    assert !m.is_due(true, start * 5u64)
+    assert m.is_due(true, start * 5u64 + hidden)
+    assert !m.is_due(true, start * 6u64)
 }
 
 /// Account layer that accepts requests and never answers, so startup can be observed before the
@@ -172,6 +193,9 @@ test "live pump ticks while online or signing in and rests otherwise" {
         app.live = true
         app.player_setup = .Ready
         app.session = .Active { account_id: "a", display_name: "A" }
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.RESTING_PUMP_INTERVAL_MS)
+
+        app.player_setup = .Starting
         assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.LIVE_PUMP_INTERVAL_MS)
 
         app.player_setup = .Failed { problem: .Offline { detail: "" } }
@@ -506,7 +530,7 @@ test "close to tray hides the window and tray open restores it" {
 
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.CloseRequested))
         assert !app.placement.visible
-        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.HIDDEN_PUMP_INTERVAL_MS)
+        assert desktop.shell.pump_interval_ms(app) == .Some(desktop.shell.RESTING_PUMP_INTERVAL_MS)
 
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.DesktopEvent(music.DesktopEvent.TrayCommand { id: desktop.shell.TRAY_ID_OPEN })))
         assert app.placement.visible

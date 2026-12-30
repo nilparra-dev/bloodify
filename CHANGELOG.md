@@ -6,7 +6,14 @@
 
 - Clicking the small cover in the player bar opens a card above the bottom-left corner with a larger cover, the song, the artist, the album and where it plays from instead of taking over the window. Drag the cover up for the full now playing screen.
 - Settings, the cover preview card and the now playing screen show the stream quality Soloist reports, such as Lossless · 24-bit, and point to the device's quality setting in the Spotify app when the tier is lower. The pairing step mentions choosing Lossless or Very high.
-- Covers are decoded for high-DPI screens: rows at 192 px, cards and headers at 512 px and the large cover at 1024 px. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 32 MiB.
+- Covers are decoded for the screen that shows them, up to 192 px in rows, 512 px in cards and headers and 1024 px for the large cover. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 8 MiB.
+- Bloodify rests when nothing happens. Open without music it uses close to no processor time, down from about 2% of one core, and wakes about 90 times a second instead of 370, most of them from Soloist.
+- Bloodify uses less memory: text no longer goes through ClearType, covers are kept at the size they are drawn, and what only the start needed goes back to Windows after ten seconds.
+
+### Fixed
+
+- Closing Bloodify while it is minimized no longer makes it forget where the window was.
+- Opening Bloodify from the Start menu or the Explorer no longer shows a black console window beside it, and the app window appears sooner.
 
 ## [0.1.0] - 2026-12-30
 

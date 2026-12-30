@@ -23,7 +23,7 @@ priv fn current_user_id(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> st
     snapshot_tokens(state).account_id
 }
 
-priv fn api_get_or(mut ctx: WorkerCtx, ticket: u64, url: str) -> music.HttpResponse needs { std.sys.Clock } fails { CallErr } {
+priv fn api_get_or(mut ctx: WorkerCtx, ticket: u64, url: str) -> music.HttpResponse needs { std.sys.Clock, music.Wake } fails { CallErr } {
     match api_get(mut ctx, ticket, url) {
         .Ok(resp) => resp
         .Problem(p) => fail CallErr.Problem(p)
@@ -31,7 +31,7 @@ priv fn api_get_or(mut ctx: WorkerCtx, ticket: u64, url: str) -> music.HttpRespo
     }
 }
 
-priv fn api_empty_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> music.HttpResponse needs { std.sys.Clock } fails { CallErr } {
+priv fn api_empty_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> music.HttpResponse needs { std.sys.Clock, music.Wake } fails { CallErr } {
     match api_send_empty(mut ctx, ticket, method, url) {
         .Ok(resp) => resp
         .Problem(p) => fail CallErr.Problem(p)
@@ -39,7 +39,7 @@ priv fn api_empty_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> 
     }
 }
 
-priv fn api_json_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str) -> music.HttpResponse needs { std.sys.Clock } fails { CallErr } {
+priv fn api_json_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str) -> music.HttpResponse needs { std.sys.Clock, music.Wake } fails { CallErr } {
     match api_send_json(mut ctx, ticket, method, url, body) {
         .Ok(resp) => resp
         .Problem(p) => fail CallErr.Problem(p)
@@ -47,7 +47,7 @@ priv fn api_json_or(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body
     }
 }
 
-priv fn ensure_tokens(mut ctx: WorkerCtx, ticket: u64) -> () needs { std.sys.Clock } fails { CallErr } {
+priv fn ensure_tokens(mut ctx: WorkerCtx, ticket: u64) -> () needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let loaded = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool { st.tokens_loaded })
     if loaded { return () }
     let res = host_secret_read(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
@@ -72,7 +72,7 @@ priv fn ensure_tokens(mut ctx: WorkerCtx, ticket: u64) -> () needs { std.sys.Clo
     }
 }
 
-priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> JobResult needs { std.sys.Clock } {
+priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> JobResult needs { std.sys.Clock, music.Wake } {
     let result: Result<CatalogValue, CallErr> = try run_catalog_job_inner(mut ctx, ticket, job)
     match result {
         .Ok(value) => .Value(value)
@@ -81,7 +81,7 @@ priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> Job
     }
 }
 
-priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     if job is .StartPlayback { .. } {
         // A rate limit can last hours. The caller has another way to play the song, so tell it now.
         let wait_ms = gate_wait_ms(ctx.state)
@@ -127,12 +127,12 @@ pub fn context_play_body(context: music.Uri, track: music.Uri, position_ms: u64)
     std.json.encode(PlayContextBody { context_uri: context.text(), offset: PlayOffset { uri: track.text() }, position_ms })
 }
 
-priv fn fetch_devices(mut ctx: WorkerCtx, ticket: u64) -> Vec<music.Device> needs { std.sys.Clock } fails { CallErr } {
+priv fn fetch_devices(mut ctx: WorkerCtx, ticket: u64) -> Vec<music.Device> needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let resp = api_get_or(mut ctx, ticket, api_base("/me/player/devices"))?
     parse_devices(resp.body.view_of())
 }
 
-priv fn job_move_playback(mut ctx: WorkerCtx, ticket: u64, device: str) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_move_playback(mut ctx: WorkerCtx, ticket: u64, device: str) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let ids: Vec<str> = [device.clone()]
     let _ = api_json_or(mut ctx, ticket, "PUT", api_base("/me/player"), std.json.encode(MovePlaybackBody { device_ids: ids }))?
     .Unit
@@ -152,7 +152,7 @@ priv fn own_device(devices: Vec<music.Device>) -> Option<str> {
 
 /// Starts playback on this app's own Spotify Connect device. The device is looked up every time
 /// because its id changes when the player is set up again.
-priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlayStart) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlayStart) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let body = match start {
         .Context { context, track } => context_play_body(context, track, 0u64)
         .Resume { last } => {
@@ -204,7 +204,7 @@ priv fn job_start_playback(mut ctx: WorkerCtx, ticket: u64, start: music.PlaySta
     .Unit
 }
 
-priv fn job_playlists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_playlists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_PLAYLISTS)
     let resp = api_get_or(mut ctx, ticket, paged_url("/me/playlists", norm.offset, norm.limit))?
     let body: Vec<u8> = resp.body.clone()
@@ -215,7 +215,7 @@ priv fn job_playlists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor)
     }
 }
 
-priv fn job_liked_songs(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_liked_songs(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_SAVED)
     let resp = api_get_or(mut ctx, ticket, paged_url("/me/tracks", norm.offset, norm.limit))?
     match parse_saved_tracks_page(resp.body.view_of(), cursor) {
@@ -227,7 +227,7 @@ priv fn job_liked_songs(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCurso
     }
 }
 
-priv fn job_saved_albums(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_saved_albums(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_SAVED)
     let resp = api_get_or(mut ctx, ticket, paged_url("/me/albums", norm.offset, norm.limit))?
     match parse_saved_albums_page(resp.body.view_of(), cursor) {
@@ -246,7 +246,7 @@ priv fn followed_url(after: str, limit: u64) -> str {
     url
 }
 
-priv fn job_followed_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_followed_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_FOLLOWING)
     let target = norm.offset
     let cached = std.sync.Shared.with_mutex<CoreState, Option<str>>(ctx.state, |mut st: CoreState| -> Option<str> {
@@ -308,7 +308,7 @@ priv fn recent_url(before: str, limit: u64) -> str {
     url
 }
 
-priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_RECENT)
     let target = norm.offset
     let cached = std.sync.Shared.with_mutex<CoreState, Option<str>>(ctx.state, |mut st: CoreState| -> Option<str> {
@@ -393,7 +393,7 @@ pub fn release_of(video: music.Track, found: Vec<music.Track>) -> Option<music.T
 
 /// Gives the songs that came as music videos the album and cover of their release. True when one
 /// changed. A failed search leaves the still, because the page is worth more than one cover.
-priv fn use_release_covers(mut ctx: WorkerCtx, ticket: u64, mut songs: Vec<music.Track>) -> bool needs { std.sys.Clock } fails { CallErr } {
+priv fn use_release_covers(mut ctx: WorkerCtx, ticket: u64, mut songs: Vec<music.Track>) -> bool needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let changed = false
     let lookups = 0u64
     for i in 0..songs.len() {
@@ -448,7 +448,7 @@ priv fn top_url(kind: str, cursor: music.PageCursor) -> str {
     add_query(paged_url("/me/top/${kind}", cursor.offset, cursor.limit), "time_range", "short_term")
 }
 
-priv fn job_top_tracks(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_top_tracks(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, PAGE_MAX_TOP, PAGE_MAX_TOP)
     let resp = api_get_or(mut ctx, ticket, top_url("tracks", norm))?
     match parse_album_tracks_page(resp.body.view_of(), norm) {
@@ -460,7 +460,7 @@ priv fn job_top_tracks(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor
     }
 }
 
-priv fn job_top_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_top_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, PAGE_MAX_TOP, PAGE_MAX_TOP)
     let resp = api_get_or(mut ctx, ticket, top_url("artists", norm))?
     match parse_top_artists_page(resp.body.view_of(), norm) {
@@ -469,7 +469,7 @@ priv fn job_top_artists(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageCurso
     }
 }
 
-priv fn job_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let url = api_base("/playlists/${uri.identifier()}")
     let resp = api_get_or(mut ctx, ticket, url)?
     let uid = current_user_id(ctx.state)
@@ -479,7 +479,7 @@ priv fn job_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> Catalog
     }
 }
 
-priv fn job_playlist_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_playlist_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_PLAYLIST_ITEMS)
     let id = uri.identifier()
     let url = paged_url("/playlists/${id}/items", norm.offset, norm.limit)
@@ -521,7 +521,7 @@ priv fn job_playlist_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cur
     }
 }
 
-priv fn job_album(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_album(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let url = api_base("/albums/${uri.identifier()}")
     let resp = api_get_or(mut ctx, ticket, url)?
     match parse_album_detail(resp.body.view_of()) {
@@ -530,7 +530,7 @@ priv fn job_album(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogVal
     }
 }
 
-priv fn job_album_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_album_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_ALBUM_TRACKS)
     let url = paged_url("/albums/${uri.identifier()}/tracks", norm.offset, norm.limit)
     let resp = api_get_or(mut ctx, ticket, url)?
@@ -540,7 +540,7 @@ priv fn job_album_tracks(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor
     }
 }
 
-priv fn job_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let url = api_base("/artists/${uri.identifier()}")
     let resp = api_get_or(mut ctx, ticket, url)?
     match parse_artist_detail(resp.body.view_of()) {
@@ -549,7 +549,7 @@ priv fn job_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogVa
     }
 }
 
-priv fn job_artist_albums(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_artist_albums(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let norm = clamp_cursor(cursor, music.DEFAULT_PAGE_SIZE, PAGE_MAX_ARTIST_ALBUMS)
     let url = paged_url("/artists/${uri.identifier()}/albums", norm.offset, norm.limit)
     let url = add_query(url, "include_groups", "album,single,compilation")
@@ -560,7 +560,7 @@ priv fn job_artist_albums(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, curso
     }
 }
 
-priv fn job_search(mut ctx: WorkerCtx, ticket: u64, query: str, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_search(mut ctx: WorkerCtx, ticket: u64, query: str, cursor: music.PageCursor) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     if query.trim().len() == 0u64 {
         return .Search(music.SearchResults { query: query.clone() })
     }
@@ -581,25 +581,25 @@ priv fn library_url(uri: music.Uri) -> str {
     add_query(api_base("/me/library"), "uris", uri.text())
 }
 
-priv fn job_save_track(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, saved: bool) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_save_track(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, saved: bool) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let method = if saved { "PUT" } else { "DELETE" }
     let _ = api_empty_or(mut ctx, ticket, method, library_url(uri))?
     .Unit
 }
 
-priv fn job_save_album(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, saved: bool) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_save_album(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, saved: bool) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let method = if saved { "PUT" } else { "DELETE" }
     let _ = api_empty_or(mut ctx, ticket, method, library_url(uri))?
     .Unit
 }
 
-priv fn job_follow_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, followed: bool) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_follow_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, followed: bool) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let method = if followed { "PUT" } else { "DELETE" }
     let _ = api_empty_or(mut ctx, ticket, method, library_url(uri))?
     .Unit
 }
 
-priv fn job_library_contains(mut ctx: WorkerCtx, ticket: u64, uris: Vec<music.Uri>) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_library_contains(mut ctx: WorkerCtx, ticket: u64, uris: Vec<music.Uri>) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let presence: Vec<music.LibraryPresence> = []
     let supported: Vec<u64> = []
     for i in 0..uris.len() {
@@ -636,7 +636,7 @@ priv fn job_library_contains(mut ctx: WorkerCtx, ticket: u64, uris: Vec<music.Ur
     .LibraryContains(presence)
 }
 
-priv fn job_create_playlist(mut ctx: WorkerCtx, ticket: u64, name: str) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_create_playlist(mut ctx: WorkerCtx, ticket: u64, name: str) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let body = std.json.encode(CreatePlaylistBody { name: name.clone() })
     let resp = api_json_or(mut ctx, ticket, "POST", api_base("/me/playlists"), body)?
     let uid = current_user_id(ctx.state)
@@ -646,7 +646,7 @@ priv fn job_create_playlist(mut ctx: WorkerCtx, ticket: u64, name: str) -> Catal
     }
 }
 
-priv fn fetch_playlist_changed(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn fetch_playlist_changed(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let url = api_base("/playlists/${uri.identifier()}")
     let resp = api_get_or(mut ctx, ticket, url)?
     let uid = current_user_id(ctx.state)
@@ -656,14 +656,14 @@ priv fn fetch_playlist_changed(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri) 
     }
 }
 
-priv fn job_rename_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, name: str) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_rename_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, name: str) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let body = std.json.encode(RenamePlaylistBody { name: name.clone() })
     let url = api_base("/playlists/${uri.identifier()}")
     let _ = api_json_or(mut ctx, ticket, "PUT", url, body)?
     fetch_playlist_changed(mut ctx, ticket, uri)?
 }
 
-priv fn job_add_to_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, track: music.Uri, position: Option<u64>) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_add_to_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, track: music.Uri, position: Option<u64>) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let uris: Vec<str> = [track.text()]
     let body = match position {
         .Some(pos) => std.json.encode(AddItemsAtBody { uris, position: pos })
@@ -674,7 +674,7 @@ priv fn job_add_to_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, tra
     fetch_playlist_changed(mut ctx, ticket, uri)?
 }
 
-priv fn job_remove_from_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, track: music.Uri) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_remove_from_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, track: music.Uri) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let items: Vec<RemoveEntry> = [RemoveEntry { uri: track.text() }]
     let body = std.json.encode(RemoveItemsBody { items })
     let url = api_base("/playlists/${uri.identifier()}/items")
@@ -682,7 +682,7 @@ priv fn job_remove_from_playlist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri
     fetch_playlist_changed(mut ctx, ticket, uri)?
 }
 
-priv fn job_move_playlist_item(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, from: u64, to: u64) -> CatalogValue needs { std.sys.Clock } fails { CallErr } {
+priv fn job_move_playlist_item(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, from: u64, to: u64) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let insert_before = if from < to { to.saturating_add(1u64) } else { to }
     let body = std.json.encode(MoveItemBody { range_start: from, insert_before, range_length: 1u64 })
     let url = api_base("/playlists/${uri.identifier()}/items")

@@ -16,6 +16,9 @@ enum {
 /// Pushes one user event into the bounded desktop event queue (oldest dropped when full).
 void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len);
 
+/// Ends the wait of the interface thread, from any thread.
+void wh_desktop_wake(void);
+
 /// Class of the hidden message window, by which a second launch finds the running copy.
 #define WH_HOST_WINDOW_CLASS L"BloodifyHostWindow"
 /// Marks a WM_COPYDATA message that carries a playback command.

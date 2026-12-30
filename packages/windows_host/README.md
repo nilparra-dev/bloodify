@@ -1,6 +1,6 @@
 # windows_host
 
-Live Windows layers for the six system services in `packages/music/services.blood`:
+Live Windows layers for the six system services and `Wake` in `packages/music/services.blood`:
 `Http`, `Secrets`, `Hashing`, `Processes`, `Archives` and `Desktop`. It is the only package
 with C sources; all Win32 and WinRT calls are in `c/`.
 
@@ -19,6 +19,7 @@ does not reach this package's `ffi` declaration.
 | `Http.WinHttp` | `music.Http` | `std.sys.Threads` | `.Scheduler` |
 | `Processes.Win32` | `music.Processes` | `std.sys.Threads` | `.Scheduler` |
 | `Desktop.Windows` | `music.Desktop` | none | none |
+| `Wake.Windows` | `music.Wake` | none | none |
 
 Example root (the desktop app connects these in its own shell work):
 
@@ -33,6 +34,7 @@ provide {
     windows_host.Processes.Win32,
     windows_host.Archives.Zip,
     windows_host.Desktop.Windows,
+    windows_host.Wake.Windows,
 } {
     // app
 }

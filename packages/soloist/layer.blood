@@ -154,16 +154,37 @@ pub fn LayerState.new() -> LayerState {
 /// thread entry reads only these handles and the shareable standard services.
 pub struct WorkerArgs {
     pub jobs: std.sync.Channel<Job>
+    pub poller: Option<std.sys.Poller>
     pub runtime: std.sync.Shared<std.sync.Mutex<LayerState>>
     pub host: std.sync.Shared<std.sync.Mutex<HostSlot>>
     pub paths: Paths
+}
+
+/// Where the layer leaves jobs. A connected worker sleeps on its socket, so every job also wakes
+/// its poller.
+pub struct JobInbox {
+    sink: std.sync.Sink<Job>
+    waker: Option<std.sys.Waker>
+}
+
+/// Queues `job` and wakes the worker. False when the queue is full or closed.
+pub fn JobInbox.post(inbox: JobInbox, move job: Job) -> bool {
+    let taken = inbox.sink.try_send(move job) is .Ok(())
+    if inbox.waker is .Some(waker) { waker.wake() }
+    taken
+}
+
+pub fn JobInbox.release(move inbox: JobInbox) {
+    let JobInbox { sink, waker } = move inbox
+    std.sync.Sink.release(move sink)
+    if move waker is .Some(w) { w.release() }
 }
 
 /// The handles the layer keeps after starting its worker thread.
 pub struct LayerCore {
     pub runtime: std.sync.Shared<std.sync.Mutex<LayerState>>
     pub host: std.sync.Shared<std.sync.Mutex<HostSlot>>
-    pub jobs: std.sync.Sink<Job>
+    pub jobs: JobInbox
     pub thread: Mutex<Option<std.sys.Thread<()>>>
 }
 
@@ -376,7 +397,7 @@ priv fn service_host_call(host: std.sync.Shared<std.sync.Mutex<HostSlot>>)
 /// `follow` so the worker refreshes it while connected.
 priv fn answer_query(
     runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
-    jobs: std.sync.Sink<Job>,
+    jobs: JobInbox,
     owner: music.OwnerId,
     select: u64,
     move follow: Option<Job>,
@@ -393,13 +414,7 @@ priv fn answer_query(
         layer_push(mut s, music.PlayerEvent.Command { request: req, command, outcome })
     }
     match move follow {
-        .Some(job) => {
-            let sent = jobs.try_send(move job)
-            match sent {
-                .Ok(()) => {}
-                .Err(_) => {}
-            }
-        },
+        .Some(job) => { let _ = jobs.post(move job) },
         .None => {}
     }
     req
@@ -408,7 +423,7 @@ priv fn answer_query(
 /// Registers a request and posts its job. A full or closed job queue fails the request at once.
 priv fn submit_job(
     runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
-    jobs: std.sync.Sink<Job>,
+    jobs: JobInbox,
     req: music.RequestId,
     move job: Job,
     command: music.PlayerCommand,
@@ -416,17 +431,8 @@ priv fn submit_job(
     runtime.with_mutex { mut s =>
         s.outstanding.push(req)
     }
-    let sent = jobs.try_send(move job)
-    match sent {
-        .Ok(()) => {}
-        .Err(err) => {
-            let item = match err {
-                .Full { item } => item,
-                .Closed { item } => item
-            }
-            let _ = item
-            fail_command(runtime, req, command, busy_problem("the player queue is full"))
-        }
+    if !jobs.post(move job) {
+        fail_command(runtime, req, command, busy_problem("the player queue is full"))
     }
 }
 
@@ -434,35 +440,53 @@ priv fn app_data_base() -> str needs { std.sys.Env } {
     std.sys.Env.var("LOCALAPPDATA") ?? ""
 }
 
+/// The poller a connected worker sleeps on and the waker for its job inbox.
+pub fn open_poller() -> (Option<std.sys.Poller>, Option<std.sys.Waker>) needs { std.sys.Poll } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    match move opened {
+        .Ok(p) => {
+            let made: Result<std.sys.Waker, std.sys.IoError> = try p.waker(JOBS_TOKEN)
+            match move made {
+                .Ok(waker) => (.Some(move p), .Some(move waker)),
+                .Err(_) => (.None, .None)
+            }
+        },
+        .Err(_) => (.None, .None)
+    }
+}
+
 /// Creates every handle and starts the worker thread. Called once when the layer is provided.
 priv fn launch_layer() -> LayerCore
-    needs { std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+    needs { std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, music.Wake }
 {
     let runtime = std.sync.Shared.new_mutex(LayerState.new())
     let host = std.sync.Shared.new_mutex(HostSlot {})
     let paths = Paths.for_root(app_data_base())
     let job_ch = std.sync.Channel.new<Job>(JOB_LIMIT)
-    let jobs = job_ch.sink()
-    let args = WorkerArgs { jobs: job_ch, runtime: runtime.share(), host: host.share(), paths }
+    let sink = job_ch.sink()
+    // Without a poller the worker cannot hold a session and says so; everything else still works.
+    let (poller, waker) = open_poller()
+    let args = WorkerArgs { jobs: job_ch, poller, runtime: runtime.share(), host: host.share(), paths }
     let spawned = std.sys.Thread.spawn(args, worker_main)
     let worker: Option<std.sys.Thread<()>> = match spawned {
         .Ok(thread) => .Some(thread),
         .Err(err) => {
             let std.sys.Thread.SpawnError { arg, error: _ } = move err
-            let WorkerArgs { jobs: channel, runtime: rt, host: host_slot, paths: _ } = move arg
+            let WorkerArgs { jobs: channel, poller: _, runtime: rt, host: host_slot, paths: _ } = move arg
             std.sync.Channel.release(move channel)
             std.sync.Shared.release_mutex(move rt)
             std.sync.Shared.release_mutex_with(move host_slot) { move value => drop_host_slot(move value) }
             .None
         }
     }
-    LayerCore { runtime, host, jobs, thread: Mutex.new(worker) }
+    LayerCore { runtime, host, jobs: JobInbox { sink, waker }, thread: Mutex.new(worker) }
 }
 
 priv fn release_layer(move core: LayerCore) {
     let LayerCore { runtime, host, jobs, thread } = move core
     runtime.with_mutex { mut s => { s.stop = true } }
     clear_host_slot(host)
+    let _ = jobs.post(.Shutdown)
     let handle = std.sync.Mutex.into_inner(move thread)
     match handle {
         .Some(h) => {
@@ -470,7 +494,7 @@ priv fn release_layer(move core: LayerCore) {
         },
         .None => {}
     }
-    std.sync.Sink.release(move jobs)
+    jobs.release()
     std.sync.Shared.release_mutex_with(move host) { move value => drop_host_slot(move value) }
     std.sync.Shared.release_mutex(move runtime)
 }
@@ -478,7 +502,7 @@ priv fn release_layer(move core: LayerCore) {
 /// The live Soloist player. Provide it with the live `music` system services, which the worker
 /// reaches through the host-call inbox; `std.sys.Host` supplies Fs, Net, Clock, Threads and Env.
 pub layer Player.Live: music.Player
-    needs { music.Http, music.Processes, music.Archives, music.Desktop, music.Hashing, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+    needs { music.Http, music.Processes, music.Archives, music.Desktop, music.Hashing, music.Wake, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll }
 {
     let core: LayerCore = launch_layer()
     defer release_layer(move core)
@@ -521,11 +545,7 @@ pub layer Player.Live: music.Player
             .None => {}
         }
         clear_host_slot(core.host)
-        let sent = core.jobs.try_send(.Shutdown)
-        match sent {
-            .Ok(()) => {}
-            .Err(_) => {}
-        }
+        let _ = core.jobs.post(.Shutdown)
         let handle = core.thread.with { mut t => std.mem.take(mut t) }
         match handle {
             .Some(h) => {

@@ -27,6 +27,19 @@ pub const ARTWORK_CARD_PX: u64 = 512u64
 /// The cover opened large (viewer, now playing card and screen) is decoded at least this wide.
 pub const ARTWORK_LARGE_PX: u64 = 1024u64
 
+/// Widest a cover asked for at [[ARTWORK_ROW_PX]] or [[ARTWORK_CARD_PX]] is drawn, in points.
+const ARTWORK_ROW_POINTS: f32 = 64.0
+const ARTWORK_CARD_POINTS: f32 = 256.0
+
+/// Pixels to decode for `want` on a display with this scale. Rows and cards get exactly what the
+/// screen shows, because the window shrinks larger images without smoothing them and keeps two
+/// copies of each. Other sizes, and a scale that is not known yet, keep `want`.
+pub fn artwork_pixels(want: u64, scale: f32) -> u64 {
+    let points = if want == ARTWORK_ROW_PX { ARTWORK_ROW_POINTS } else if want == ARTWORK_CARD_PX { ARTWORK_CARD_POINTS } else { return want }
+    if !(scale > 0.0) { return want }
+    std.num.min<u64>(want, std.f32.ceil(points * scale).to_u64())
+}
+
 /// True when there is no image to draw.
 pub fn Artwork.missing(a: Artwork) -> bool {
     a.images.is_empty()

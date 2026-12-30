@@ -48,6 +48,16 @@ priv fn desktop_media_result(rc: u32) -> Result<(), music.Problem> {
     }
 }
 
+/// Wakes the window that [[set_titlebar_controls]] prepared. The launcher sees it with [[take_wake]].
+pub layer Wake.Windows: music.Wake needs { NativeSys } {
+    fn notify() { NativeSys.wh_desktop_wake() }
+}
+
+/// True when a service or a tray, media or launch event asked for a wake since the last call.
+pub fn take_wake() -> bool needs { NativeSys } {
+    NativeSys.wh_desktop_take_wake() != 0u32
+}
+
 /// Windows shell integration over Win32 and WinRT. Tray commands are offered to the sink passed to
 /// `show_tray` first; when that sink is closed or full they are returned by `poll_events`, which
 /// also returns media keys and second-instance signals.

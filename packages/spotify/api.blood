@@ -177,7 +177,7 @@ priv fn token_fresh(t: StoredTokens, now_ms: u64) -> bool {
 }
 
 /// Saves the current memory tokens to the credential store and waits for the result.
-priv fn persist_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+priv fn persist_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     let tokens = snapshot_tokens(ctx.state)
     let secret = encode_stored_tokens(tokens)
     let res = host_secret_save(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), secret)
@@ -190,7 +190,7 @@ priv fn persist_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 
 /// Deletes stored tokens after `invalid_grant`, marks the session expired and emits an
 /// unprompted account event so the shell can ask the user to sign in again.
-priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     let empty = empty_tokens()
     store_tokens(ctx.state, move empty)
     set_session_state(ctx.state, music.Session.Expired)
@@ -202,7 +202,7 @@ priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 
 /// Performs one refresh-token exchange. Keeps tokens on network, 429 and 5xx failures; clears
 /// them on `invalid_grant`.
-priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) { return .Cancelled }
     let tokens = snapshot_tokens(ctx.state)
     let client_id = std.sync.Shared.with_mutex<CoreState, str>(ctx.state, |mut st: CoreState| -> str { st.client_id.clone() })
@@ -263,7 +263,7 @@ priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 
 /// Shared refresh entry: a failed refresh fails every other queued catalog request with the
 /// same problem, so waiters share the outcome instead of each hitting the token endpoint.
-priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     let res = refresh_tokens(mut ctx, ticket)
     match res {
         .Ok(t) => .Ok(t)
@@ -276,7 +276,7 @@ priv fn refresh_shared(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 }
 
 /// Returns a valid access token, refreshing proactively when it is expired or close to it.
-priv fn ensure_access_token(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock } {
+priv fn ensure_access_token(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     let tokens = snapshot_tokens(ctx.state)
     if token_fresh(tokens, now_wall_ms()) {
         return .Ok(tokens.access_token.clone())
@@ -303,7 +303,7 @@ priv fn ensure_access_token(mut ctx: WorkerCtx, ticket: u64) -> TokenResult need
 
 /// One authenticated API call. On 401 it refreshes once and retries once. Every other status is
 /// mapped through `Problem.from_http`; transport failures become `Offline`.
-priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str, content_type: str, needs_auth: bool) -> ApiResult needs { std.sys.Clock } {
+priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str, content_type: str, needs_auth: bool) -> ApiResult needs { std.sys.Clock, music.Wake } {
     let _ = content_type
     let retried = false
     loop {
@@ -359,15 +359,15 @@ priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: s
     }
 }
 
-priv fn api_get(mut ctx: WorkerCtx, ticket: u64, url: str) -> ApiResult needs { std.sys.Clock } {
+priv fn api_get(mut ctx: WorkerCtx, ticket: u64, url: str) -> ApiResult needs { std.sys.Clock, music.Wake } {
     api_send(mut ctx, ticket, "GET", url, "", "", true)
 }
 
-priv fn api_send_empty(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> ApiResult needs { std.sys.Clock } {
+priv fn api_send_empty(mut ctx: WorkerCtx, ticket: u64, method: str, url: str) -> ApiResult needs { std.sys.Clock, music.Wake } {
     api_send(mut ctx, ticket, method, url, "", "", true)
 }
 
-priv fn api_send_json(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str) -> ApiResult needs { std.sys.Clock } {
+priv fn api_send_json(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: str) -> ApiResult needs { std.sys.Clock, music.Wake } {
     api_send(mut ctx, ticket, method, url, body, "application/json", true)
 }
 

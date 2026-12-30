@@ -42,7 +42,6 @@ pub struct App {
     pub press_token: u64
     /// Tab was used after the last click, so focus rings are drawn.
     pub keyboard: bool
-    pub theme_ticks: u64
     pub media: MediaSync
     pub tray: TraySync
     pub sleep: SleepTimer
@@ -109,7 +108,6 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         pointer_down: false
         press_token: 0u64
         keyboard: false
-        theme_ticks: 0u64
         media: MediaSync.new()
         tray: TraySync.new()
         sleep: SleepTimer {}
@@ -158,23 +156,25 @@ pub fn request_player_snapshots(mut app: App) needs { music.Player } {
 }
 
 /// Repeat interval in milliseconds for the shell pump, or `.None` when the window can sleep.
-/// In-flight requests run fast; live mode keeps a slower tick while the player is online or
-/// the sign-in callback or 429 gate needs polling.
+/// In-flight requests run fast and a player or sign-in that is getting ready runs slower. Once
+/// the player is ready or the window is hidden, `music.Wake` brings the news and the tick is only
+/// a safety net.
 pub fn pump_interval_ms(s: App) -> Option<i64> {
     if s.background.busy() { return .Some(PUMP_INTERVAL_MS) }
     if s.live {
-        if !s.placement.visible { return .Some(HIDDEN_PUMP_INTERVAL_MS) }
+        if !s.placement.visible { return .Some(RESTING_PUMP_INTERVAL_MS) }
         if live_polling(s) { return .Some(LIVE_PUMP_INTERVAL_MS) }
+        if s.player_setup is .Ready { return .Some(RESTING_PUMP_INTERVAL_MS) }
     }
     .None
 }
 
-/// True when a live app still needs poll ticks with no request in flight: Soloist online or
-/// busy, or a browser sign-in waiting for the loopback callback.
+/// True while something outside the app is about to answer with no request in flight: Soloist
+/// starting, pairing or downloading, or a browser sign-in waiting for the loopback callback.
 pub fn live_polling(s: App) -> bool {
     if s.session is .SigningIn { .. } { return true }
     match s.player_setup {
-        .Starting | .NeedsPairing { .. } | .Downloading { .. } | .Ready => true,
+        .Starting | .NeedsPairing { .. } | .Downloading { .. } => true,
         _ => false
     }
 }
@@ -330,14 +330,6 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
             }
             let more = poll_services(mut s, mut cmds)
             if more { cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Pump)) }
-            if s.live && s.placement.visible {
-                s.theme_ticks += 1u64
-                if s.theme_ticks >= 80u64 {
-                    s.theme_ticks = 0u64
-                    let dark = music.Desktop.system_prefers_dark()
-                    if dark != s.windows_dark { s.windows_dark = dark }
-                }
-            }
             if updates_tick_due(s) {
                 cmds.send(desktop.Msg.Updates(desktop.updates.Msg.Tick))
             }
@@ -395,6 +387,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         }
         .GeometryTick => {
             s.geometry_due = true
+            if s.live { s.windows_dark = music.Desktop.system_prefers_dark() }
         }
         .GeometryObserved(geometry) => {
             if s.placement.observed != .Some(geometry) {
@@ -1195,11 +1188,13 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
         }
     }
     let fonts_started = std.perf.now_ns()
+    windows_host.use_plain_text()
     let runner = ui.app.Runner.open<ui.app.Main, desktop.Msg>()
     defer runner.close()
     install_app_fonts(mut runner)
     if timings { print_timing("fonts", elapsed_ms(fonts_started, std.perf.now_ns())) }
     let state_started = std.perf.now_ns()
+    music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
     let state = if live { App.new_live() } else { App.new() }
     state.diagnostics.debug = options.debug
     state.diagnostics.start(live, if live { storage.Logger.app().last_line() } else { .None })
@@ -1215,6 +1210,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     let shown_taskbar = windows_host.TaskbarState {}
     let input = windows_host.InputState {}
     let first_frame_done = false
+    let memory_release = MemoryRelease.new(std.perf.now_ns())
     while runner.next(
         mut state,
         declare,
@@ -1247,6 +1243,15 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                 request_player_snapshots(mut state)
                 let _ = windows_host.set_taskbar_tasks(taskbar_tasks())
             }
+        }
+        // A service or a tray, media or launch event has news; ask every queue now.
+        if live && windows_host.take_wake() {
+            let _ = runner.send(
+                mut state,
+                ui.app.MAIN,
+                desktop.Msg.Shell(desktop.ShellMsg.Pump),
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+            )
         }
         let seen = windows_host.input_state()
         if seen != input {
@@ -1380,6 +1385,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
 
         if state.placement.reclamp_pending {
             state.placement.reclamp_pending = false
+            music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
             if observe_window(runner) is .Some(geometry) {
                 let monitors = windows_host.monitor_work_areas()
                 let current = music.Preferences {
@@ -1420,6 +1426,9 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             )
         }
         last_wall_ns = now_wall_ns
+        if memory_release.is_due(windows_host.is_out_of_sight(windows_host.app_window()), std.perf.now_ns()) {
+            windows_host.release_memory()
+        }
         flush_diagnostics(mut state.diagnostics, live)
     }
 

@@ -17,6 +17,7 @@
 
 #define WH_WM_TRAY_REFRESH (WM_APP + 11u)
 #define WH_WM_TRAY_CALLBACK (WM_APP + 12u)
+#define WH_WM_SHOW_REQUESTED (WM_APP + 13u)
 #define WH_TRAY_UID 1u
 
 typedef struct WhUiEvent {
@@ -61,6 +62,26 @@ static SRWLOCK g_instance_lock = SRWLOCK_INIT;
 static HANDLE g_instance_mutex = NULL;
 static HANDLE g_show_event = NULL;
 
+// ---------------------------------------------------------------------------
+// Waking the interface thread
+// ---------------------------------------------------------------------------
+
+static HWND volatile g_wake_hwnd = NULL; // set and cleared by the thread that owns the window
+static LONG volatile g_wake_pending = 0;
+
+/// Ends the wait of the interface thread, from any thread. Calls made before the interface takes
+/// the wake post one message.
+void wh_desktop_wake(void) {
+    if (InterlockedExchange(&g_wake_pending, 1) != 0) return;
+    HWND hwnd = g_wake_hwnd;
+    if (hwnd != NULL) (void)PostMessageW(hwnd, WM_NULL, 0u, 0u);
+}
+
+/// 1 when something asked for a wake since the last call.
+uint32_t wh_desktop_take_wake(void) {
+    return InterlockedExchange(&g_wake_pending, 0) != 0 ? 1u : 0u;
+}
+
 void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len) {
     WhUiEvent ev;
     memset(&ev, 0, sizeof(ev));
@@ -81,6 +102,7 @@ void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len) {
         g_event_head = (g_event_head + 1u) % WH_EVENT_QUEUE_CAP;
     }
     ReleaseSRWLockExclusive(&g_event_lock);
+    wh_desktop_wake();
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +250,9 @@ static LRESULT CALLBACK host_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (data == NULL || data->dwData != WH_COPY_COMMAND || data->lpData == NULL) return 0;
         return wh_taskbar_take_command((const char *)data->lpData, (size_t)data->cbData) ? 1 : 0;
     }
+    case WH_WM_SHOW_REQUESTED:
+        wh_desktop_wake();
+        return 0;
     case WM_HOTKEY:
         (void)wh_media_handle_hotkey(wp);
         return 0;
@@ -379,11 +404,11 @@ uint64_t wh_desktop_monitor_work_areas(int64_t *out, uint64_t max_monitors) {
 }
 
 /// Writes the outer window rectangle (left, top, width, height) in physical pixels. Returns 1
-/// for a live window, 0 for an invalid handle.
+/// for a live window, 0 for an invalid handle or a minimized window, which Windows parks at -32000.
 uint64_t wh_desktop_window_geometry(uint64_t window, int64_t *out) {
     if (out == NULL || window == 0u) return 0u;
     HWND hwnd = (HWND)(uintptr_t)window;
-    if (!IsWindow(hwnd)) return 0u;
+    if (!IsWindow(hwnd) || IsIconic(hwnd)) return 0u;
     RECT rc;
     if (!GetWindowRect(hwnd, &rc)) return 0u;
     out[0] = (int64_t)rc.left;
@@ -465,6 +490,7 @@ static LRESULT CALLBACK titlebar_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)next);
         g_titlebar_hwnd = NULL;
         g_titlebar_next = NULL;
+        g_wake_hwnd = NULL;
     }
     return CallWindowProcW(next, hwnd, msg, wp, lp);
 }
@@ -489,6 +515,7 @@ uint32_t wh_desktop_set_titlebar_controls(uint64_t window, float x, float y, flo
         return 0u;
     }
     g_titlebar_hwnd = hwnd;
+    g_wake_hwnd = hwnd;
     return 1u;
 }
 
@@ -502,6 +529,26 @@ uint32_t wh_desktop_input_state(uint32_t *presses) {
 // ---------------------------------------------------------------------------
 // Simple desktop actions
 // ---------------------------------------------------------------------------
+
+/// 1 while the window is minimized, hidden or gone, so nobody can see it.
+uint32_t wh_desktop_window_out_of_sight(uint64_t window) {
+    HWND hwnd = (HWND)(uintptr_t)window;
+    return hwnd == NULL || !IsWindowVisible(hwnd) || IsIconic(hwnd) ? 1u : 0u;
+}
+
+/// Hands every page of the process back to Windows. Pages still in use return at the next touch
+/// without a disk read while memory is free; the rest stay out.
+void wh_desktop_release_memory(void) {
+    (void)SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
+/// Turns off ClearType in the ui toolkit, which reads this variable when it opens a window and
+/// when Windows' settings change. A value set by the user stays, so BLOOD_UI_CLEARTYPE=1 brings it
+/// back for a comparison.
+void wh_desktop_use_plain_text(void) {
+    if (GetEnvironmentVariableW(L"BLOOD_UI_CLEARTYPE", NULL, 0u) != 0u) return;
+    (void)SetEnvironmentVariableW(L"BLOOD_UI_CLEARTYPE", L"0");
+}
 
 /// 1 when Windows apps use the dark theme, 0 for light or when the value is absent.
 uint32_t wh_desktop_system_prefers_dark(void) {
@@ -656,6 +703,8 @@ uint32_t wh_desktop_claim_instance(const uint8_t *app_id, uint64_t len) {
             if (show != NULL) {
                 (void)SetEvent(show);
                 (void)CloseHandle(show);
+                HWND running = FindWindowW(WH_HOST_WINDOW_CLASS, NULL);
+                if (running != NULL) (void)PostMessageW(running, WH_WM_SHOW_REQUESTED, 0u, 0u);
             }
             ReleaseSRWLockExclusive(&g_instance_lock);
             return 0u;

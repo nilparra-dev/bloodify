@@ -1,7 +1,7 @@
 /// Account jobs: session loading, PKCE sign-in callback and sign-out.
 namespace spotify
 
-priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.sys.Clock } {
+priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     match move job {
         .Catalog { ticket, job: cj } => {
             let result = run_catalog_job(mut ctx, ticket, cj.clone())
@@ -17,7 +17,7 @@ priv fn handle_job(mut ctx: WorkerCtx, move job: Job) needs { std.sys.Net, std.s
     }
 }
 
-priv fn run_session_job(mut ctx: WorkerCtx, ticket: u64, client_id: str) -> () needs { std.sys.Clock } {
+priv fn run_session_job(mut ctx: WorkerCtx, ticket: u64, client_id: str) -> () needs { std.sys.Clock, music.Wake } {
     let cid = client_id.trim().clone()
     std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.client_id = cid.clone() })
     let signing = std.sync.Shared.with_mutex<CoreState, bool>(ctx.state, |mut st: CoreState| -> bool {
@@ -175,7 +175,7 @@ priv fn sign_in_fail(mut ctx: WorkerCtx, ticket: u64, problem: music.Problem) ne
     }
 }
 
-priv fn start_sign_in(mut ctx: WorkerCtx, ticket: u64, client_id: str, verifier: str, state_token: str, challenge: str) needs { std.sys.Net, std.sys.Clock } {
+priv fn start_sign_in(mut ctx: WorkerCtx, ticket: u64, client_id: str, verifier: str, state_token: str, challenge: str) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     // Replace any older pending sign-in.
     let old_ticket = std.sync.Shared.with_mutex<CoreState, u64>(ctx.state, |mut st: CoreState| -> u64 {
         let old = match st.active_sign_in { .Some(t) => t, .None => 0u64 }
@@ -248,7 +248,7 @@ priv fn start_sign_in(mut ctx: WorkerCtx, ticket: u64, client_id: str, verifier:
     notify_account(ctx.state, ticket, .Ok(music.Session.SigningIn { url }))
 }
 
-priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, std.sys.Clock } {
+priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     let active_sign_in = std.sync.Shared.with_mutex<CoreState, u64>(ctx.state, |mut st: CoreState| -> u64 {
         let old = match st.active_sign_in { .Some(t) => t, .None => 0u64 }
         st.active_sign_in = .None
@@ -271,7 +271,7 @@ priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, s
 }
 
 /// Reads the browser request, answers with a small page and acts on the callback.
-priv fn handle_callback_connection(mut ctx: WorkerCtx, move conn: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
+priv fn handle_callback_connection(mut ctx: WorkerCtx, move conn: std.os.Fd) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     let _ = net_set_nonblocking(conn, true)
     let data = std.bytes.Bytes.new()
     let text = ""
@@ -357,7 +357,7 @@ priv fn handle_callback_connection(mut ctx: WorkerCtx, move conn: std.os.Fd) nee
     }
 }
 
-priv fn poll_sign_in(mut ctx: WorkerCtx) needs { std.sys.Net, std.sys.Clock } {
+priv fn poll_sign_in(mut ctx: WorkerCtx) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     if ctx.listener is .None { return }
     let ticket = ctx.listener_ticket
     if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) {
@@ -386,7 +386,7 @@ priv fn poll_sign_in(mut ctx: WorkerCtx) needs { std.sys.Net, std.sys.Clock } {
 }
 
 /// Refreshes the token pair from an authorization code, then reads `/me` for the session name.
-priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> StoredTokens needs { std.sys.Clock } fails { CallErr } {
+priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> StoredTokens needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let body = token_exchange_body(code, ctx.sign_in_redirect.clone(), ctx.sign_in_client_id.clone(), ctx.sign_in_verifier.clone())
     let request = token_request(body)
     let call = host_http(mut ctx, ticket, request)
@@ -437,7 +437,7 @@ priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> Sto
     tokens
 }
 
-priv fn get_me_with_token(mut ctx: WorkerCtx, ticket: u64, token: str) -> music.HttpResponse needs { std.sys.Clock } fails { CallErr } {
+priv fn get_me_with_token(mut ctx: WorkerCtx, ticket: u64, token: str) -> music.HttpResponse needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let url = api_base("/me")
     let request = json_request("GET", url, token, "")
     let call = host_http(mut ctx, ticket, request)
@@ -455,7 +455,7 @@ priv fn get_me_with_token(mut ctx: WorkerCtx, ticket: u64, token: str) -> music.
     fail CallErr.Problem(mapped)
 }
 
-priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std.sys.Net, std.sys.Clock } {
+priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std.sys.Net, std.sys.Clock, music.Wake } {
     close_listener(mut ctx)
     let result: Result<StoredTokens, CallErr> = try exchange_sign_in_code(mut ctx, ticket, code)
     match result {
@@ -491,7 +491,7 @@ priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std
 
 /// Worker entry: drains the job channel, polls an active callback listener, and exits when the
 /// layer drops and closes the job channel.
-pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) -> () needs { std.sys.Net, std.sys.Clock } {
+pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std.sync.Shared<std.sync.Mutex<CoreState>>)) -> () needs { std.sys.Net, std.sys.Clock, music.Wake } {
     let (jobs, host_sink, state) = args
     let ctx = WorkerCtx {
         state
@@ -516,6 +516,7 @@ pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std
                 .Ok(job) => {
                     let owned: Job = job.clone()
                     handle_job(mut ctx, move owned)
+                    music.Wake.notify()
                 }
                 .Err(.Timeout) => ()
                 .Err(.Closed) => break
@@ -527,6 +528,7 @@ pub fn worker_main(move args: (std.sync.Channel<Job>, std.sync.Sink<HostOp>, std
                 .Ok(job) => {
                     let owned: Job = job.clone()
                     handle_job(mut ctx, move owned)
+                    music.Wake.notify()
                 }
                 .Err(_) => break
             }
