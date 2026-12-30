@@ -114,7 +114,6 @@ priv struct ArtworkJob {
 }
 
 priv struct ArtworkShared {
-    disk: std.Map<str, u64>
     results: std.VecDeque<ArtworkResult>
     cancelled: Vec<u64>
     epoch: u64
@@ -222,19 +221,6 @@ priv fn artwork_scan(dir: str) -> Result<Vec<DiskEntry>, music.Problem> needs { 
             .NotFound => .Ok(out)
             _ => .Err(music.Problem.Unexpected { detail: "could not read the artwork cache folder" })
         }
-    }
-}
-
-priv fn artwork_refresh_index(shared: view std.sync.Shared<std.sync.Mutex<ArtworkShared>>, dir: str) needs { std.sys.Fs } {
-    match artwork_scan(dir) {
-        .Ok(entries) => {
-            let map = std.Map.new<str, u64>()
-            for i in 0..entries.len() {
-                map.insert(entries[i].name.clone(), entries[i].size)
-            }
-            std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| { sh.disk = map })
-        }
-        .Err(_) => ()
     }
 }
 
@@ -392,7 +378,6 @@ priv fn artwork_store_disk(
         }
         .Err(_) => ()
     }
-    artwork_refresh_index(shared, dir)
 }
 
 priv fn artwork_fetch_and_decode(
@@ -507,10 +492,6 @@ priv fn artwork_run_job(
             }
             if !valid {
                 let _ = remove_if_present(path)
-                let filename = artwork_filename(key)
-                std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| {
-                    let _ = sh.disk.remove(filename)
-                })
                 if !artwork_is_cancelled(shared, cancel_id) {
                     artwork_push_result(shared, ArtworkResult.Corrupt { job_id })
                 }
@@ -526,12 +507,7 @@ priv fn artwork_run_job(
             let outcome: Result<music.ArtworkCacheInfo, music.Problem> = match artwork_scan(dir) {
                 .Ok(entries) => {
                     let bytes: u64 = 0u64
-                    let map = std.Map.new<str, u64>()
-                    for i in 0..entries.len() {
-                        bytes += entries[i].size
-                        map.insert(entries[i].name.clone(), entries[i].size)
-                    }
-                    std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| { sh.disk = map })
+                    for i in 0..entries.len() { bytes += entries[i].size }
                     let limit = artwork_disk_limit(settings_file, limits)
                     let info = music.ArtworkCacheInfo { bytes_on_disk: bytes, entries: entries.len(), limit_bytes: limit }
                     .Ok(info)
@@ -545,10 +521,7 @@ priv fn artwork_run_job(
         .Clear { request } => {
             let outcome = artwork_clear_dir(dir)
             if outcome is .Ok(()) {
-                std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| {
-                    sh.disk = std.Map.new<str, u64>()
-                    sh.epoch += 1u64
-                })
+                std.sync.Shared.with_mutex(shared, |mut sh: ArtworkShared| { sh.epoch += 1u64 })
             }
             if !artwork_is_cancelled(shared, cancel_id) {
                 artwork_push_result(shared, ArtworkResult.Cleared { request, outcome })
@@ -627,12 +600,10 @@ priv fn artwork_engine_start(limits: ArtworkLimits) -> ArtworkEngine
     let settings_file = std.path.join(root, music.product.SETTINGS_FILE)
     let _ = std.sys.Fs.make_dir_all(dir) ?? ()
     let shared: std.sync.Shared<std.sync.Mutex<ArtworkShared>> = std.sync.Shared.new_mutex<ArtworkShared>(ArtworkShared {
-        disk: std.Map.new<str, u64>()
         results: std.VecDeque.new<ArtworkResult>()
         cancelled: Vec.new<u64>()
         epoch: 0u64
     })
-    artwork_refresh_index(shared, dir)
     let jobs: std.sync.Channel<ArtworkJob> = std.sync.Channel.new<ArtworkJob>(ARTWORK_QUEUE_LIMIT)
     let sink: std.sync.Sink<ArtworkJob> = jobs.sink()
     let arg = ArtworkWorkerArg {
@@ -778,7 +749,7 @@ priv fn artwork_req_remove_at(mut reqs: Vec<music.RequestId>, idx: u64) {
 }
 
 priv fn ArtworkEngine.get(w: ArtworkEngine, owner: music.OwnerId, url: str, want_px: u64) -> music.RequestId
-    needs { music.Http, std.sys.Clock } {
+    needs { music.Http, std.sys.Clock, std.sys.Fs } {
     let request = music.new_request(owner)
     let scale = w.ui.with(|mut ui: ArtworkUi| -> f32 { ui.display_scale })
     let want = std.num.clamp<u64>(music.artwork_pixels(want_px, scale), 1u64, ARTWORK_MAX_WANT_PX)
@@ -839,9 +810,8 @@ priv fn ArtworkEngine.get(w: ArtworkEngine, owner: music.OwnerId, url: str, want
     if existing || rejected { return request }
     let filename = artwork_filename(key)
     let path = std.path.join(w.artwork_dir, filename)
-    let has_disk = std.sync.Shared.with_mutex(w.shared, |mut sh: ArtworkShared| -> bool {
-        sh.disk.contains(filename)
-    })
+    // One look at the file, so a start never reads the folder, which can hold thousands of covers.
+    let has_disk = std.sys.Fs.exists(path) ?? false
     let epoch = std.sync.Shared.with_mutex(w.shared, |mut sh: ArtworkShared| -> u64 { sh.epoch })
     let job_id = request.raw
     let now_ns = std.sys.Clock.wall().ns
