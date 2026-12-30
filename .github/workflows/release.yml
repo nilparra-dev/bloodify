@@ -32,16 +32,6 @@ jobs:
         shell: powershell
         run: .\scripts\build.ps1
 
-      # Installer interface: run from the repository root with no required arguments
-      # (`powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1`).
-      # It reads the app version from the manifests, exits 0, and leaves one installer executable
-      # under build\installer\ (prefer build\installer\Bloodify-Setup-<version>.exe). This workflow
-      # signs that executable when certificate secrets exist, then copies it to
-      # dist\Bloodify-Setup-<version>.exe and puts that asset name in update.json.
-      - name: Build installer
-        shell: powershell
-        run: .\installer\build-installer.ps1
-
       - name: Read version
         id: meta
         shell: pwsh
@@ -61,36 +51,35 @@ jobs:
           }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      # Optional Authenticode signing. Set WINDOWS_CODESIGN_PFX_BASE64 (base64 of a .pfx) and
-      # WINDOWS_CODESIGN_PFX_PASSWORD as repository secrets to enable it; without them the
-      # installer is published unsigned and Windows SmartScreen may warn users.
-      - name: Sign installer
+      # Installer interface: run from the repository root with no required arguments
+      # (`powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1`).
+      # The script reads product.blood, builds build\Bloodify.exe when missing, signs the app,
+      # installer and uninstaller when BLOODIFY_SIGN_CERT_PFX / BLOODIFY_SIGN_CERT_PASSWORD are
+      # set, and writes build\installer\Bloodify-<version>-setup.exe. The manifest step below
+      # copies that file to dist\Bloodify-Setup-<version>.exe and uses the same asset name in
+      # update.json. The code-signing secrets are optional; without them the installer is
+      # published unsigned and Windows SmartScreen may warn users.
+      - name: Build installer
         shell: pwsh
         env:
           WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
           WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
-            Write-Host 'Code-signing certificate secret is not set; skipping installer signing.'
-            exit 0
-          }
-          $version = '${{ steps.meta.outputs.version }}'
-          $exes = @(Get-ChildItem -LiteralPath build\installer -Filter *.exe -File)
-          if ($exes.Count -eq 0) { throw 'no installer executable under build\installer' }
-          $target = $exes | Where-Object { $_.Name -like "Bloodify-Setup-$version*.exe" } | Select-Object -First 1
-          if (-not $target) {
-            if ($exes.Count -ne 1) { throw 'expected one installer executable under build\installer' }
-            $target = $exes[0]
-          }
           $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
+            if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_PASSWORD)) {
+              throw 'WINDOWS_CODESIGN_PFX_PASSWORD is required when WINDOWS_CODESIGN_PFX_BASE64 is set'
+            }
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+            $env:BLOODIFY_SIGN_CERT_PFX = $pfx
+            $env:BLOODIFY_SIGN_CERT_PASSWORD = $env:WINDOWS_CODESIGN_PFX_PASSWORD
+          } else {
+            Write-Host 'Code-signing certificate secret is not set; building an unsigned installer.'
+          }
           try {
-            $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-            if (-not $signtool) { throw 'signtool.exe was not found in the Windows SDK' }
-            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CODESIGN_PFX_PASSWORD /tr 'http://timestamp.digicert.com' /td SHA256 $target.FullName
-            if ($LASTEXITCODE -ne 0) { throw 'signtool failed to sign the installer' }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
+            if ($LASTEXITCODE -ne 0) { throw "installer build failed with exit code $LASTEXITCODE" }
           } finally {
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
@@ -105,19 +94,24 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:UPDATE_SIGNING_KEY_PEM)) {
             throw 'UPDATE_SIGNING_KEY_PEM secret is missing; a release needs the update signing key'
           }
+          $expected = "Bloodify-$version-setup.exe"
           $exes = @(Get-ChildItem -LiteralPath build\installer -Filter *.exe -File)
           if ($exes.Count -eq 0) { throw 'no installer executable under build\installer' }
-          $source = $exes | Where-Object { $_.Name -like "Bloodify-Setup-$version*.exe" } | Select-Object -First 1
+          $source = $exes | Where-Object { $_.Name -eq $expected } | Select-Object -First 1
           if (-not $source) {
-            if ($exes.Count -ne 1) { throw 'expected one installer executable under build\installer' }
+            $source = $exes | Where-Object { $_.Name -like "Bloodify-$version-*.exe" } | Select-Object -First 1
+          }
+          if (-not $source) {
+            if ($exes.Count -ne 1) { throw "expected build\installer\$expected" }
             $source = $exes[0]
           }
           New-Item -ItemType Directory -Force dist | Out-Null
-          $installer = Join-Path (Resolve-Path dist).Path "Bloodify-Setup-$version.exe"
+          $assetName = "Bloodify-Setup-$version.exe"
+          $installer = Join-Path (Resolve-Path dist).Path $assetName
           Copy-Item -LiteralPath $source.FullName -Destination $installer -Force
           $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item -LiteralPath $installer).Length
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/Bloodify-Setup-$version.exe"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/$assetName"
           $manifest = [ordered]@{
             version = $version
             installer_url = $url
