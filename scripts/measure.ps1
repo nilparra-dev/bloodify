@@ -3,6 +3,8 @@
 # included. It closes and reopens the program, so only the owner runs it or allows it.
 #   scripts\measure.ps1 -App Bloodify
 #   scripts\measure.ps1 -App Spotify
+# -Play measures with music instead, and times play and pause until the speakers follow. It resumes
+# whatever the program played last, so other sound on the PC spoils it.
 
 param(
     [ValidateSet("Bloodify", "Spotify")][string]$App = "Bloodify",
@@ -11,6 +13,7 @@ param(
     [int]$Starts = 5,
     [int]$SettleSeconds = 12,
     [int]$SampleSeconds = 10,
+    [switch]$Play,
     [string]$Label = ""
 )
 
@@ -34,6 +37,29 @@ public static class PerfWin {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+    // Sends the play or pause command of a media keyboard to one window.
+    public static void MediaCommand(IntPtr h, int command) {
+        IntPtr r; SendMessageTimeoutW(h, 0x0319, h, (IntPtr)(command << 16), 2, 2000, out r);
+    }
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevices { int Skip(); int GetDefaultAudioEndpoint(int flow, int role, out IDevice device); }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevice { int Activate(ref Guid id, int context, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object found); }
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMeter { int GetPeakValue(out float peak); }
+    static IMeter meter;
+    // Loudest sample the default speakers are playing now, from 0 to 1.
+    public static float Peak() {
+        if (meter == null) {
+            IDevice device; object found; Guid id = typeof(IMeter).GUID;
+            ((IDevices)new DeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out device);
+            device.Activate(ref id, 23, IntPtr.Zero, out found);
+            meter = (IMeter)found;
+        }
+        float peak; meter.GetPeakValue(out peak); return peak;
+    }
     // The first visible window of a process that is large enough to be its main one.
     public static IntPtr MainWindow(uint pid) {
         IntPtr found = IntPtr.Zero;
@@ -119,6 +145,52 @@ function Measure-State([string]$state, [int]$rootId) {
     }
 }
 
+function Send-Playback([string]$command) {
+    if ($App -eq "Spotify") {
+        [PerfWin]::MediaCommand($run.Window, $(if ($command -eq "play") { 46 } else { 47 }))
+    } else {
+        Start-Process $Exe -ArgumentList "--command=play_pause" -WindowStyle Hidden
+    }
+}
+
+# Milliseconds until the speakers sound, or stay silent for 300 ms. -1 when they never do.
+function Wait-Sound([bool]$sounding, [Diagnostics.Stopwatch]$clock) {
+    $quietSince = -1
+    while ($clock.ElapsedMilliseconds -lt 15000) {
+        $loud = [PerfWin]::Peak() -gt 0.0005
+        $now = $clock.ElapsedMilliseconds
+        if ($sounding -and $loud) { return $now }
+        if ($loud) { $quietSince = -1 } elseif ($quietSince -lt 0) { $quietSince = $now }
+        if (-not $sounding -and $quietSince -ge 0 -and $now - $quietSince -ge 300) { return $quietSince }
+        [Threading.Thread]::Sleep(4)
+    }
+    -1
+}
+
+function Measure-Playback {
+    if ([PerfWin]::Peak() -gt 0.0005) { throw "something else is making sound; stop it first" }
+    $first = [Diagnostics.Stopwatch]::StartNew()
+    Send-Playback "play"
+    $firstMs = Wait-Sound $true $first
+    if ($firstMs -lt 0) { throw "$App did not make a sound within 15 seconds" }
+    Start-Sleep -Seconds 5
+    $rows = @(Measure-State "open, playing" $run.Process.Id)
+    [void][PerfWin]::ShowWindow($run.Window, 6)
+    Start-Sleep -Seconds 2
+    $rows += Measure-State "minimised, playing" $run.Process.Id
+    $pauses = @(); $plays = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $clock = [Diagnostics.Stopwatch]::StartNew(); Send-Playback "pause"; $pauses += Wait-Sound $false $clock
+        Start-Sleep -Milliseconds 700
+        $clock = [Diagnostics.Stopwatch]::StartNew(); Send-Playback "play"; $plays += Wait-Sound $true $clock
+        Start-Sleep -Milliseconds 700
+    }
+    Send-Playback "pause"
+    Start-Sleep -Milliseconds 800
+    "{0}: first sound {1} ms after play; then pause {2} ms, play {3} ms" -f $Label, $firstMs, ($pauses -join "/"), ($plays -join "/")
+    $rows | Format-Table -AutoSize | Out-String -Width 200
+}
+
 $times = @()
 $run = $null
 for ($i = 0; $i -lt $Starts; $i++) {
@@ -128,6 +200,10 @@ for ($i = 0; $i -lt $Starts; $i++) {
     if ($i -lt $Starts - 1) { Start-Sleep -Milliseconds 1500 }
 }
 Start-Sleep -Seconds $SettleSeconds
+if ($Play) {
+    try { Measure-Playback } finally { Stop-App }
+    return
+}
 $cpuStart = (Get-Snapshot (Get-Tree $run.Process.Id)).Cpu
 $rows = @(Measure-State "open, idle" $run.Process.Id)
 [void][PerfWin]::ShowWindow($run.Window, 6)
