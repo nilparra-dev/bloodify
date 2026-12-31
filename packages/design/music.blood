@@ -2,8 +2,6 @@
 /// item, seek bar, volume slider and playing indicator.
 namespace design
 
-// --- Text fitting ---
-
 /// Returned by [[fit_bytes]] when the text cannot fit at all and should draw nothing.
 pub const FIT_NONE: u64 = std.u64.MAX
 
@@ -50,8 +48,6 @@ pub fn fitted_text_box<Msg>(mut v: ui.View<Msg>, key: str, text: str, font: ui.F
         })
     }
 }
-
-// --- Artwork ---
 
 /// What [[artwork]] draws. `label` names the image for screen readers; empty makes it
 /// decorative. A missing image draws a neutral placeholder in the palette's raised colour.
@@ -137,8 +133,6 @@ pub fn logo<Msg>(mut v: ui.View<Msg>, key: str, size: f32, image: Option<ui.Imag
     }
 }
 
-// --- Playing indicator ---
-
 /// Equalizer bars shown beside the playing song. Filled with the active ink (usually
 /// `accent_text`) when playing and drawn shorter when paused; colour is never the only signal,
 /// because the row also shows this icon.
@@ -164,8 +158,6 @@ pub fn playing_indicator<Msg>(mut v: ui.View<Msg>, key: str, playing: bool, colo
     })
     if label.len() > 0u64 { v.describe_image(label) } else { v.decorative() }
 }
-
-// --- Song row ---
 
 /// One row of a song list. Height is 48 with artwork and 36 without. A playing song shows the
 /// playing indicator (in the index column, or at the end of the row when there is none) and its
@@ -317,8 +309,6 @@ priv fn paint_song_row<Msg>(mut v: ui.View<Msg>, spec: SongRowSpec, over: bool, 
     }
 }
 
-// --- Collection header ---
-
 /// Header of a playlist, album or liked-songs page.
 pub struct CollectionHeaderSpec {
     pub title: view str
@@ -444,8 +434,6 @@ pub fn cover_card<Msg>(mut v: ui.View<Msg>, key: str, spec: CoverCardSpec, pal: 
     })
 }
 
-// --- Sidebar item ---
-
 /// One row of the sidebar navigation: 36 points high, optional icon, selected
 /// state and a click message.
 pub struct SidebarItemSpec {
@@ -496,8 +484,6 @@ pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, key: str, spec: SidebarItemSpec, p
         v.text("label", spec.label, label_st)
     })
 }
-
-// --- Seek bar ---
 
 /// Messages a seek bar emits. `Preview` fires while the pointer is down or dragging so the
 /// screen can draw the thumb at the pointer; `Commit` fires once on release or keyboard step
@@ -585,8 +571,6 @@ pub fn seek_bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: SeekSpec, 
         paint_slider_track(mut v, "visual", ratio, SliderLook { width, track_h: SEEK_TRACK_H, thumb: SEEK_THUMB, fill, grip, over }, pal)
     })
 }
-
-// --- Volume slider ---
 
 /// Volume slider value (0..1), width and enabled state.
 @derive(Copy)

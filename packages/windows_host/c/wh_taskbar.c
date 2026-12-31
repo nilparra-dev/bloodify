@@ -35,9 +35,7 @@ static HICON g_glyphs[GLYPH_COUNT];
 static uint32_t g_flags = 0u;
 static wchar_t g_texts[WH_THUMB_COUNT + 1u][WH_TIP_MAX + 1u];
 
-// ---------------------------------------------------------------------------
 // Button pictures, drawn on the 24-unit grid of the app's own icons
-// ---------------------------------------------------------------------------
 
 static bool in_rect(float x, float y, float l, float t, float r, float b) {
     return x >= l && x <= r && y >= t && y <= b;
@@ -128,9 +126,7 @@ static void ensure_glyphs(HWND hwnd) {
     for (int i = 0; i < GLYPH_COUNT; i++) g_glyphs[i] = draw_glyph(i, side, ink);
 }
 
-// ---------------------------------------------------------------------------
 // Buttons
-// ---------------------------------------------------------------------------
 
 static ITaskbarList3 *taskbar(void) {
     if (g_bar != NULL || g_bar_failed) return g_bar;
@@ -215,9 +211,7 @@ bool wh_taskbar_message(HWND hwnd, UINT msg, WPARAM wp) {
     return false;
 }
 
-// ---------------------------------------------------------------------------
 // Right-click tasks
-// ---------------------------------------------------------------------------
 
 static IShellLinkW *make_task(const wchar_t *exe, const wchar_t *id, const wchar_t *title) {
     IShellLinkW *link = NULL;
@@ -286,9 +280,7 @@ uint32_t wh_taskbar_set_tasks(const uint8_t *tasks, uint64_t tasks_len) {
     return ok ? 1u : 0u;
 }
 
-// ---------------------------------------------------------------------------
 // Commands from another launch
-// ---------------------------------------------------------------------------
 
 /// Queues a playback command another launch sent. Any program can send one, so only the four
 /// playback commands are taken.

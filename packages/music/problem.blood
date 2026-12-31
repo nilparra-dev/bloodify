@@ -8,6 +8,9 @@ pub enum Problem {
     Offline { detail: str = "" }
     /// HTTP 429. Wait `retry_after_ms` before trying again; background work pauses first.
     RateLimited { retry_after_ms: u64 = 0 }
+    /// HTTP 429 with `reason: QUOTA_EXCEEDED`: the Personal app's request budget is used up.
+    /// It waits as long as `retry_after_ms`, usually hours, and nothing should retry before then.
+    QuotaExhausted { retry_after_ms: u64 = 0 }
     /// HTTP 403 from a Personal app: this account is not on the app's allow list (up to six
     /// people per registration).
     NotAllowed { detail: str = "" }

@@ -251,8 +251,6 @@ pub fn State.new() -> State {
     }
 }
 
-// --- Drawing ---
-
 /// Draws the player bar across the bottom of the window. Its shortcuts are registered here
 /// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
@@ -469,8 +467,6 @@ priv fn setup_message(setup: music.PlayerSetup) -> str {
         .Failed { problem } => desktop.text.problem_line(problem)
     }
 }
-
-// --- Handling messages ---
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {

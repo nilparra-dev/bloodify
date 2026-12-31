@@ -140,8 +140,6 @@ pub fn State.new() -> State {
     }
 }
 
-// --- Messages ---
-
 /// Where focus should land for the current step, or `.None` when the step has no control yet.
 priv fn focus_key(state: State) -> Option<ui.Id> {
     let setup_id = ui.key("root").child("window").child("stage").child("main").child("content_margin")
@@ -393,8 +391,6 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     desktop.shell.Outcome.requested(requests)
 }
 
-// --- State transitions ---
-
 priv fn reset_state(mut state: State) {
     state.phase = .Loading
     state.step = .Intro
@@ -446,8 +442,6 @@ priv fn ensure_install(mut state: State, owner: music.OwnerId) -> u64 needs { mu
     }
     0u64
 }
-
-// --- Receiving answers ---
 
 priv fn receive_answer(mut state: State, move answer: desktop.shell.ServiceAnswer, owner: music.OwnerId, mut cmds: ui.Cmds<desktop.Msg>) -> u64
     needs { music.Account, music.Player, music.Settings, music.Desktop } {
@@ -778,8 +772,6 @@ priv fn complete_setup(mut state: State, owner: music.OwnerId) -> u64
     save_prefs(mut state, owner)
 }
 
-// --- Account actions ---
-
 /// Keeps what was typed. Sign-in opens the browser, so only the button or Enter starts it.
 priv fn on_client_changed(mut state: State, move text: str) {
     if !state.active || !(state.step is .Account) || is_signing_in(state) { return }
@@ -832,8 +824,6 @@ priv fn start_sign_in(mut state: State, owner: music.OwnerId, id: str) -> u64
     saved + 1u64
 }
 
-// --- Player actions ---
-
 priv fn on_submit_key(mut state: State, owner: music.OwnerId) -> u64 needs { music.Player } {
     if !state.active || !(state.step is .Player) { return 0u64 }
     // Soloist saves any key and only rejects a wrong one when it starts, so a failed start takes
@@ -872,8 +862,6 @@ priv fn on_install_player(mut state: State, owner: music.OwnerId) -> u64 needs {
     let _ = music.Player.install(owner)
     1u64
 }
-
-// --- Drawing ---
 
 /// Draws the page inside the content panel.
 pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
@@ -1045,8 +1033,6 @@ priv fn draw_progress_bar(mut v: ui.View<desktop.Msg>, key: str, frac: f32, pal:
     })
 }
 
-// --- Intro ---
-
 priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "intro_card", pal, |mut v| {
         design.logo(mut v, "logo", design.LOGO_SM, logo, pal)
@@ -1063,8 +1049,6 @@ priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View
         })
     })
 }
-
-// --- Account ---
 
 priv fn draw_account(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     if is_signing_in(state) {
@@ -1178,6 +1162,7 @@ priv fn account_problem_text(problem: music.Problem, path: AccountPath) -> str {
         }
         .Offline { .. } => desktop.text.setup_account_error_offline()
         .RateLimited { .. } => desktop.text.setup_account_error_rate_limited()
+        .QuotaExhausted { .. } => desktop.text.setup_account_error_rate_limited()
         .SessionExpired => desktop.text.setup_account_expired()
         .NotFound { .. } => if path is .SharedClientId {
             desktop.text.setup_account_error_bad_client_shared()
@@ -1210,8 +1195,6 @@ priv fn draw_account_notice(state: State, pal: design.Palette, mut v: ui.View<de
     }
     draw_banner(mut v, "notice", text, pal)
 }
-
-// --- Player ---
 
 priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     match state.player {
@@ -1339,7 +1322,7 @@ priv fn draw_start_failed(state: State, problem: music.Problem, pal: design.Pale
 priv fn draw_problem_detail(problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let detail = match problem {
         .Offline { detail } | .NotAllowed { detail } | .NotFound { detail } | .Unexpected { detail } => detail.clone()
-        .RateLimited { .. } | .SessionExpired => ""
+        .RateLimited { .. } | .QuotaExhausted { .. } | .SessionExpired => ""
     }
     if detail.len() > 0u64 {
         draw_small(mut v, "detail", desktop.text.setup_player_failed_detail(detail), pal)
@@ -1356,8 +1339,6 @@ priv fn draw_player_notice(state: State, pal: design.Palette, mut v: ui.View<des
         .None => {}
     }
 }
-
-// --- Pairing ---
 
 priv fn draw_pairing(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     match state.player {
@@ -1420,8 +1401,6 @@ priv fn draw_step_icon(mut v: ui.View<desktop.Msg>, key: str, text: str, icon: d
         })
     })
 }
-
-// --- Done ---
 
 priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "done_card", pal, |mut v| {

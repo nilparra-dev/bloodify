@@ -1,5 +1,5 @@
-/// Live `music.LibraryCache`: the last known library snapshot, versioned, stamped and bounded.
-/// Liked songs are not part of `CachedLibrary` and never written. A snapshot older than
+/// Live `music.LibraryCache`: the last known library and Home snapshot, versioned, stamped and
+/// bounded. Liked songs are not part of `CachedLibrary` and never written. A snapshot older than
 /// `LIBRARY_CACHE_MAX_AGE_MS` keeps only the recent lists and the last song. One of an unknown
 /// version, or damaged, is discarded and reads back as `.None`.
 namespace storage
@@ -93,7 +93,7 @@ priv struct StoredRecentList {
 
 /// Addresses are kept as text; one that no longer parses drops its entry.
 @derive(std.Json)
-priv struct StoredLastPlayed {
+priv struct StoredTrack {
     uri: str
     name: str
     artist_names: str
@@ -102,8 +102,25 @@ priv struct StoredLastPlayed {
     album_uri: str
     artwork: StoredArtwork
     duration_ms: u64
+    playable: bool = true
+    explicit: bool = false
+    disc_number: u64 = 1
+    track_number: u64 = 0
+    added_on: str = ""
+}
+
+@derive(std.Json)
+priv struct StoredLastPlayed {
+    track: StoredTrack
     context: str
     position_ms: u64
+}
+
+@derive(std.Json)
+priv struct StoredRecentPlay {
+    track: StoredTrack
+    from_kind: str
+    from_uri: str = ""
 }
 
 @derive(std.Json)
@@ -124,6 +141,15 @@ priv struct StoredLibrary {
     recent_lists: Vec<StoredRecentList> = []
     last_played: Option<StoredLastPlayed> = .None
     song_releases: Vec<StoredSongRelease> = []
+    recent_plays: Vec<StoredRecentPlay> = []
+    top_tracks: Vec<StoredTrack> = []
+    top_artists: Vec<StoredArtist> = []
+    recent_at_ms: u64 = 0
+    top_tracks_at_ms: u64 = 0
+    top_artists_at_ms: u64 = 0
+    playlists_at_ms: u64 = 0
+    saved_albums_at_ms: u64 = 0
+    followed_artists_at_ms: u64 = 0
 }
 
 priv fn uri_kind_to_stored(k: music.UriKind) -> StoredUriKind {
@@ -281,11 +307,10 @@ priv fn uri_text(uri: Option<music.Uri>) -> str {
     match uri { .Some(u) => u.text(), .None => "" }
 }
 
-priv fn last_to_stored(last: music.LastPlayed) -> StoredLastPlayed {
-    let track = last.track
+priv fn track_to_stored(track: music.Track) -> StoredTrack {
     let artist_uris: Vec<str> = []
     for uri in track.artist_uris { artist_uris.push(uri.text()) }
-    StoredLastPlayed {
+    StoredTrack {
         uri: track.uri.text()
         name: track.name.clone()
         artist_names: track.artist_names.clone()
@@ -294,30 +319,80 @@ priv fn last_to_stored(last: music.LastPlayed) -> StoredLastPlayed {
         album_uri: uri_text(track.album_uri)
         artwork: artwork_to_stored(track.artwork)
         duration_ms: track.duration_ms
+        playable: track.playable
+        explicit: track.explicit
+        disc_number: track.disc_number
+        track_number: track.track_number
+        added_on: track.added_on.clone()
+    }
+}
+
+priv fn stored_to_track(s: StoredTrack) -> Option<music.Track> {
+    let .Some(uri) = music.Uri.parse(s.uri) else { return .None }
+    if uri.kind() != .Track { return .None }
+    let artist_uris: Vec<music.Uri> = []
+    for text in s.artist_uris { if music.Uri.parse(text) is .Some(u) { artist_uris.push(u) } }
+    .Some(music.Track {
+        uri
+        name: s.name.clone()
+        artist_names: s.artist_names.clone()
+        artist_uris
+        album_name: s.album_name.clone()
+        album_uri: music.Uri.parse(s.album_uri)
+        artwork: stored_to_artwork(s.artwork)
+        duration_ms: s.duration_ms
+        playable: s.playable
+        explicit: s.explicit
+        disc_number: s.disc_number
+        track_number: s.track_number
+        added_on: s.added_on.clone()
+    })
+}
+
+priv fn last_to_stored(last: music.LastPlayed) -> StoredLastPlayed {
+    StoredLastPlayed {
+        track: track_to_stored(last.track)
         context: uri_text(last.context)
         position_ms: last.position_ms
     }
 }
 
 priv fn stored_to_last(s: StoredLastPlayed) -> Option<music.LastPlayed> {
-    let .Some(uri) = music.Uri.parse(s.uri) else { return .None }
-    if uri.kind() != .Track { return .None }
-    let artist_uris: Vec<music.Uri> = []
-    for text in s.artist_uris { if music.Uri.parse(text) is .Some(u) { artist_uris.push(u) } }
+    let .Some(track) = stored_to_track(s.track) else { return .None }
     .Some(music.LastPlayed {
-        track: music.Track {
-            uri
-            name: s.name.clone()
-            artist_names: s.artist_names.clone()
-            artist_uris
-            album_name: s.album_name.clone()
-            album_uri: music.Uri.parse(s.album_uri)
-            artwork: stored_to_artwork(s.artwork)
-            duration_ms: s.duration_ms
-        }
+        track
         context: music.Uri.parse(s.context)
         position_ms: s.position_ms
     })
+}
+
+priv fn played_from_to_stored(f: music.PlayedFrom) -> (str, str) {
+    match f {
+        .Context(uri) => ("context", uri.text())
+        .LikedSongs => ("liked", "")
+        .Unknown => ("unknown", "")
+    }
+}
+
+priv fn stored_to_played_from(kind: str, uri: str) -> music.PlayedFrom {
+    if kind == "liked" { return .LikedSongs }
+    if kind == "context" {
+        match music.Uri.parse(uri) {
+            .Some(found) => return .Context(found)
+            .None => ()
+        }
+    }
+    .Unknown
+}
+
+priv fn recent_to_stored(p: music.RecentPlay) -> StoredRecentPlay {
+    let (from_kind, from_uri) = played_from_to_stored(p.from)
+    StoredRecentPlay { track: track_to_stored(p.track), from_kind, from_uri }
+}
+
+priv fn stored_to_recent(p: StoredRecentPlay) -> Option<music.RecentPlay> {
+    let .Some(track) = stored_to_track(p.track) else { return .None }
+    .Some(music.RecentPlay { track, from: stored_to_played_from(p.from_kind, p.from_uri) })
 }
 
 /// Builds the on-disk snapshot from a library, stamping the format version and save time.
@@ -342,6 +417,12 @@ priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> Store
     for list in library.recent_lists {
         recent_lists.push(StoredRecentList { uri: uri_text(list.uri), name: list.name.clone(), artwork: artwork_to_stored(list.artwork) })
     }
+    let recent_plays: Vec<StoredRecentPlay> = []
+    for play in library.recent_plays { recent_plays.push(recent_to_stored(play)) }
+    let top_tracks: Vec<StoredTrack> = []
+    for track in library.top_tracks { top_tracks.push(track_to_stored(track)) }
+    let top_artists: Vec<StoredArtist> = []
+    for artist in library.top_artists { top_artists.push(artist_to_stored(artist)) }
     StoredLibrary {
         version: music.CACHE_VERSION
         saved_at_ms
@@ -351,6 +432,15 @@ priv fn library_to_file(library: music.CachedLibrary, saved_at_ms: u64) -> Store
         recent_lists
         last_played: match library.last_played { .Some(last) => .Some(last_to_stored(last)), .None => .None }
         song_releases
+        recent_plays
+        top_tracks
+        top_artists
+        recent_at_ms: library.recent_at_ms
+        top_tracks_at_ms: library.top_tracks_at_ms
+        top_artists_at_ms: library.top_artists_at_ms
+        playlists_at_ms: library.playlists_at_ms
+        saved_albums_at_ms: library.saved_albums_at_ms
+        followed_artists_at_ms: library.followed_artists_at_ms
     }
 }
 
@@ -382,6 +472,21 @@ priv fn file_to_library(file: StoredLibrary) -> Option<music.CachedLibrary> {
         let .Some(video) = music.Uri.parse(each.video) else { continue }
         song_releases.push(music.SongRelease { video, album_name: each.album_name.clone(), album_uri: music.Uri.parse(each.album_uri), artwork: stored_to_artwork(each.artwork) })
     }
+    let recent_plays: Vec<music.RecentPlay> = []
+    for play in file.recent_plays {
+        let .Some(item) = stored_to_recent(play) else { continue }
+        recent_plays.push(item)
+    }
+    let top_tracks: Vec<music.Track> = []
+    for track in file.top_tracks {
+        let .Some(item) = stored_to_track(track) else { continue }
+        top_tracks.push(item)
+    }
+    let top_artists: Vec<music.Artist> = []
+    for artist in file.top_artists {
+        let .Some(item) = stored_to_artist(artist) else { continue }
+        top_artists.push(item)
+    }
     .Some(music.CachedLibrary {
         playlists
         saved_albums
@@ -389,6 +494,15 @@ priv fn file_to_library(file: StoredLibrary) -> Option<music.CachedLibrary> {
         recent_lists
         last_played: match file.last_played { .Some(last) => stored_to_last(last), .None => .None }
         song_releases
+        recent_plays
+        top_tracks
+        top_artists
+        recent_at_ms: file.recent_at_ms
+        top_tracks_at_ms: file.top_tracks_at_ms
+        top_artists_at_ms: file.top_artists_at_ms
+        playlists_at_ms: file.playlists_at_ms
+        saved_albums_at_ms: file.saved_albums_at_ms
+        followed_artists_at_ms: file.followed_artists_at_ms
         saved_at_ms: file.saved_at_ms
         version: file.version
     })

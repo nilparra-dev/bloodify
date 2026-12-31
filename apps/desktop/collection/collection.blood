@@ -41,8 +41,9 @@ const DAY_COL_W: f32 = 92.0
 /// Rows of the list before the first song: the header.
 const LEAD_ROWS: u64 = 1
 
-/// URIs checked for liked state per `Catalog.library_contains` call.
-pub const SAVE_BATCH: u64 = 50
+/// URIs checked for liked state per `Catalog.library_contains` call. Spotify accepts 40 per
+/// request, so this fills one request without splitting a batch in two.
+pub const SAVE_BATCH: u64 = 40
 
 /// Most saved/unsaved flags remembered for one page visit.
 pub const MAX_SAVED_KNOWN: u64 = 4096
@@ -218,8 +219,6 @@ pub struct State {
     pub menu_ix: u64
     /// Whether each song checked so far is in Liked Songs, by address.
     saved: std.Map<str, bool>
-    /// Every song before this one is in `saved`, so the next check starts here.
-    saved_from: u64
     pub save_pending: Vec<SavePending>
     pub rename_open: bool
     pub rename_text: str
@@ -336,7 +335,6 @@ pub fn State.new() -> State {
         menu_open: false
         menu_ix: 0u64
         saved: std.Map.new<str, bool>()
-        saved_from: 0u64
         save_pending: []
         rename_open: false
         rename_text: ""
@@ -1054,7 +1052,8 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             note_shown(mut state)
             let n1 = ensure_visible_art(mut state, ctx)
             let n2 = load_more(mut state, ctx)
-            desktop.shell.Outcome.requested(n1 + n2)
+            let n3 = refresh_saved(mut state, ctx)
+            desktop.shell.Outcome.requested(n1 + n2 + n3)
         }
         .RowClick { ix, ctrl, shift, double } => {
             if ix >= state.total { return desktop.shell.Outcome.none() }
@@ -1255,7 +1254,6 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.menu_open = false
     state.menu_ix = 0u64
     state.saved.clear()
-    state.saved_from = 0u64
     state.save_pending.clear()
     state.rename_open = false
     state.rename_text = ""
@@ -1723,7 +1721,7 @@ priv fn rearrange(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music
     state.selected.clear()
     state.sel_anchor = .None
     rebuild_list(mut state, false)
-    ensure_visible_art(mut state, ctx) + load_more(mut state, ctx)
+    ensure_visible_art(mut state, ctx) + load_more(mut state, ctx) + refresh_saved(mut state, ctx)
 }
 
 /// Fills `order` from the loaded songs.
@@ -2013,23 +2011,21 @@ priv fn set_saved(mut state: State, uri: music.Uri, value: bool) {
     if state.saved.len() < MAX_SAVED_KNOWN || is_known(state, uri) { state.saved.insert(uri.text(), value) }
 }
 
-/// Rows from `at` changed place, so the next saved check starts no later than there.
-priv fn recheck_from(mut state: State, at: u64) {
-    if at < state.saved_from { state.saved_from = at }
-}
-
+/// Checks the liked state of the rows currently on screen, at most one request per call.
 priv fn refresh_saved(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
     if state.contains_req is .Some(_) { return 0u64 }
     if state.saved.len() >= MAX_SAVED_KNOWN { return 0u64 }
-    while state.saved_from < state.tracks.len() && is_known(state, state.tracks[state.saved_from].uri) { state.saved_from += 1u64 }
+    let (first, end) = shown_rows(state)
     let batch: Vec<music.Uri> = []
-    let i = state.saved_from
-    while i < state.tracks.len() && batch.len() < SAVE_BATCH {
-        let uri = state.tracks[i].uri
+    let row = first
+    while row < end && batch.len() < SAVE_BATCH {
+        let ix = track_at(state, row)
+        if ix >= state.tracks.len() { break }
+        let uri = state.tracks[ix].uri
         if !is_known(state, uri) && !in_uris(batch, uri) {
             batch.push(uri.clone())
         }
-        i += 1u64
+        row += 1u64
     }
     if batch.is_empty() { return 0u64 }
     let req = music.Catalog.library_contains(ctx.owner, batch)
@@ -2057,7 +2053,6 @@ priv fn remove_track(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 n
     state.edit_track = .Some(track.clone())
     state.edit_pos = at
     let _ = state.tracks.try_remove(at)
-    recheck_from(mut state, at)
     let _ = state.row_labels.try_remove(at)
     let _ = state.row_art_urls.try_remove(at)
     let _ = state.row_days.try_remove(at)
@@ -2143,7 +2138,6 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                 .Add => {
                     if state.edit_pos < state.tracks.len() {
                         let _ = state.tracks.try_remove(state.edit_pos)
-                        recheck_from(mut state, state.edit_pos)
                         let _ = state.row_labels.try_remove(state.edit_pos)
                         let _ = state.row_art_urls.try_remove(state.edit_pos)
                         let _ = state.row_days.try_remove(state.edit_pos)
@@ -2328,7 +2322,6 @@ priv fn push_track(mut state: State, move track: music.Track) {
 /// Adds a song and its prepared texts at `wanted`, or at the end when that is past it.
 priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
     let at = std.num.min<u64>(wanted, state.tracks.len())
-    recheck_from(mut state, at)
     let day = music.format_day(track.added_on)
     if day.len() > 0u64 { state.has_days = true }
     state.row_labels.insert(at, track_label(track)) ?? ()
@@ -2338,7 +2331,6 @@ priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
 }
 
 priv fn swap_rows(mut state: State, a: u64, b: u64) {
-    recheck_from(mut state, std.num.min<u64>(a, b))
     state.row_labels.swap(a, b)
     state.row_art_urls.swap(a, b)
     state.row_days.swap(a, b)

@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 # Compares Bloodify with the Spotify app and the best known alternative clients: time until the
 # window has content, memory, graphics memory and idle processor use, child processes included.
-# It closes and opens every program, so only the owner runs it or allows it.
+# It closes and opens every program, so save your work first. It stops if
+# %LOCALAPPDATA%\Bloodify\rate-gate holds a future Spotify quota deadline.
 #   scripts\compare.ps1
 #   scripts\compare.ps1 -Only Bloodify,psst -Starts 9
 #
@@ -12,6 +13,22 @@
 
 param([string[]]$Only = @(), [int]$Starts = 5, [int]$Settle = 12, [int]$Sample = 6)
 $root = Split-Path -Parent $PSScriptRoot
+function Stop-IfQuotaWait {
+    $path = Join-Path $env:LOCALAPPDATA 'Bloodify\rate-gate'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $until = 0L
+    $raw = (Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)
+    if ($null -eq $raw) { return }
+    if (-not [long]::TryParse($raw.Trim(), [ref]$until)) { return }
+    if ($until -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) { return }
+    $at = [DateTimeOffset]::FromUnixTimeMilliseconds($until).ToLocalTime().ToString('HH:mm')
+    Write-Host "Spotify quota wait is active until $at; stopping so the comparison does not spend more requests."
+    foreach ($name in @('Bloodify', 'Spotify', 'spotifast', 'Psst')) {
+        Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    exit 2
+}
+Stop-IfQuotaWait
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;using System.Collections.Generic;using System.Drawing;using System.Drawing.Imaging;using System.Runtime.InteropServices;using System.Text;
 public static class B{
@@ -36,7 +53,7 @@ $apps = [ordered]@{
     'spotifast' = Find-Exe "spotifast" "spotifast.exe"
     'psst'      = Find-Exe "psst" "Psst.exe"
 }
-function Tree($id){$all=Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId;$l=New-Object Collections.Generic.List[int];$l.Add($id);for($i=0;$i -lt $l.Count;$i++){foreach($p in $all){if($p.ParentProcessId -eq $l[$i] -and -not $l.Contains([int]$p.ProcessId)){$l.Add([int]$p.ProcessId)}}};,$l.ToArray()}
+function Tree($id){$all=Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId;$l=New-Object Collections.Generic.List[int];$l.Add($id);for($i=0;$i -lt $l.Count;$i++){foreach($p in $all){if($p.ParentProcessId -eq $l[$i] -and -not $l.Contains([int]$p.ProcessId)){$l.Add([int]$p.ProcessId)}}};$l.ToArray()}
 function Mem($ids){$m=Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess,WorkingSetPrivate,PrivateBytes|?{$ids -contains [int]$_.IDProcess};@([math]::Round(($m|measure WorkingSetPrivate -Sum).Sum/1MB,1),[math]::Round(($m|measure PrivateBytes -Sum).Sum/1MB,1))}
 function Cpu($ids){(Get-Process -Id $ids -EA SilentlyContinue|%{$_.TotalProcessorTime.TotalMilliseconds}|measure -Sum).Sum}
 function Gpu($ids){$g=0.0;foreach($x in Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory){if($x.Name -match '^pid_(\d+)_' -and $ids -contains [int]$Matches[1]){$g+=[double]$x.DedicatedUsage+[double]$x.SharedUsage}};[math]::Round($g/1MB)}
@@ -49,11 +66,12 @@ foreach($n in $apps.Keys){ if($Only.Count -and $Only -notcontains $n){continue}
   $c=[Diagnostics.Stopwatch]::StartNew();$p=[Diagnostics.Process]::Start($i);$h=[IntPtr]::Zero;$set=New-Object 'Collections.Generic.HashSet[uint32]';[void]$set.Add([uint32]$p.Id)
   while($c.ElapsedMilliseconds -lt 9000 -and $h -eq [IntPtr]::Zero){$h=[B]::Find($set);if($h -eq [IntPtr]::Zero){if($c.ElapsedMilliseconds -gt 1500){foreach($q in Tree $p.Id){[void]$set.Add([uint32]$q)}};if($p.HasExited){break};[Threading.Thread]::Sleep(2)}}
   if($h -eq [IntPtr]::Zero){$fail=if($p.HasExited){"closed with code $($p.ExitCode)"}else{'no window in 9 s'};break}
-  $win+=$c.ElapsedMilliseconds;$v=0;while($c.ElapsedMilliseconds -lt 9000){$at=$c.ElapsedMilliseconds;$v=[B]::Content($h);if($v -ge 8){break}};$con+=$(if($v -ge 8){$at}else{9999});Start-Sleep -Milliseconds 700 }
- if($fail){"{0,-11} {1}" -f $n,$fail; if($p){KillTree $p}; continue}
+  $win+=$c.ElapsedMilliseconds;$v=0;while($c.ElapsedMilliseconds -lt 9000){$at=$c.ElapsedMilliseconds;$v=[B]::Content($h);if($v -ge 8){break}};$con+=$(if($v -ge 8){$at}else{9999});Start-Sleep -Milliseconds 700;Stop-IfQuotaWait }
+ if($fail){"{0,-11} {1}" -f $n,$fail; if($p){KillTree $p}; Stop-IfQuotaWait; continue}
  Start-Sleep $Settle;$ids=Tree $p.Id;$before=Mem $ids;$a=Cpu $ids;$t=[Diagnostics.Stopwatch]::StartNew();Start-Sleep $Sample;$b=Cpu $ids;$pct=[math]::Round(($b-$a)/$t.Elapsed.TotalMilliseconds*100,2)
  foreach($q in $ids){[void][B]::Trim($q)};Start-Sleep 5;$after=Mem $ids
  $w=($win|sort)[[int][math]::Floor($win.Count/2)];$cc=($con|sort)[[int][math]::Floor($con.Count/2)]
  "{0,-11} window {1,5} ms  content {2,5} ms  RAM {3,6} MB  RAM in use {4,6} MB  committed {5,6} MB  GPU {6,4} MB  CPU {7,5}%  processes {8}" -f $n,$w,$cc,$before[0],$after[0],$before[1],(Gpu $ids),$pct,$ids.Count
  KillTree $p
+ Stop-IfQuotaWait
 }
