@@ -16,7 +16,8 @@ The first version, 0.1.0.
 - Media keys, Windows media controls, taskbar buttons and a tray menu with a sleep timer.
 - Dark and light themes, or the one Windows uses.
 - The app opens where you left it: song, second, volume, shuffle, repeat and window position.
-- An installer that needs no administrator rights, and signed updates that go back to the previous version if the new one doesn't start.
+- An installer that needs no administrator rights and says what it will do first.
+- Signed updates that install on their own and go back to the previous version if the new one doesn't start. Settings has a button to look for one now and shows what changed.
 - `--demo`, which opens an invented library without a network or an account.
 
 ### Security

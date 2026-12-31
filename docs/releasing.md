@@ -7,7 +7,7 @@ The release workflow has not been used yet, so try the first release on a clean 
 ## Publish a version
 
 1. Merge the work and check that `scripts\check.cmd` passes on `main`.
-2. In `CHANGELOG.md`, turn `Unreleased` into the version and its date.
+2. In `CHANGELOG.md`, turn `Unreleased` into the version and its date: `## [0.1.1] - 2027-01-15`. The app shows that section as "What's new", so write it for users and keep it under 4000 bytes.
 3. Change `VERSION` in `packages/music/product.blood` and `version` in `apps/desktop/package.blood` to the same number. Commit it as `release: <version>`.
 4. Tag that commit `v<version>` and push the tag. The Release workflow checks, builds and signs everything, and creates a draft.
 5. Download the draft's installer and try it on a clean PC: setup, a song, tray, media keys, reinstall and uninstall.
@@ -47,7 +47,7 @@ $manifest = [ordered]@{
     installer_url = $url
     sha256 = $hash
     size_bytes = $size
-    notes = "Bloodify $version"
+    notes = & .\scripts\changelog-section.ps1 -Version $version
 } | ConvertTo-Json -Compress
 $utf8 = [Text.UTF8Encoding]::new($false)
 $manifestPath = (Join-Path (Resolve-Path dist).Path "update.json")

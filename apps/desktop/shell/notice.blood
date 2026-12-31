@@ -13,6 +13,7 @@ pub enum NoticeKind {
     SetupRequired
     SignedOut
     SigningIn
+    Updated
 }
 
 /// A short rate limit is left to the page that asked; a wait this long or a quota failure gets

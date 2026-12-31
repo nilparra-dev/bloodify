@@ -203,7 +203,7 @@ pub fn current_notice(s: App) -> Option<NoticeKind> {
     if s.notices.player_stopped { return .Some(.PlayerStopped) }
     if s.notices.rate_limited_until_ms > 0u64 { return .Some(.RateLimited) }
     match s.session {
-        .Active { .. } => .None,
+        .Active { .. } => if s.updates.announce { .Some(.Updated) } else { .None },
         .SigningIn { .. } => if s.live { .Some(.SigningIn) } else { .None },
         .Expired => .Some(.SessionExpired),
         .NeedsClientId | .SignedOut => {
@@ -939,6 +939,7 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, rat
         .SetupRequired => desktop.text.notice_setup_required()
         .SignedOut => desktop.text.notice_signed_out()
         .SigningIn => desktop.text.notice_signing_in()
+        .Updated => desktop.text.notice_updated()
     }
     let banner_st = v.style(ui.Style {
         bg: .Some(pal.raised)
@@ -948,7 +949,7 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, rat
     })
     let message_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
     v.row("notice", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_3, style: banner_st }) { mut v =>
-        design.icon(mut v, "notice_icon", .Warning, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
+        design.icon(mut v, "notice_icon", if kind is .Updated { design.Icon.Check } else { design.Icon.Warning }, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
         v.text("notice_text", text, message_st)
         v.space()
         match kind {
@@ -957,6 +958,10 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, rat
             .SetupRequired => design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
             .SignedOut => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
             .SigningIn => design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .Updated => {
+                design.button(mut v, "notice_close", desktop.text.action_close(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Updates(desktop.updates.Msg.CloseAnnouncement))
+                design.button(mut v, "notice_notes", desktop.text.action_whats_new(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Updates(desktop.updates.Msg.ShowNotes))
+            }
             .PlayerStopped => {
                 design.button(mut v, "notice_retry", desktop.text.action_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry))
                 design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
@@ -974,7 +979,7 @@ fn draw_page(s: App, pal: design.Palette, screen: Screen, mut v: ui.View<desktop
         .Playlist { .. } | .Album { .. } | .LikedSongs => desktop.collection.draw(s.collection, pal, screen, mut v),
         .Artist { .. } => desktop.artist.draw(s.artist, pal, screen, mut v),
         .Setup => desktop.setup.draw(s.setup, pal, screen, mut v),
-        .Settings => desktop.settings.draw(s.settings, pal, screen, mut v),
+        .Settings => desktop.settings.draw(s.settings, s.updates, s.live, pal, screen, mut v),
     }
 }
 

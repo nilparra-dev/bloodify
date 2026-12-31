@@ -1,6 +1,6 @@
 # Updates
 
-Checks this repository's GitHub Releases once a day and installs a new version the next time the app opens. `--demo` never checks. [docs/releasing.md](../../../docs/releasing.md) explains how to publish one.
+Checks this repository's GitHub Releases once a day and installs a new version the next time the app opens. **Check for updates** in Settings does not wait for the daily check, and **Restart and update** does not wait for the next launch. `--demo` never checks. [docs/releasing.md](../../../docs/releasing.md) explains how to publish one.
 
 ## Steps
 
@@ -24,12 +24,12 @@ The probe's exit code proves nothing, because an old copy also exits with 0. Onl
   "installer_url": "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0/Bloodify-Setup-1.1.0.exe",
   "sha256": "64 lowercase hex digits of the installer",
   "size_bytes": 12345678,
-  "notes": "Optional release notes.",
+  "notes": "### Fixed\n\n- What changed, from CHANGELOG.md.",
   "minimum_version": "1.0.0"
 }
 ```
 
-`size_bytes` (at most 64 MiB), `notes` and `minimum_version` are optional. Unknown fields are ignored.
+`size_bytes` (at most 64 MiB), `notes` (at most 4000 bytes) and `minimum_version` are optional. Unknown fields are ignored.
 
 `update.json.sig` signs the exact bytes of `update.json` with ECDSA P-256 and SHA-256. It is the 64-byte `r || s` form, in base64 or hex.
 
@@ -39,7 +39,7 @@ In `%LOCALAPPDATA%\Bloodify`:
 
 | File | Holds |
 |---|---|
-| `updates.json` | Last check and its result |
+| `updates.json` | Last check, its result and the release notes |
 | `updates\pending.json` | The version waiting to be installed |
 | `updates\staging\` | Its installer |
 | `updates\apply-update.ps1` | The script that installs it. It deletes itself |
