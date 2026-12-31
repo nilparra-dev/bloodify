@@ -18,6 +18,7 @@
 ; and passes:
 ;   /DAppName=<NAME> /DAppVersion=<VERSION> /DAppId=<APP_ID>
 ;   /DDataDirName=<DATA_DIR_NAME> /DCredentialTarget=<SPOTIFY_CREDENTIAL_TARGET>
+;   /DRepositoryUrl=<repository page, taken from RELEASES_URL>
 ;   /DSignToolName=<name> /S<name>=<command>   (only when signing is configured)
 ; Output defaults to ..\build\installer\Bloodify-<VERSION>-setup.exe.
 
@@ -36,6 +37,9 @@
 #ifndef CredentialTarget
   #error Pass /DCredentialTarget=<product.SPOTIFY_CREDENTIAL_TARGET>
 #endif
+#ifndef RepositoryUrl
+  #error Pass /DRepositoryUrl=<repository page>
+#endif
 #ifndef OutputDir
   #define OutputDir "..\build\installer"
 #endif
@@ -47,6 +51,11 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppName}
+AppPublisherURL={#RepositoryUrl}
+AppSupportURL={#RepositoryUrl}/issues
+AppUpdatesURL={#RepositoryUrl}/releases
+AppCopyright=Copyright (c) 2026 Bloodify contributors
+VersionInfoVersion={#AppVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
@@ -54,7 +63,8 @@ MinVersion=10.0
 DefaultDirName={localappdata}\Programs\{#AppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
+; The first page says what will happen, so nothing is copied before the user agrees.
+DisableReadyPage=no
 DisableWelcomePage=yes
 WizardStyle=modern
 UninstallDisplayName={#AppName}
@@ -71,6 +81,11 @@ RestartApplications=no
 SignTool={#SignToolName}
 SignedUninstaller=yes
 #endif
+
+[Messages]
+ReadyLabel1={#AppName} is ready to install.
+ReadyLabel2a=Click Install to continue.
+ReadyLabel2b=Click Install to continue.
 
 [Files]
 Source: "..\build\Bloodify.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -154,6 +169,18 @@ var
 begin
   { cmdkey returns non-zero when the target is already absent; that is not an uninstall failure. }
   Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:{#CredentialTarget}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+{ What the first page shows. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result :=
+    'Folder:' + NewLine + Space + ExpandConstant('{app}') + NewLine + NewLine +
+    'Only for your Windows user, without administrator rights.' + NewLine +
+    'If {#AppName} is open, it will be closed.' + NewLine +
+    'To remove it, use Apps in Windows Settings.' + NewLine + NewLine +
+    'Source code:' + NewLine + Space + '{#RepositoryUrl}';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
