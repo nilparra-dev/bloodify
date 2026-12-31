@@ -1214,7 +1214,7 @@ pub fn launch(live: bool) -> u8
 /// 5. After that frame: print its timing, start the live player queries, mark the install healthy,
 ///    send the first updater tick and show the tray on the next loop pass. The cached library
 ///    answer is pumped by the 16 ms pump timer so the second frame shows the sidebar and page.
-/// 6. While the window is hidden to the tray, its 250 ms pump still drains playback, media and tray
+/// 6. While the window is hidden to the tray, its one-second pump still drains playback, media and tray
 ///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
 ///    uploads wait until the window is visible again. While visible, geometry is read on the
 ///    first turn, on resize, on the geometry timer and on pump ticks.

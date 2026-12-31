@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Compares Bloodify with the Spotify app and the best known alternative clients: time until the
 # window has content, memory, graphics memory and idle processor use, child processes included.
-# It closes and opens every program, so only the owner runs it or allows it. It stops if
+# It closes and opens every program, so save your work first. It stops if
 # %LOCALAPPDATA%\Bloodify\rate-gate holds a future Spotify quota deadline.
 #   scripts\compare.ps1
 #   scripts\compare.ps1 -Only Bloodify,psst -Starts 9

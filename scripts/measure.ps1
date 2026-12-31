@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Measures start time, memory, processor use and wake-ups of Bloodify or Spotify, child processes
-# included. It closes and reopens the program, so only the owner runs it or allows it.
+# included. It closes and reopens the program, so save your work first.
 #   scripts\measure.ps1 -App Bloodify
 #   scripts\measure.ps1 -App Spotify
 # -Play measures with music instead, and times play and pause until the speakers follow. It resumes
@@ -30,7 +30,7 @@ function Stop-IfQuotaWait {
     if ($until -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) { return }
     $at = [DateTimeOffset]::FromUnixTimeMilliseconds($until).ToLocalTime().ToString("HH:mm")
     Write-Host "Spotify quota wait is active until $at; stopping so the measurement does not spend more requests."
-    foreach ($name in @("Bloodify", "Bloodify-new", "Bloodify-pulido", "spotifast", "Psst", "soloist")) {
+    foreach ($name in @("Bloodify", "spotifast", "Psst", "soloist")) {
         Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
     exit 2

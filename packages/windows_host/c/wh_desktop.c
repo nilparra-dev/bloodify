@@ -62,9 +62,7 @@ static SRWLOCK g_instance_lock = SRWLOCK_INIT;
 static HANDLE g_instance_mutex = NULL;
 static HANDLE g_show_event = NULL;
 
-// ---------------------------------------------------------------------------
 // Waking the interface thread
-// ---------------------------------------------------------------------------
 
 static HWND volatile g_wake_hwnd = NULL; // set and cleared by the thread that owns the window
 static LONG volatile g_wake_pending = 0;
@@ -105,9 +103,7 @@ void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len) {
     wh_desktop_wake();
 }
 
-// ---------------------------------------------------------------------------
 // Hidden message window and tray
-// ---------------------------------------------------------------------------
 
 static void tray_remove_icon(HWND hwnd) {
     if (!g_tray_added || hwnd == NULL) return;
@@ -337,9 +333,7 @@ static HWND ensure_host(void) {
     return h;
 }
 
-// ---------------------------------------------------------------------------
 // Monitors and window geometry
-// ---------------------------------------------------------------------------
 
 typedef struct WhMonitorEnumCtx {
     int64_t *out;
@@ -451,9 +445,7 @@ uint64_t wh_desktop_app_window(void) {
     return (uint64_t)(uintptr_t)found;
 }
 
-// ---------------------------------------------------------------------------
 // Title bar controls
-// ---------------------------------------------------------------------------
 
 // Written and read only on the thread that owns the window.
 static HWND g_titlebar_hwnd = NULL;
@@ -526,9 +518,7 @@ uint32_t wh_desktop_input_state(uint32_t *presses) {
     return (g_pointer_down ? 1u : 0u) | (g_keyboard_nav ? 2u : 0u);
 }
 
-// ---------------------------------------------------------------------------
 // Simple desktop actions
-// ---------------------------------------------------------------------------
 
 /// 1 while the window is minimized, hidden or gone, so nobody can see it.
 uint32_t wh_desktop_window_out_of_sight(uint64_t window) {
@@ -786,9 +776,7 @@ uint32_t wh_desktop_verify_authenticode(const uint8_t *path, uint64_t len) {
     return 2u;
 }
 
-// ---------------------------------------------------------------------------
 // Tray API
-// ---------------------------------------------------------------------------
 
 /// Parses the encoded menu blob and shows or updates the tray icon. Returns 0 on success, 1 for
 /// an invalid menu or tooltip, 2 when the tray host could not start.
@@ -920,9 +908,7 @@ uint32_t wh_desktop_next_event(uint32_t *kind_out, uint8_t *id_out, uint64_t id_
     return 1u;
 }
 
-// ---------------------------------------------------------------------------
 // Media API entry points forwarded to the media module after making sure a window exists.
-// ---------------------------------------------------------------------------
 
 uint32_t wh_desktop_update_media(const uint8_t *title, uint64_t title_len,
                                  const uint8_t *artist, uint64_t artist_len,
