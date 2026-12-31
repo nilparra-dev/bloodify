@@ -3899,6 +3899,23 @@ static const UiSoftImage *soft_image(void *ctx, uint32_t id) {
     return &out;
 }
 
+// The window can be half a pixel larger than its rounded size in points. Plain rectangles that end at
+// its right or bottom edge go on past it, so the last pixels do not show the clear colour.
+static void soft_reach_edges(UiGpu *g, uint32_t n) {
+    for (uint32_t i = 0u; i < n; i++) {
+        QuadInst *q = &g->quads[i];
+        float rect[4];
+        memcpy(rect, &q->rect, sizeof(rect));
+        uint64_t radii = 0uLL, border = 0uLL;
+        memcpy(&radii, &q->radii, 8u);
+        memcpy(&border, &q->border, 8u);
+        if (q->kind != 0u || radii != 0uLL || border != 0uLL) continue;
+        if (rect[0] + rect[2] == (float)g->width_pt) rect[2] += 1.0f;
+        if (rect[1] + rect[3] == (float)g->height_pt) rect[3] += 1.0f;
+        memcpy(&q->rect, rect, sizeof(rect));
+    }
+}
+
 // Lists one layer's instances in the order draw_layer draws them.
 static uint32_t soft_layer(
     const UiGpu *g, UiSoftRange *out, uint32_t n, uint32_t max_band, const uint32_t mask[UI_BAND_MASK_WORDS],
@@ -4152,10 +4169,15 @@ uint64_t ui_gpu_render(
     g->prev_clip_count = cn;
 
     if (g->soft) {
-        float sx = (g->width_pt > 0u) ? ((float)g->px_w / (float)g->width_pt) : 0.0f;
-        float sy = (g->height_pt > 0u) ? ((float)g->px_h / (float)g->height_pt) : 0.0f;
-        if (qn > 0u) snap_hairline_quads(g->quads, qn, sx, sy);
-        if (in_n > 0u) snap_1to1_images(g, g->imgs, in_n, sx, sy);
+        // The size in points is rounded, so pixels / points is not quite the scale and would stretch the
+        // picture: text off its pixels, and a scrolled list moved by 30.02 pixels instead of 30, which
+        // the renderer cannot copy.
+        const float sx = g->scale;
+        if (qn > 0u) {
+            soft_reach_edges(g, qn);
+            snap_hairline_quads(g->quads, qn, sx, sx);
+        }
+        if (in_n > 0u) snap_1to1_images(g, g->imgs, in_n, sx, sx);
         const StrokeInst *lines = strokes_sorted ? strokes : g->strokes;
         lf->base_s_band_n = collect_stroke_bands(lines, 0u, base_s, base_max_band, lf->base_s_bands);
         lf->ov_s_band_n = collect_stroke_bands(lines, base_s, ov_s, ov_max_band, lf->ov_s_bands);
@@ -4176,7 +4198,7 @@ uint64_t ui_gpu_render(
             .clip_count = cn, .ranges = ranges, .range_count = rn,
             .atlas = ui_text_atlas(g->text), .atlas_gen = ui_text_atlas_gen(g->text),
             .image = soft_image, .image_ctx = g,
-            .px_w = g->px_w, .px_h = g->px_h, .width_pt = (float)g->width_pt, .height_pt = (float)g->height_pt, .scale = g->scale,
+            .px_w = g->px_w, .px_h = g->px_h, .width_pt = (float)g->px_w / sx, .height_pt = (float)g->px_h / sx, .scale = sx,
             .clear = { clear_rgba[0], clear_rgba[1], clear_rgba[2] },
         };
         uint64_t began = now_us();
