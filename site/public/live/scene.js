@@ -314,6 +314,12 @@ export async function open(canvas, tell) {
 
   const sound = new Sound()
   let entrance = new Entrance(blood, sound)
+  {
+    // Takes away the blood of the trial, also for someone who starts out paused.
+    const encoder = device.createCommandEncoder()
+    blood.step(encoder, 1 / 60)
+    device.queue.submit([encoder.finish()])
+  }
   let song = null // { buffer, kicks, mood }
   let lit = false
   let waited = 0
@@ -438,7 +444,7 @@ export async function open(canvas, tell) {
       else if (song) begin(at)
     }
     if (!running || calm.matches) camera.shake = 0
-    if (!seen || picture.still > 400) {
+    if (!seen || (!running && picture.still > 400)) {
       if (!seen) checked = now
       camera.move(dt, false, false)
       if (!seen || camera.look().eye.every((v, i) => Math.abs(v - picture.before.eye[i]) < 1e-5)) return

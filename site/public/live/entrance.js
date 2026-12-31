@@ -24,6 +24,7 @@ export class Entrance {
   #drop = 0
   #splashed = 0
   #rest = 0
+  #poured = 0 // the blood's clock when the stream last grew
   #landings = []
   #told = new Set()
   #end = Infinity
@@ -48,7 +49,7 @@ export class Entrance {
     this.#once("neon", t > LAMP, () => sound.play("neon", { gain: 0.7, wet: 0.8 }))
     this.#once("hum", t > LAMP + LIT + 0.1, () => sound.humming(true))
     this.#flicker(t - LAMP, dt)
-    this.#fall(t, dt)
+    this.#fall(t)
     this.#land(t)
     this.#once("full", blood.full, () => (this.#end = t + 1.3))
     if (t > this.#end) {
@@ -67,7 +68,7 @@ export class Entrance {
     else this.light = on ? 0.5 : this.light * Math.exp(-dt * 16)
   }
 
-  #fall(t, dt) {
+  #fall(t) {
     while (this.#drop < DROPS.length && DROPS[this.#drop][0] + FIRST <= t) {
       const i = this.#drop++
       const radius = DROPS[i][1]
@@ -81,7 +82,7 @@ export class Entrance {
     // It starts as a thread, gushes, and thins out again at the end.
     const left = 1 - this.blood.active / this.blood.count
     const age = t - POUR
-    this.#stream(t, dt, Math.min(1, 0.35 + age * 1.1) * Math.min(1, 0.45 + left * 3.2) * (0.86 + 0.22 * Math.sin(age * 6.1)))
+    this.#stream(t, Math.min(1, 0.35 + age * 1.1) * Math.min(1, 0.45 + left * 3.2) * (0.86 + 0.22 * Math.sin(age * 6.1)))
     if (t - this.#splashed > 0.21 + Math.random() * 0.2) {
       this.#splashed = t
       this.#landings.push({ at: t + 0.43, radius: 0.035 + Math.random() * 0.03, x: Math.random() - 0.5, poured: true })
@@ -128,17 +129,23 @@ export class Entrance {
     this.blood.pour(list, 1.6)
   }
 
-  /** The next `dt` of a stream: three cords that wander, swell, split and join, now thick, now a thread. */
-  #stream(t, dt, force) {
+  /**
+   * The next piece of a stream: three cords that wander, swell, split and join, now thick, now a thread.
+   * It grows by the blood's own clock. Poured faster than it falls, it would pile up and burst.
+   */
+  #stream(t, force) {
     const { gap, source } = this.blood
     const speed = 2.9
     const list = []
     const jig = () => (Math.random() - 0.5) * gap * 0.7
-    this.#rest += speed * dt
+    if (!this.#poured) this.#poured = this.blood.clock
+    this.#rest += speed * (this.blood.clock - this.#poured)
+    this.#poured = this.blood.clock
     const layers = Math.floor(this.#rest / gap)
     this.#rest -= layers * gap
     for (let i = 0; i < layers; i++) {
-      const u = t - (i * gap) / speed
+      const u = t - ((layers - 1 - i) * gap) / speed
+      const thicker = [] // blood born inside other blood would be thrown out by the pressure
       for (let c = 0; c < 3; c++) {
         const swell = 0.62 + 0.55 * (0.5 + 0.5 * wobble(u * 5.1, c * 3, 1)) + 0.28 * Math.sin(u * 23 + c * 2) * Math.sin(u * 7.3 + c)
         const r = 0.074 * [1, 0.62, 0.42][c] * force * swell
@@ -152,10 +159,12 @@ export class Entrance {
           for (let b = -r * 1.4; b <= r * 1.4; b += gap) {
             const reach = r * (1 + 0.22 * wobble(Math.atan2(b, a) * 1.3, u * 17, c))
             if (a * a + b * b >= reach * reach) continue
+            if (thicker.some((cord) => Math.hypot(x + a - cord.x, y + b - cord.y) < cord.r * 1.2 + gap)) continue
             const side = [-Math.sin(turn) * far * 1.5 + jig() * 6, Math.cos(turn) * far * 1.5 + jig() * 6]
-            list.push([x + a + jig(), y + b + jig(), source + i * gap + jig(), ...side])
+            list.push([x + a + jig(), y + b + jig(), source - this.#rest - (layers - 1 - i) * gap + jig(), ...side])
           }
         }
+        thicker.push({ x, y, r })
       }
     }
     this.blood.pour(list, speed)

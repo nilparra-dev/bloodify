@@ -47,6 +47,7 @@ export class Blood {
   cone = 0 // how far the kick has pushed the paper
   coneSpeed = 0
   active = 0
+  clock = 0 // seconds the blood has lived, fewer than on the wall when the computer falls behind
   hits = []
   #carry = 0
   #frames = 0
@@ -148,6 +149,7 @@ export class Blood {
     const steps = Math.min(MOST, Math.floor(this.#carry / STEP))
     if (!steps) return
     this.#carry -= steps * STEP
+    this.clock += steps * STEP
     const grid = this.#tall ? this.grid : dims(CELL, LID)
     const fine = this.#tall ? this.fineGrid : dims(FINE, LID)
     this.#describe(steps, grid, fine)
