@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Bloodify reserves about 12 MB less memory.
+
 ## [0.1.0] - 2026-12-31
 
 The first version.
