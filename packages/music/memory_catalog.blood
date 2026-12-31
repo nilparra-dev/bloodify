@@ -431,6 +431,8 @@ pub layer Catalog.Memory: music.Catalog {
 
     fn restore_gate(until_wall_ms: u64) { let _ = until_wall_ms }
 
+    fn stats() -> music.CatalogStats { music.CatalogStats {} }
+
     fn cancel(owner: music.OwnerId) {
         events.with { mut q =>
             let keep = std.VecDeque.new<music.CatalogEvent>()

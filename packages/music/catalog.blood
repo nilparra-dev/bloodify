@@ -303,6 +303,15 @@ pub struct LibraryPresence {
     pub present: bool
 }
 
+/// Request activity of the live Spotify layer since this run began. Demo and tests answer zeros.
+@derive(Copy, Eq, Show)
+pub struct CatalogStats {
+    /// HTTP calls started, including token refreshes.
+    pub requests: u64 = 0
+    /// Read answers served from the in-memory cache instead of a request.
+    pub cache_hits: u64 = 0
+}
+
 /// One search answer. Each kind arrives as its own page of at most [[SEARCH_PAGE_SIZE]] items.
 @derive(Eq, Show)
 pub struct SearchResults {

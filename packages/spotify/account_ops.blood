@@ -310,6 +310,7 @@ priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, s
     }
     store_tokens(ctx.state, empty_tokens())
     std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.song_releases.clear() })
+    read_cache_clear(ctx.state)
     set_session_state(ctx.state, music.Session.SignedOut)
     let deleted = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
     match deleted {
@@ -518,6 +519,7 @@ priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std
                         let account_id = tokens.account_id.clone()
                         let display_name = tokens.display_name.clone()
                         store_tokens(ctx.state, move tokens)
+                        read_cache_clear(ctx.state)
                         let session = music.Session.Active { account_id, display_name }
                         set_session_state(ctx.state, session.clone())
                         std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {

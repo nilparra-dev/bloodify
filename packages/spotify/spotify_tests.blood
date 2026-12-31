@@ -689,7 +689,6 @@ test "a song that comes as its music video gets the cover of its release, search
             assert music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(tokens)) is .Ok(())
             script(state, test_reply(200u16, played))
             script(state, test_reply(200u16, "{\"tracks\":{\"items\":[${other},${right}],\"total\":2}}"))
-            script(state, test_reply(200u16, played))
             let owner = music.new_owner()
             for _ in 0..2u64 {
                 let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
@@ -698,7 +697,10 @@ test "a song that comes as its music video gets the cover of its release, search
                 assert events[0] is .RecentlyPlayed { outcome: .Ok(page), .. } && page.items.len() == 2u64
                     && page.items[1].track.artwork.images[0].url == cover && page.items[1].track.album_name == "Record"
             }
-            assert request_count(state) == 3u64
+            // The second visit is answered from the read cache without another request.
+            assert request_count(state) == 2u64
+            let stats = music.Catalog.stats()
+            assert stats.requests == 2u64 && stats.cache_hits == 1u64
             found = music.Catalog.known_releases()
         }
         // The next run gets the release back and does not search either.
@@ -712,7 +714,7 @@ test "a song that comes as its music video gets the cover of its release, search
             let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: 50u64 })
             let events = test_spin_catalog(1u64)
             assert events.len() == 1u64 && events[0] is .RecentlyPlayed { outcome: .Ok(page), .. } && page.items[0].track.album_name == "Record"
-            assert request_count(state) == 4u64
+            assert request_count(state) == 3u64
             // Signing out forgets what the account listened to.
             let _ = music.Account.sign_out(owner)
             let _ = test_spin_account(1u64)

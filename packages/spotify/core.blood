@@ -71,6 +71,31 @@ pub enum CatalogJob {
     MovePlayback { device: str }
 }
 
+/// Read results in memory are reused for this long. Only one app run uses them; they are never
+/// written to disk.
+pub const READ_CACHE_TTL_MS: u64 = 5u64 * 60u64 * 1000u64
+
+/// Most read results kept in memory. Oldest entries leave first.
+pub const READ_CACHE_MAX: u64 = 64u64
+
+/// True for read jobs whose answer can be repeated from memory. Devices change too often.
+pub fn CatalogJob.is_cacheable(job: CatalogJob) -> bool {
+    match job {
+        .Devices => false
+        _ => job.is_read()
+    }
+}
+
+/// True for edits that change what a cached read or library check would answer.
+pub fn CatalogJob.clears_cache(job: CatalogJob) -> bool {
+    match job {
+        .SetTrackSaved { .. } | .SetAlbumSaved { .. } | .SetArtistFollowed { .. } => true
+        .CreatePlaylist { .. } | .RenamePlaylist { .. } | .AddToPlaylist { .. } => true
+        .RemoveFromPlaylist { .. } | .MovePlaylistItem { .. } => true
+        _ => false
+    }
+}
+
 /// True for jobs that only ask Spotify for data, so several can run at once.
 pub fn CatalogJob.is_read(job: CatalogJob) -> bool {
     match job {
@@ -134,6 +159,13 @@ pub enum CatalogValue {
     PlaylistChanged(music.Playlist)
 }
 
+/// One successful read result kept in memory until it expires.
+pub struct CatalogCacheEntry {
+    key: str
+    value: CatalogValue
+    expires_at_ms: u64
+}
+
 /// What a pending request is waiting on. Catalog jobs carry their parameters so failures can
 /// name the right event.
 pub enum PendingKind {
@@ -177,6 +209,12 @@ pub struct CoreState {
     pub recent_cache: Vec<CursorCache>
     /// Releases found for songs that Spotify answered as music videos.
     pub song_releases: Vec<music.SongRelease>
+    /// Read results kept for a few minutes inside one run.
+    pub read_cache: Vec<CatalogCacheEntry>
+    /// HTTP calls started since this run began.
+    pub requests: u64
+    /// Read answers served from `read_cache` instead of Spotify.
+    pub cache_hits: u64
 }
 
 /// Empty token record.
@@ -209,6 +247,9 @@ pub fn new_core_state() -> CoreState {
         following_cache: []
         recent_cache: []
         song_releases: []
+        read_cache: []
+        requests: 0u64
+        cache_hits: 0u64
     }
 }
 

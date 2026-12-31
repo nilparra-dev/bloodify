@@ -73,9 +73,24 @@ priv fn ensure_tokens(mut ctx: WorkerCtx, ticket: u64) -> () needs { std.sys.Clo
 }
 
 priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> JobResult needs { std.sys.Clock, music.Wake } {
+    let cacheable = job.is_cacheable()
+    let cache_key = catalog_key(job)
+    if cacheable {
+        match read_cache_get(ctx.state, cache_key) {
+            .Some(value) => {
+                read_cache_note_hit(ctx.state)
+                return .Value(value)
+            }
+            .None => ()
+        }
+    }
     let result: Result<CatalogValue, CallErr> = try run_catalog_job_inner(mut ctx, ticket, job)
     match result {
-        .Ok(value) => .Value(value)
+        .Ok(value) => {
+            if cacheable { read_cache_put(ctx.state, cache_key, value.clone()) }
+            if job.clears_cache() { read_cache_clear(ctx.state) }
+            .Value(value)
+        }
         .Err(.Problem(p)) => .Problem(p)
         .Err(.Cancelled) => .Cancelled
     }
@@ -368,7 +383,7 @@ priv fn job_recently_played(mut ctx: WorkerCtx, ticket: u64, cursor: music.PageC
 }
 
 /// Music videos looked up per page of songs.
-const VIDEO_LOOKUPS_MAX: u64 = 8u64
+const VIDEO_LOOKUPS_MAX: u64 = 4u64
 
 /// Releases remembered for songs that came as music videos.
 pub const SONG_RELEASES_MAX: u64 = 128u64

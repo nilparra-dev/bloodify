@@ -193,6 +193,61 @@ priv fn gate_problem(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> Optio
     if quota { .Some(music.Problem.QuotaExhausted { retry_after_ms: wait }) } else { .Some(music.Problem.RateLimited { retry_after_ms: wait }) }
 }
 
+/// A cached read answer for `key`, unless it has expired.
+priv fn read_cache_get(state: std.sync.Shared<std.sync.Mutex<CoreState>>, key: str) -> Option<CatalogValue> needs { std.sys.Clock } {
+    let now = now_wall_ms()
+    std.sync.Shared.with_mutex<CoreState, Option<CatalogValue>>(state, |mut st: CoreState| -> Option<CatalogValue> {
+        let i = 0u64
+        while i < st.read_cache.len() {
+            if st.read_cache[i].key == key {
+                if st.read_cache[i].expires_at_ms <= now {
+                    let _ = st.read_cache.try_remove(i)
+                    return .None
+                }
+                return .Some(st.read_cache[i].value.clone())
+            }
+            i += 1u64
+        }
+        .None
+    })
+}
+
+/// Keeps a successful read answer in memory for a few minutes and counts it as a hit later.
+priv fn read_cache_put(state: std.sync.Shared<std.sync.Mutex<CoreState>>, key: str, value: CatalogValue) needs { std.sys.Clock } {
+    let now = now_wall_ms()
+    let expires = now.saturating_add(READ_CACHE_TTL_MS)
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        let i = 0u64
+        while i < st.read_cache.len() {
+            if st.read_cache[i].expires_at_ms <= now {
+                let _ = st.read_cache.try_remove(i)
+            } else {
+                i += 1u64
+            }
+        }
+        for i in 0..st.read_cache.len() {
+            if st.read_cache[i].key == key {
+                st.read_cache[i].value = value.clone()
+                st.read_cache[i].expires_at_ms = expires
+                return
+            }
+        }
+        if st.read_cache.len() >= READ_CACHE_MAX {
+            let _ = st.read_cache.try_remove(0u64)
+        }
+        st.read_cache.push(CatalogCacheEntry { key: key.clone(), value: value.clone(), expires_at_ms: expires })
+    })
+}
+
+priv fn read_cache_note_hit(state: std.sync.Shared<std.sync.Mutex<CoreState>>) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.cache_hits += 1u64 })
+}
+
+/// Drops everything cached for reads, after a library edit or an account change.
+pub fn read_cache_clear(state: std.sync.Shared<std.sync.Mutex<CoreState>>) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.read_cache.clear() })
+}
+
 priv fn token_fresh(t: StoredTokens, now_ms: u64) -> bool {
     if t.access_token.len() == 0u64 { return false }
     if t.expires_at_ms <= now_ms { return false }
@@ -216,6 +271,7 @@ priv fn persist_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
 priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { std.sys.Clock, music.Wake } {
     let empty = empty_tokens()
     store_tokens(ctx.state, move empty)
+    read_cache_clear(ctx.state)
     set_session_state(ctx.state, music.Session.Expired)
     emit_account(ctx.state, .None, .Ok(music.Session.Expired))
     let _ = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
