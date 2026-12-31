@@ -567,7 +567,9 @@ uint32_t wh_proc_start(uint64_t id, const uint8_t *program, uint64_t program_len
         si.StartupInfo.hStdError = nul_handle;
     }
 
-    DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
+    // A hidden console is a process of its own that stays for as long as the child does. Without pipes
+    // the child has nobody to talk to, so it goes without; a short piped command may still ask for one.
+    DWORD flags = (piped != 0u ? CREATE_NO_WINDOW : DETACHED_PROCESS) | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
     if (piped != 0u) flags |= EXTENDED_STARTUPINFO_PRESENT;
 
     PROCESS_INFORMATION pi;
