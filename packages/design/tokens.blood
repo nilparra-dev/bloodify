@@ -558,6 +558,9 @@ pub const DIALOG_PAD: f32 = 20.0
 pub const TOOLTIP_PAD_X: f32 = 8.0
 pub const TOOLTIP_PAD_Y: f32 = 4.0
 
+/// How long a toast that only confirms something stays.
+pub const TOAST_SHOWN_MS: i64 = 4000i64
+
 /// Toast maximum width and padding.
 pub const TOAST_W: f32 = 380.0
 pub const TOAST_PAD_X: f32 = 14.0

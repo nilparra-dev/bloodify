@@ -372,6 +372,50 @@ test "settings toggles save preferences and refresh the shell" {
     }
 }
 
+test "saving a setting never moves the rows of the page" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        // The page opens on what the shell knows, before any service answers.
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        desktop.shell.update(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)), mut cmds)
+        assert app.settings.status is .Ready && app.settings.session.is_active()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+
+        let settings = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel").child("settings")
+        let row = settings.child("page").child("settings_scroll").child("settings_body").child("appearance").child("card").child("start_with_windows")
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let .Some(before) = scene.rect_of(row) else { assert false; return }
+
+        // Twice, because the second save used to take away the message of the first.
+        for choice in [2u64, 1u64] {
+            desktop.shell.update(mut app, desktop.Msg.Settings(desktop.settings.Msg.SetLanguage(choice)), mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+            assert scene.rect_of(row) is .Some(at) && at.y == before.y
+            deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+            assert app.settings.flash is .None
+            scene.invalidate()
+            let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+            assert scene.rect_of(row) is .Some(at) && at.y == before.y
+        }
+
+        // A long failure floats over the page, whole and with its Close button inside.
+        app.settings.flash = .Error { problem: music.Problem.NotAllowed { detail: "" } }
+        scene.invalidate()
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.rect_of(row) is .Some(at) && at.y == before.y
+        let toast = settings.child("flash_layer").child("flash")
+        let .Some(box) = scene.rect_of(toast) else { assert false; return }
+        let .Some(message) = scene.rect_of(toast.child("message")) else { assert false; return }
+        let .Some(close) = scene.rect_of(toast.child("dismiss")) else { assert false; return }
+        assert message.x + message.w <= close.x && close.x + close.w <= box.x + box.w
+        assert message.h > 30.0
+    }
+}
+
 test "changing the language reaches the page, the sidebar and the tray at once" {
     provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let app = desktop.shell.App.new()
@@ -389,7 +433,7 @@ test "changing the language reaches the page, the sidebar and the tray at once" 
         let shell = ui.FakeShell {}
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
         let panel = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
-        assert scene.a11y.speak(panel.child("settings").child("page_header").child("title")).contains("Ajustes")
+        assert scene.a11y.speak(panel.child("settings").child("page").child("page_header").child("title")).contains("Ajustes")
 
         // Home remembers Liked Songs by the name it had, which may be in the other language.
         let liked = desktop.home.Tile { uri: .None, title: "Liked Songs", artwork: music.Artwork {}, request: .None, image: .None }

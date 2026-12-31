@@ -833,6 +833,7 @@ priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
     let o = desktop.artist.on(mut s.artist, desktop.artist.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    if s.nav.current is .Settings && s.session_known { s.settings.show_known(s.preferences, s.session, s.player_setup) }
     let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(entered), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
 }
 

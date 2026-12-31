@@ -38,6 +38,10 @@ pub struct State {
     pub saving: bool
     pub session_pending: bool
     pub flash: Flash
+    flash_token: u64
+    /// The client ID is being saved. Its field has nothing else to show that it worked, unlike a
+    /// switch, so only this save is announced.
+    announce_save: bool
 }
 
 /// Settings' messages.
@@ -56,6 +60,9 @@ pub enum Msg {
     OpenSetup
     RetryPlayer
     ClearCache
+    CloseFlash
+    /// The message with this number has been on screen long enough.
+    FlashEnded(u64)
     /// Open the page with every published version in the browser.
     OpenReleases
 }
@@ -79,14 +86,31 @@ pub fn State.new() -> State {
         saving: false
         session_pending: false
         flash: .None
+        flash_token: 0u64
+        announce_save: false
     }
+}
+
+/// Opens the page on what the shell already knows, so nothing flickers while it is asked again.
+pub fn State.show_known(mut state: State, prefs: music.Preferences, session: music.Session, player: music.PlayerSetup) {
+    state.client_id_text = prefs.client_id.clone()
+    state.prefs = prefs.clone()
+    state.session = session.clone()
+    state.player = player.clone()
+    state.status = .Ready
 }
 
 /// Draws the page inside the content panel. `live` is false in the demo, which never updates.
 pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
-    let _ = screen
     let title_style = desktop.shell.title_style(mut v, pal)
-    v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.stack("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        draw_page(state, updates, live, title_style, pal, screen, mut v)
+        draw_flash(state, pal, mut v)
+    }
+}
+
+priv fn draw_page(state: State, updates: desktop.updates.State, live: bool, title_style: ui.StyleId, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+    v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
             v.text("title", desktop.text.settings_title(pal.lang), title_style)
             v.describe_heading()
@@ -123,7 +147,6 @@ pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: desig
                         gap: design.SPACE_6
                         pad: ui.Insets { left: design.PAGE_EDGE, top: design.PAGE_TOP, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
                     }) { mut v =>
-                        draw_flash(state, pal, mut v)
                         draw_updates(updates, live, pal, mut v)
                         draw_appearance(state, pal, mut v)
                         draw_playback(state, pal, mut v)
@@ -137,6 +160,7 @@ pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: desig
     }
 }
 
+/// The result of the last action, floating over the page so the rows never move.
 priv fn draw_flash(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let line = match state.flash {
         .None => "",
@@ -145,10 +169,8 @@ priv fn draw_flash(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
         .Error { problem } => desktop.text.problem_line(pal.lang, problem)
     }
     if line.len() == 0u64 { return }
-    let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
-    v.row("flash", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-        v.text("text", line, st)
-        v.describe_live_polite()
+    v.row("flash_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center, pad: ui.Insets.xy(0.0, design.SPACE_4) }) { mut v =>
+        design.toast(mut v, "flash", design.ToastSpec { message: line, dismiss_label: desktop.text.action_close(pal.lang) }, pal, .None, .Some(desktop.Msg.Settings(Msg.CloseFlash)))
     }
 }
 
@@ -283,9 +305,7 @@ priv fn draw_client_id(state: State, pal: design.Palette, mut v: ui.View<desktop
 }
 
 priv fn draw_cache(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
-    let summary = if state.cache_loading {
-        desktop.text.settings_cache_loading(pal.lang)
-    } else if state.cache_failed is .Some(problem) {
+    let summary = if state.cache_failed is .Some(problem) {
         desktop.text.problem_line(pal.lang, problem)
     } else if state.cache_info is .Some(info) {
         desktop.text.settings_cache_usage(pal.lang, info.bytes_on_disk, info.limit_bytes)
@@ -391,6 +411,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             }
             state.client_id_error = false
             state.prefs.client_id = cid
+            state.announce_save = true
             save(mut state, ctx.owner)
         }
         .SignIn => {
@@ -427,6 +448,14 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             let _ = music.Player.retry(ctx.owner)
             desktop.shell.Outcome.requested(1u64)
         }
+        .CloseFlash => {
+            state.flash = .None
+            desktop.shell.Outcome.none()
+        }
+        .FlashEnded(token) => {
+            if token == state.flash_token { state.flash = .None }
+            desktop.shell.Outcome.none()
+        }
         .OpenReleases => {
             if music.Desktop.open_url(desktop.updates.releases_page_url()) is .Err(problem) {
                 state.flash = .Error { problem }
@@ -446,7 +475,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 
 priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome
     needs { music.Settings, music.Player, music.ArtworkStore } {
-    state.status = .Loading
+    if !(state.status is .Ready) { state.status = .Loading }
     state.flash = .None
     state.client_id_error = false
     state.cache_loading = true
@@ -464,9 +493,15 @@ priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outc
 
 priv fn save(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Settings } {
     state.saving = true
-    state.flash = .None
     let _ = music.Settings.save(owner, state.prefs)
     desktop.shell.Outcome.requested(1u64)
+}
+
+/// Shows that something worked, for a moment.
+priv fn confirm(mut state: State, flash: Flash, mut cmds: ui.Cmds<desktop.Msg>) {
+    state.flash = flash.clone()
+    state.flash_token += 1u64
+    cmds.after(std.time.millis(design.TOAST_SHOWN_MS), desktop.Msg.Settings(Msg.FlashEnded(state.flash_token)))
 }
 
 priv fn receive(mut state: State, move answer: desktop.shell.ServiceAnswer, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
@@ -490,11 +525,13 @@ priv fn receive(mut state: State, move answer: desktop.shell.ServiceAnswer, ctx:
             }
             .Saved { settings, outcome, .. } => {
                 state.saving = false
+                let announce = state.announce_save
+                state.announce_save = false
                 match outcome {
                     .Ok(()) => {
                         state.prefs = settings.clone()
                         state.client_id_text = settings.client_id.clone()
-                        state.flash = .Saved
+                        if announce { confirm(mut state, .Saved, mut cmds) }
                         cmds.send(desktop.Msg.Shell(desktop.ShellMsg.PreferencesChanged(settings)))
                     }
                     .Err(problem) => {
@@ -568,7 +605,7 @@ priv fn receive(mut state: State, move answer: desktop.shell.ServiceAnswer, ctx:
                     match outcome {
                         .Ok(()) => {
                             state.clearing = false
-                            state.flash = .CacheCleared
+                            confirm(mut state, .CacheCleared, mut cmds)
                             state.cache_loading = true
                             let _ = music.ArtworkStore.cache_info(ctx.owner)
                             desktop.shell.Outcome.requested(1u64)
