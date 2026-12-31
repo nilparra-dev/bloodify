@@ -11,7 +11,8 @@ The release workflow has not been used yet, so try the first release on a clean 
 3. Change `VERSION` in `packages/music/product.blood` and `version` in `apps/desktop/package.blood` to the same number. Commit it as `release: <version>`.
 4. Tag that commit `v<version>` and push the tag. The Release workflow checks, builds and signs everything, and creates a draft.
 5. Download the draft's installer and try it on a clean PC: setup, a song, tray, media keys, reinstall and uninstall.
-6. Replace the draft's notes with those of the changelog and publish it as a normal release.
+6. Upload the installer to [VirusTotal](https://www.virustotal.com). If Microsoft Defender flags it, [send it to Microsoft](https://www.microsoft.com/wdsi/filesubmission) as a false positive before publishing.
+7. Read the draft's notes, which come from the changelog, and publish it as a normal release. Keep the part that explains how to check the download.
 
 Use `0.1.1` for fixes and `0.2.0` for new features.
 
@@ -29,7 +30,7 @@ Without a certificate the build works, but Windows SmartScreen may warn whoever 
 
 ## Publish by hand
 
-Use this when GitHub Actions is not available. Run it in PowerShell 7 from the repository root, on the release commit and after `scripts\check.cmd` passes. It creates the same draft as the workflow.
+Use this when GitHub Actions is not available. Run it in PowerShell 7 from the repository root, on the release commit and after `scripts\check.cmd` passes. It creates the same files as the workflow, but no proof of where they were built, so the notes can't offer that check.
 
 ```powershell
 $version = "0.1.0"
