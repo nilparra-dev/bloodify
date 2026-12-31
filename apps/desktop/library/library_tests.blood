@@ -41,7 +41,7 @@ test "create dialog focuses its field, blocks playback keys and returns focus on
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         let dialog_panel = ui.key("root").child("window").child("stage").child("main").child("content_margin")
             .child("content_panel").child("library_root").child("library_create").child("center").child("middle").child("panel")
-        assert scene.a11y.speak(dialog_panel).contains(desktop.text.library_create_title())
+        assert scene.a11y.speak(dialog_panel).contains(desktop.text.library_create_title(music.Language.English))
 
         // Opening puts keyboard focus in the name field, so typing lands there.
         scene.input_with(mut app, ui.Input.Commit { text: "Road tripping" }, shell_draw, shell_on)

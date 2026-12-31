@@ -372,6 +372,7 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                     .Ok(prefs) => app.preferences = prefs.clone()
                     .Err(_) => {}
                 }
+                app.sync_language()
                 restore_playback(app, mut cmds)
                 app.windows_dark = music.Desktop.system_prefers_dark()
                 apply_startup_preferences(mut app)

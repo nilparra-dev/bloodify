@@ -154,9 +154,9 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             match state.status {
                 .Failed { problem } => {
                     design.error_state(mut v, "artist_failed", design.ErrorState {
-                        title: desktop.text.artist_failed_title()
-                        body: desktop.text.problem_line(problem)
-                        retry_label: desktop.text.artist_retry()
+                        title: desktop.text.artist_failed_title(pal.lang)
+                        body: desktop.text.problem_line(pal.lang, problem)
+                        retry_label: desktop.text.artist_retry(pal.lang)
                     }, pal, .Some(desktop.Msg.Artist(Msg.Retry)))
                 }
                 _ => draw_skeleton(pal, screen.win_h, mut v)
@@ -173,15 +173,15 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     .Empty => {
                         design.empty_state(mut v, "artist_empty", design.EmptyState {
                             icon: .Some(.Album)
-                            title: desktop.text.artist_no_albums_title()
-                            body: desktop.text.artist_no_albums_body()
+                            title: desktop.text.artist_no_albums_title(pal.lang)
+                            body: desktop.text.artist_no_albums_body(pal.lang)
                         }, pal, .None)
                     }
                     .Failed { problem } => {
                         design.error_state(mut v, "artist_failed", design.ErrorState {
-                            title: desktop.text.artist_failed_title()
-                            body: desktop.text.problem_line(problem)
-                            retry_label: desktop.text.artist_retry()
+                            title: desktop.text.artist_failed_title(pal.lang)
+                            body: desktop.text.problem_line(pal.lang, problem)
+                            retry_label: desktop.text.artist_retry(pal.lang)
                         }, pal, .Some(desktop.Msg.Artist(Msg.Retry)))
                     }
                     .Ready => {
@@ -237,16 +237,16 @@ priv fn draw_header(state: State, pal: design.Palette, screen: desktop.shell.Scr
     v.col("header", ui.Box { w: .Fill, h: .Fixed { pt: header_h(screen.win_h) }, style, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_6, right: design.PAGE_EDGE, bottom: design.SPACE_4 } }, |mut v| {
         v.row("header_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.COLLECTION_HEADER_GAP }, |mut v| {
             let opens: Option<desktop.Msg> = if art_url.len() > 0u64 { .Some(desktop.Msg.Artist(Msg.OpenCover)) } else { .None }
-            design.cover_button(mut v, "art", design.ArtworkSpec { size: design.header_artwork(screen.win_h), large: true, round: true, image, label: "", shadow: true }, desktop.text.viewer_open(), pal, opens)
+            design.cover_button(mut v, "art", design.ArtworkSpec { size: design.header_artwork(screen.win_h), large: true, round: true, image, label: "", shadow: true }, desktop.text.viewer_open(pal.lang), pal, opens)
             v.col("text", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
                 v.text_box("name", artist.name, .Fill, .Hug, title_style)
                 v.describe_heading()
-                if artist.followers > 0u64 { v.text("followers", desktop.text.library_meta_followers(artist.followers), meta_style) }
+                if artist.followers > 0u64 { v.text("followers", desktop.text.library_meta_followers(pal.lang, artist.followers), meta_style) }
                 v.row("follow_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_3 }, |mut v| {
                     let playing = screen.now.plays_list(artist.uri)
-                    let play_label = if playing { desktop.text.player_pause() } else { desktop.text.collection_play() }
+                    let play_label = if playing { desktop.text.player_pause(pal.lang) } else { desktop.text.collection_play(pal.lang) }
                     design.play_button(mut v, "play", play_label, design.PlaySpec { playing }, pal, desktop.Msg.Artist(Msg.Play))
-                    let label = if state.followed { desktop.text.artist_unfollow() } else { desktop.text.artist_follow() }
+                    let label = if state.followed { desktop.text.artist_unfollow(pal.lang) } else { desktop.text.artist_follow(pal.lang) }
                     design.button(mut v, "follow", label, design.ButtonSpec { kind: .Secondary, disabled: state.follow_pending }, pal, desktop.Msg.Artist(Msg.ToggleFollow))
                 })
             })
@@ -265,15 +265,15 @@ priv fn draw_list(state: State, pal: design.Palette, inner_w: f32, screen: deskt
         match state.rows[i] {
             .Header => draw_header(state, pal, screen, header_st, mut v)
             .SongsHeading => v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: HEADING_ROW_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-                v.text("label", desktop.text.artist_songs_title(), heading_st)
+                v.text("label", desktop.text.artist_songs_title(pal.lang), heading_st)
                 v.describe_heading()
             }
             .Song(n) => v.row("song_line_${n}", ui.Box { w: .Fill, h: .Fixed { pt: design.SONG_ROW_H }, pad: row_pad }) { mut v => draw_song(state, i, n, pal, inner_w, now, mut v) }
             .ReleasesHeading => v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: HEADING_ROW_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-                v.text("label", desktop.text.artist_releases_title(), heading_st)
+                v.text("label", desktop.text.artist_releases_title(pal.lang), heading_st)
                 v.describe_heading()
                 v.space()
-                let labels: [str; 3] = [desktop.text.artist_filter_all(), desktop.text.artist_filter_albums(), desktop.text.artist_filter_singles()]
+                let labels: [str; 3] = [desktop.text.artist_filter_all(pal.lang), desktop.text.artist_filter_albums(pal.lang), desktop.text.artist_filter_singles(pal.lang)]
                 let picked = match state.filter { .All => 0u64, .Albums => 1u64, .Singles => 2u64 }
                 design.segments(mut v, "filter", labels, picked, pal, |n| desktop.Msg.Artist(Msg.Filter(n)))
             }
@@ -318,10 +318,10 @@ priv fn draw_covers(state: State, row: u64, start: u64, pal: design.Palette, inn
         for n in start..std.num.min<u64>(start + state.columns, state.shown.len()) {
             let ix = state.shown[n]
             let album = state.albums[ix]
-            let meta = desktop.text.artist_album_meta(album.kind, album.release_year)
+            let meta = desktop.text.artist_album_meta(pal.lang, album.kind, album.release_year)
             let label = "${album.name}, ${meta}"
             let playing = now.plays_list(album.uri)
-            let play_label = if playing { desktop.text.pause_list(album.name) } else { desktop.text.play_list(album.name) }
+            let play_label = if playing { desktop.text.pause_list(pal.lang, album.name) } else { desktop.text.play_list(pal.lang, album.name) }
             let image = state.art.image_for_url(artwork_url(album.artwork, COVER_PX))
             design.cover_card(mut v, "album_${n - start}", design.CoverCardSpec { title: album.name, detail: meta, label, play_label, image, width: card_w, playing }, pal, desktop.Msg.Artist(Msg.OpenAlbum(ix)), .Some(desktop.Msg.Artist(Msg.PlayAlbum(ix))))
         }
@@ -499,7 +499,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     if state.albums.is_empty() {
                         state.status = .Failed { problem }
                     } else {
-                        state.note = desktop.text.problem_line(problem)
+                        state.note = desktop.text.problem_line(ctx.lang, problem)
                     }
                     0u64
                 }
@@ -532,7 +532,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                 }
                 .Err(problem) => {
                     state.followed = !followed
-                    state.note = desktop.text.problem_line(problem)
+                    state.note = desktop.text.problem_line(ctx.lang, problem)
                 }
             }
             0u64

@@ -10,7 +10,7 @@ Each feature folder has `State`, `Msg`, `draw` and `on`. The shell already calls
 - Ignore routes, answers and images that are not yours. Every page receives all of them.
 - Use one state enum per page (`Loading`, `Ready`, `Empty`, `Failed`), not several booleans.
 - A feature reaches another only through `desktop.Msg`.
-- Every sentence lives in `text.blood`. Colours, sizes and durations live in `design.tokens`.
+- Every sentence lives in `text.blood`, in English and Spanish. Pass it `pal.lang` when drawing and `ctx.lang` in `on`. Text kept in the shell between pages is written again in `App.sync_language`. Colours, sizes and durations live in `design.tokens`.
 - A list that can grow uses `v.list` with a `ui.VList`. `collection` is the example.
 - A page that opens a menu or dialog sends `Player.Msg.ModalChanged`, so the player's shortcuts stay quiet.
 - A feature that keeps a `ui.ImageId` lists it in `images_in_use`. The window reuses released ids, and a missing one shows the wrong cover.

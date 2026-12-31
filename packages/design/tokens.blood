@@ -55,6 +55,8 @@ pub struct Palette {
     pub pointer_down: bool = false
     /// True while the person moves with Tab. Focus rings show only then, never after a click.
     pub keyboard: bool = false
+    /// The language of the text drawn with this palette, which reaches every view anyway.
+    pub lang: music.Language = .English
 }
 
 /// `id` when keyboard focus should be drawn around it, or nothing.

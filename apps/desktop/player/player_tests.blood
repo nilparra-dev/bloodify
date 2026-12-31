@@ -229,9 +229,9 @@ test "unavailable actions disable controls and missing setup offers a way out" {
         let _ = waiting_scene.step_with(waiting_app, mut waiting_shell, ui.OutlineText {}, harness_draw)
         let center = ui.key("root").child("player_bar").child("center")
         let message_id = center.child("setup_message")
-        assert waiting_scene.a11y.speak(message_id).contains(desktop.text.player_setup_needs_key())
+        assert waiting_scene.a11y.speak(message_id).contains(desktop.text.player_setup_needs_key(music.Language.English))
         let action_id = center.child("setup_action")
-        assert waiting_scene.a11y.speak(action_id).contains(desktop.text.nav_setup())
+        assert waiting_scene.a11y.speak(action_id).contains(desktop.text.nav_setup(music.Language.English))
         let transport = center.child("transport")
         assert waiting_scene.a11y.node(transport) is .None
         let title = ui.key("root").child("player_bar").child("now_playing").child("meta").child("title")

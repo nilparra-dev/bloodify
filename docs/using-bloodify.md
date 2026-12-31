@@ -41,6 +41,10 @@ Media keys work too, and the taskbar preview has playback buttons.
 
 Closing the window keeps the music playing from the icon beside the clock. Turn this off with **Close to tray** in Settings. The icon's menu has the playback controls and a sleep timer.
 
+## Language
+
+Bloodify is in English and Spanish. It follows the language of Windows, and you can choose another in **Settings > Appearance**. The notes of each version are only in English.
+
 ## Updates
 
 An installed copy looks for a new version once a day and downloads it. It checks the signature before accepting it and installs it the next time you open the app. After an update, a banner takes you to what changed.

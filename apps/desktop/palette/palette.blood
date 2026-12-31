@@ -201,16 +201,16 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
         v.col("palette_center", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("palette_panel", ui.Box { w: .Fixed { pt: panel_w }, h: .Hug, style: panel }) { mut v =>
                 v.describe_dialog()
-                v.describe_label(desktop.text.palette_field_label())
-                design.search_line(mut v, "field", desktop.text.palette_field_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Palette(Msg.Typed(text)), desktop.Msg.Palette(Msg.Up), desktop.Msg.Palette(Msg.Down))
+                v.describe_label(desktop.text.palette_field_label(pal.lang))
+                design.search_line(mut v, "field", desktop.text.palette_field_label(pal.lang), state.query, desktop.text.search_clear(pal.lang), pal, |move text| desktop.Msg.Palette(Msg.Typed(text)), desktop.Msg.Palette(Msg.Up), desktop.Msg.Palette(Msg.Down))
                 design.divider(mut v, "field_line", pal)
 
                 v.col("palette_body", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets.all(PANEL_INSET) }) { mut v =>
                     if state.entries.is_empty() {
                         if !state.spotify_pending {
                             v.col("palette_empty", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1, align: .Center, pad: ui.Insets.xy(0.0, design.SPACE_8) }) { mut v =>
-                                v.text("empty_title", desktop.text.palette_no_results_title(), empty_title_st)
-                                v.text("empty_body", desktop.text.palette_no_results_body(), empty_body_st)
+                                v.text("empty_title", desktop.text.palette_no_results_title(pal.lang), empty_title_st)
+                                v.text("empty_body", desktop.text.palette_no_results_body(pal.lang), empty_body_st)
                             }
                         } else {
                             draw_pending_row(pal, mut v)
@@ -238,7 +238,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                     match state.spotify_problem {
                         .Some(problem) => {
                             v.row("problem_row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, design.SPACE_1) }) { mut v =>
-                                v.text_box("spotify_problem", desktop.text.problem_line(problem), .Fill, .Hug, error_st)
+                                v.text_box("spotify_problem", desktop.text.problem_line(pal.lang, problem), .Fill, .Hug, error_st)
                             }
                         }
                         .None => {}
@@ -248,7 +248,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 design.divider(mut v, "hints_line", pal)
                 v.row("hints", ui.Box { w: .Fill, h: .Fixed { pt: design.text_scaled(HINTS_H) }, align: .Center, pad: ui.Insets.xy(design.SEARCH_LINE_PAD_X, 0.0) }) { mut v =>
                     let available = panel_w - design.SEARCH_LINE_PAD_X * 2.0
-                    let full_hints = desktop.text.palette_hints()
+                    let full_hints = desktop.text.palette_hints(pal.lang)
                     design.fitted_text_box(mut v, "hints_text", full_hints, hint_font, available, .Fill, hint_st)
                     v.describe_label(full_hints)
                 }
@@ -266,7 +266,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             close_palette(mut state, mut cmds)
             desktop.shell.Outcome.none()
         }
-        .Typed(text) => typed(mut state, move text, mut cmds),
+        .Typed(text) => typed(ctx.lang, mut state, move text, mut cmds),
         .Debounced(gen) => debounced(mut state, gen, ctx),
         .Up => {
             move_selection(mut state, -1i64)
@@ -347,33 +347,33 @@ priv fn command_key(id: CommandId) -> str {
     }
 }
 
-priv fn command_label(id: CommandId, shuffle: bool) -> str {
+priv fn command_label(lang: music.Language, id: CommandId, shuffle: bool) -> str {
     match id {
-        .Play => desktop.text.palette_cmd_play()
-        .Pause => desktop.text.palette_cmd_pause()
-        .Next => desktop.text.palette_cmd_next()
-        .Shuffle => if shuffle { desktop.text.palette_cmd_shuffle_off() } else { desktop.text.palette_cmd_shuffle_on() }
-        .ThemeDark => desktop.text.palette_cmd_theme_dark()
-        .ThemeLight => desktop.text.palette_cmd_theme_light()
-        .ThemeFollow => desktop.text.palette_cmd_theme_system()
-        .Settings => desktop.text.palette_cmd_settings()
-        .Setup => desktop.text.palette_cmd_setup()
-        .SignOut => desktop.text.palette_cmd_sign_out()
+        .Play => desktop.text.palette_cmd_play(lang)
+        .Pause => desktop.text.palette_cmd_pause(lang)
+        .Next => desktop.text.palette_cmd_next(lang)
+        .Shuffle => if shuffle { desktop.text.palette_cmd_shuffle_off(lang) } else { desktop.text.palette_cmd_shuffle_on(lang) }
+        .ThemeDark => desktop.text.palette_cmd_theme_dark(lang)
+        .ThemeLight => desktop.text.palette_cmd_theme_light(lang)
+        .ThemeFollow => desktop.text.palette_cmd_theme_system(lang)
+        .Settings => desktop.text.palette_cmd_settings(lang)
+        .Setup => desktop.text.palette_cmd_setup(lang)
+        .SignOut => desktop.text.palette_cmd_sign_out(lang)
     }
 }
 
 priv fn command_keywords(id: CommandId) -> str {
     match id {
-        .Play => "play resume start music"
-        .Pause => "pause stop music"
-        .Next => "next skip song track"
-        .Shuffle => "shuffle random order"
-        .ThemeDark => "theme dark appearance"
-        .ThemeLight => "theme light appearance"
-        .ThemeFollow => "theme system windows follow appearance"
-        .Settings => "settings preferences options"
-        .Setup => "setup playback device soloist key connection"
-        .SignOut => "sign out log out account disconnect"
+        .Play => "play resume start music reproducir seguir musica"
+        .Pause => "pause stop music pausar parar musica"
+        .Next => "next skip song track siguiente saltar cancion"
+        .Shuffle => "shuffle random order aleatorio mezclar"
+        .ThemeDark => "theme dark appearance tema oscuro apariencia"
+        .ThemeLight => "theme light appearance tema claro apariencia"
+        .ThemeFollow => "theme system windows follow appearance tema sistema apariencia"
+        .Settings => "settings preferences options language ajustes preferencias opciones idioma"
+        .Setup => "setup playback device soloist key connection configurar reproduccion dispositivo clave"
+        .SignOut => "sign out log out account disconnect cerrar sesion cuenta salir"
     }
 }
 
@@ -427,11 +427,11 @@ priv fn key_for(kind: EntryKind, uri: music.Uri) -> str {
     "${prefix}${uri.text()}"
 }
 
-priv fn append_commands(mut state: State, needle: str) {
+priv fn append_commands(lang: music.Language, mut state: State, needle: str) {
     let table = command_table()
     for i in 0..table.len() {
         let id = table[i]
-        let label = command_label(id, state.shuffle)
+        let label = command_label(lang, id, state.shuffle)
         let matches = needle.len() == 0u64
         if !matches {
             let label_folded = music.demo.fold(label)
@@ -460,7 +460,7 @@ priv fn has_entry(state: State, key: str) -> bool {
     }
 }
 
-priv fn append_cached(mut state: State, needle: str) {
+priv fn append_cached(lang: music.Language, mut state: State, needle: str) {
     if needle.len() == 0u64 { return }
     match state.cached {
         .Some(lib) => {
@@ -469,7 +469,7 @@ priv fn append_cached(mut state: State, needle: str) {
                 if music.demo.contains_folded(item.name, needle) {
                     let key = key_for(.Playlist, item.uri)
                     if !has_entry(state, key) {
-                        let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.palette_kind_playlist() }
+                        let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.palette_kind_playlist(lang) }
                         state.entries.push(Entry {
                             key
                             title: item.name.clone()
@@ -504,7 +504,7 @@ priv fn append_cached(mut state: State, needle: str) {
                 if music.demo.contains_folded(item.name, needle) {
                     let key = key_for(.Artist, item.uri)
                     if !has_entry(state, key) {
-                        let subtitle = desktop.text.palette_kind_artist()
+                        let subtitle = desktop.text.palette_kind_artist(lang)
                         state.entries.push(Entry {
                             key
                             title: item.name.clone()
@@ -522,7 +522,7 @@ priv fn append_cached(mut state: State, needle: str) {
     }
 }
 
-priv fn append_spotify(mut state: State) {
+priv fn append_spotify(lang: music.Language, mut state: State) {
     for i in 0..state.tracks.len() {
         let item = state.tracks[i]
         let key = key_for(.Track, item.uri)
@@ -558,7 +558,7 @@ priv fn append_spotify(mut state: State) {
         let item = state.artists[i]
         let key = key_for(.Artist, item.uri)
         if !has_entry(state, key) {
-            let subtitle = desktop.text.palette_kind_artist()
+            let subtitle = desktop.text.palette_kind_artist(lang)
             state.entries.push(Entry {
                 key
                 title: item.name.clone()
@@ -574,7 +574,7 @@ priv fn append_spotify(mut state: State) {
         let item = state.playlists[i]
         let key = key_for(.Playlist, item.uri)
         if !has_entry(state, key) {
-            let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.palette_kind_playlist() }
+            let subtitle = if item.owner_name.len() > 0u64 { item.owner_name.clone() } else { desktop.text.palette_kind_playlist(lang) }
             state.entries.push(Entry {
                 key
                 title: item.name.clone()
@@ -588,12 +588,12 @@ priv fn append_spotify(mut state: State) {
     }
 }
 
-priv fn rebuild_entries(mut state: State, reset_scroll: bool) {
+priv fn rebuild_entries(lang: music.Language, mut state: State, reset_scroll: bool) {
     let needle = music.demo.fold(state.query.trim())
     state.entries.clear()
-    append_commands(mut state, needle)
-    append_cached(mut state, needle)
-    append_spotify(mut state)
+    append_commands(lang, mut state, needle)
+    append_cached(lang, mut state, needle)
+    append_spotify(lang, mut state)
     reconcile_selection(mut state)
     rebuild_list(mut state, reset_scroll)
 }
@@ -724,20 +724,20 @@ priv fn open_palette(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds
         state.settings_request = .Some(req)
         n += 1u64
     }
-    rebuild_entries(mut state, true)
+    rebuild_entries(ctx.lang, mut state, true)
     n += request_visible_art(mut state)
     cmds.focus(field_id())
     desktop.shell.Outcome.requested(n)
 }
 
-priv fn typed(mut state: State, move text: str, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
+priv fn typed(lang: music.Language, mut state: State, move text: str, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
     needs { music.Catalog, music.ArtworkStore } {
     if text == state.query { return desktop.shell.Outcome.none() }
     cancel_spotify(mut state)
     state.query = text
     state.generation += 1u64
     clear_spotify(mut state)
-    rebuild_entries(mut state, true)
+    rebuild_entries(lang, mut state, true)
     let n = request_visible_art(mut state)
     if state.query.trim().len() > 0u64 {
         cmds.after(std.time.millis(DEBOUNCE_MS), desktop.Msg.Palette(Msg.Debounced(state.generation)))
@@ -769,7 +769,7 @@ priv fn receive_service(mut state: State, move answer: desktop.shell.ServiceAnsw
                 state.spotify_request = .None
                 state.spotify_pending = false
                 match outcome {
-                    .Ok(results) => apply_spotify(mut state, results),
+                    .Ok(results) => apply_spotify(ctx.lang, mut state, results),
                     .Err(problem) => {
                         state.spotify_problem = .Some(problem)
                         desktop.shell.Outcome.none()
@@ -790,7 +790,7 @@ priv fn receive_service(mut state: State, move answer: desktop.shell.ServiceAnsw
                     .Err(_) => {}
                 }
                 if !state.open { return desktop.shell.Outcome.none() }
-                rebuild_entries(mut state, false)
+                rebuild_entries(ctx.lang, mut state, false)
                 let n = request_visible_art(mut state)
                 desktop.shell.Outcome.requested(n)
             }
@@ -831,7 +831,7 @@ priv fn receive_service(mut state: State, move answer: desktop.shell.ServiceAnsw
             .Playback { playback } => {
                 if state.shuffle != playback.shuffle {
                     state.shuffle = playback.shuffle
-                    if state.open { rebuild_entries(mut state, false) }
+                    if state.open { rebuild_entries(ctx.lang, mut state, false) }
                 }
                 desktop.shell.Outcome.none()
             }
@@ -845,7 +845,7 @@ priv fn receive_service(mut state: State, move answer: desktop.shell.ServiceAnsw
     }
 }
 
-priv fn apply_spotify(mut state: State, results: music.SearchResults) -> desktop.shell.Outcome needs { music.ArtworkStore } {
+priv fn apply_spotify(lang: music.Language, mut state: State, results: music.SearchResults) -> desktop.shell.Outcome needs { music.ArtworkStore } {
     state.tracks.clear()
     state.albums.clear()
     state.artists.clear()
@@ -854,7 +854,7 @@ priv fn apply_spotify(mut state: State, results: music.SearchResults) -> desktop
     for i in 0..results.albums.items.len() { state.albums.push(results.albums.items[i].clone()) }
     for i in 0..results.artists.items.len() { state.artists.push(results.artists.items[i].clone()) }
     for i in 0..results.playlists.items.len() { state.playlists.push(results.playlists.items[i].clone()) }
-    rebuild_entries(mut state, false)
+    rebuild_entries(lang, mut state, false)
     let n = request_visible_art(mut state)
     desktop.shell.Outcome.requested(n)
 }
@@ -1054,13 +1054,13 @@ priv fn image_key(state: State, url: str) -> Option<ui.ImageId> {
     .None
 }
 
-priv fn kind_label(kind: EntryKind) -> str {
+priv fn kind_label(lang: music.Language, kind: EntryKind) -> str {
     match kind {
-        .Command => desktop.text.palette_kind_command()
-        .Track => desktop.text.palette_kind_song()
-        .Album => desktop.text.palette_kind_album()
-        .Artist => desktop.text.palette_kind_artist()
-        .Playlist => desktop.text.palette_kind_playlist()
+        .Command => desktop.text.palette_kind_command(lang)
+        .Track => desktop.text.palette_kind_song(lang)
+        .Album => desktop.text.palette_kind_album(lang)
+        .Artist => desktop.text.palette_kind_artist(lang)
+        .Playlist => desktop.text.palette_kind_playlist(lang)
     }
 }
 
@@ -1121,7 +1121,7 @@ priv fn draw_entry(state: State, ix: u64, panel_w: f32, pal: design.Palette, mut
     let fixed = lead_w + design.SONG_ROW_GAP * 2.0 + KIND_COL_W
     let text_w = if row_inner > fixed + 80.0 { row_inner - fixed } else { 80.0 }
     let label = entry.label
-    let kind_text = kind_label(entry.kind)
+    let kind_text = kind_label(pal.lang, entry.kind)
 
     v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center, gap: design.SONG_ROW_GAP, style: st }) { mut v =>
         if !disabled {

@@ -225,8 +225,8 @@ test "needs pairing shows the device and moves on by itself when pairing succeed
 
 test "player failures and expired builds retry and lead back to the library" {
     provide { music.memory.Demo } {
-        assert desktop.text.setup_player_failed_body(.Offline { detail: "" }).contains("network")
-        assert desktop.text.setup_player_failed_body(.Unexpected { detail: "" }).contains("key")
+        assert desktop.text.setup_player_failed_body(music.Language.English, .Offline { detail: "" }).contains("network")
+        assert desktop.text.setup_player_failed_body(music.Language.English, .Unexpected { detail: "" }).contains("key")
 
         let owner = music.new_owner()
         let failed = scripted(owner, .Player, music.PlayerSetup.Failed { problem: .Offline { detail: "no route" } })

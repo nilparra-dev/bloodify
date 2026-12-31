@@ -43,8 +43,8 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             let rise = v.style(ui.Style { enter_dy: design.OVERLAY_RISE * 2.0, transition: .Curve(design.OVERLAY_SPRING) })
             v.stack("frame", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: rise }) { mut v =>
                 v.on_click(close.clone())
-                v.describe_label(desktop.text.viewer_close())
-                design.artwork(mut v, "cover", design.ArtworkSpec { size: side, large: true, image: state.image, label: desktop.text.viewer_cover(state.title), shadow: true }, pal)
+                v.describe_label(desktop.text.viewer_close(pal.lang))
+                design.artwork(mut v, "cover", design.ArtworkSpec { size: side, large: true, image: state.image, label: desktop.text.viewer_cover(pal.lang, state.title), shadow: true }, pal)
             }
         }
     }

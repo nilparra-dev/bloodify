@@ -372,6 +372,35 @@ test "settings toggles save preferences and refresh the shell" {
     }
 }
 
+test "changing the language reaches the page, the sidebar and the tray at once" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let app = desktop.shell.App.new()
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
+        deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)))
+        assert app.lang == .English
+        let generation = app.tray.generation
+
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.SetLanguage(2u64)))
+        assert app.preferences.language == .Spanish && app.lang == .Spanish
+        assert app.tray.generation > generation
+        assert app.tray.menu[app.tray.menu.len() - 1u64].label == "Salir"
+
+        let scene = ui.Scene.open<desktop.Msg>(1024u64, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        let panel = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+        assert scene.a11y.speak(panel.child("settings").child("page_header").child("title")).contains("Ajustes")
+
+        // Home remembers Liked Songs by the name it had, which may be in the other language.
+        let liked = desktop.home.Tile { uri: .None, title: "Liked Songs", artwork: music.Artwork {}, request: .None, image: .None }
+        assert desktop.home.tile_title(app.lang, liked) == "Canciones que te gustan"
+        deliver(mut app, desktop.Msg.Settings(desktop.settings.Msg.SetLanguage(1u64)))
+        assert app.lang == .English
+    }
+    assert desktop.text.song_count(.Spanish, 10_000u64) == "10.000 canciones" && desktop.text.song_count(.Spanish, 1u64) == "1 canción"
+    assert music.LanguageMode.FollowWindows.resolve(.Spanish) == .Spanish && music.LanguageMode.English.resolve(.Spanish) == .English
+}
+
 test "signing out clears the shell session, library cache and account files" {
     provide { music.memory.Demo, std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
         let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("desktop-signout")?
@@ -427,26 +456,26 @@ priv fn item(menu: Vec<music.TrayItem>, id: str) -> music.TrayItem {
 }
 
 test "tray menu reflects playback, and every item that can be clicked does something" {
-    let paused = desktop.shell.tray_menu(desktop.shell.TrayState { playback: sample_playback(false) }, music.PlayerSetup.Ready)
+    let paused = desktop.shell.tray_menu(music.Language.English, desktop.shell.TrayState { playback: sample_playback(false) }, music.PlayerSetup.Ready)
     let track = music.demo.track(0u64)
     assert paused[0].id == desktop.shell.TRAY_ID_NOW_PLAYING && !paused[0].enabled
     assert paused[0].label == desktop.text.tray_now_playing(track.name, track.artist_names)
-    assert item(paused, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play()
+    assert item(paused, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play(music.Language.English)
     assert item(paused, desktop.shell.TRAY_ID_SLEEP_OFF).checked
     for each in paused {
         assert each.separator || desktop.shell.tray_action(each.id, sample_playback(false)) is .Some(_)
     }
 
     let state = desktop.shell.TrayState { playback: sample_playback(true), saved: true, sleep: .Minutes(30u64) }
-    let playing = desktop.shell.tray_menu(state, music.PlayerSetup.Ready)
-    assert item(playing, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_pause()
-    assert item(playing, desktop.shell.TRAY_ID_LIKE).label == desktop.text.player_saved()
+    let playing = desktop.shell.tray_menu(music.Language.English, state, music.PlayerSetup.Ready)
+    assert item(playing, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_pause(music.Language.English)
+    assert item(playing, desktop.shell.TRAY_ID_LIKE).label == desktop.text.player_saved(music.Language.English)
     assert item(playing, "sleep_30").checked && !item(playing, desktop.shell.TRAY_ID_SLEEP_OFF).checked
     for i in 0..playing.len() { assert playing[i].id == paused[i].id }
 
-    let not_ready = desktop.shell.tray_menu(desktop.shell.TrayState { playback: sample_playback(true) }, music.PlayerSetup.NeedsKey)
-    assert not_ready[0].label == desktop.text.player_nothing()
-    assert item(not_ready, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play()
+    let not_ready = desktop.shell.tray_menu(music.Language.English, desktop.shell.TrayState { playback: sample_playback(true) }, music.PlayerSetup.NeedsKey)
+    assert not_ready[0].label == desktop.text.player_nothing(music.Language.English)
+    assert item(not_ready, desktop.shell.TRAY_ID_PLAY_PAUSE).label == desktop.text.player_play(music.Language.English)
     assert !item(not_ready, desktop.shell.TRAY_ID_LIKE).enabled
 }
 
@@ -507,12 +536,12 @@ test "media state maps playback, setup and artwork" {
     assert desktop.shell.media_artwork_url(sample_playback(true), music.PlayerSetup.NeedsKey) == ""
 
     // The reported stream quality reads as text, and a lower tier points at the device setting.
-    assert desktop.text.quality_line(music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }) == "Lossless · 24-bit"
-    assert desktop.text.quality_line(music.AudioQuality { tier: .VeryHigh }) == "Very high"
-    assert desktop.text.settings_quality_detail(music.PlayerSetup.Ready, music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }).contains("24-bit")
-    assert desktop.text.settings_quality_detail(music.PlayerSetup.Ready, music.AudioQuality { tier: .High }).contains("Spotify app")
-    assert desktop.text.settings_quality_detail(music.PlayerSetup.Starting, music.AudioQuality { tier: .Lossless }).contains("ready")
-    assert desktop.text.setup_pairing_step_pick("Bloodify").contains("Lossless")
+    assert desktop.text.quality_line(music.Language.English, music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }) == "Lossless · 24-bit"
+    assert desktop.text.quality_line(music.Language.English, music.AudioQuality { tier: .VeryHigh }) == "Very high"
+    assert desktop.text.settings_quality_detail(music.Language.English, music.PlayerSetup.Ready, music.AudioQuality { tier: .Lossless, source_bit_depth: 24u8 }).contains("24-bit")
+    assert desktop.text.settings_quality_detail(music.Language.English, music.PlayerSetup.Ready, music.AudioQuality { tier: .High }).contains("Spotify app")
+    assert desktop.text.settings_quality_detail(music.Language.English, music.PlayerSetup.Starting, music.AudioQuality { tier: .Lossless }).contains("ready")
+    assert desktop.text.setup_pairing_step_pick(music.Language.English, "Bloodify").contains("Lossless")
 
     let bitmap = music.ArtworkBitmap { url: "https://example.invalid/art.jpg", width: 2u32, height: 1u32, pixels: Vec.filled<u8>(8u64, 1u8) }
     assert desktop.shell.media_artwork_from_bitmap(move bitmap) is .Some(_)

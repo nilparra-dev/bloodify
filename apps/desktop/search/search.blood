@@ -155,10 +155,10 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
 
     v.col("search", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("search_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_4, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-            v.text("title", desktop.text.nav_search(), title_style)
+            v.text("title", desktop.text.nav_search(pal.lang), title_style)
             v.describe_heading()
             v.col("field_box", ui.Box { w: .Fill, max_w: FIELD_MAX_W, h: .Hug }) { mut v =>
-                design.search_field(mut v, "field", desktop.text.search_query_label(), state.query, desktop.text.search_clear(), pal, |move text| desktop.Msg.Search(Msg.Typed(text)))
+                design.search_field(mut v, "field", desktop.text.search_query_label(pal.lang), state.query, desktop.text.search_clear(pal.lang), pal, |move text| desktop.Msg.Search(Msg.Typed(text)))
             }
         }
         design.divider(mut v, "header_line", pal)
@@ -167,8 +167,8 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             .Loading => draw_skeleton(pal, mut v),
             .Empty => {
                 let typed = state.query.trim().len() > 0u64
-                let heading = if typed { desktop.text.search_no_results_title(state.query.trim()) } else { desktop.text.search_empty_title() }
-                let body = if typed { desktop.text.search_no_results_body() } else { desktop.text.search_empty_body() }
+                let heading = if typed { desktop.text.search_no_results_title(pal.lang, state.query.trim()) } else { desktop.text.search_empty_title(pal.lang) }
+                let body = if typed { desktop.text.search_no_results_body(pal.lang) } else { desktop.text.search_empty_body(pal.lang) }
                 design.empty_state(
                     mut v,
                     "search_empty",
@@ -181,7 +181,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 design.error_state(
                     mut v,
                     "search_failed",
-                    design.ErrorState { title: desktop.text.search_failed_title(), body: desktop.text.problem_line(problem), retry_label: desktop.text.search_retry() },
+                    design.ErrorState { title: desktop.text.search_failed_title(pal.lang), body: desktop.text.problem_line(pal.lang, problem), retry_label: desktop.text.search_retry(pal.lang) },
                     pal,
                     .Some(desktop.Msg.Search(Msg.Retry)),
                 )
@@ -228,7 +228,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 desktop.shell.Outcome.none()
             }
             .Answer(answer) => match answer {
-                .Catalog(ev) => receive(mut state, move ev, mut cmds),
+                .Catalog(ev) => receive(ctx.lang, mut state, move ev, mut cmds),
                 _ => desktop.shell.Outcome.none()
             }
             .Image(ready) => {
@@ -431,7 +431,7 @@ priv fn load_more(mut state: State, kind: Kind) -> desktop.shell.Outcome needs {
     desktop.shell.Outcome.requested(1u64)
 }
 
-priv fn receive(mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
+priv fn receive(lang: music.Language, mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome {
     match ev {
         .Search { request, outcome } => {
             let first = state.search_request is .Some(active) && active == request
@@ -441,7 +441,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds
                 state.search_request = .None
                 match outcome {
                     .Ok(results) => {
-                        apply_first(mut state, results, mut cmds)
+                        apply_first(lang, mut state, results, mut cmds)
                         desktop.shell.Outcome.none()
                     }
                     .Err(problem) => {
@@ -461,7 +461,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds
                 state.more_kind = .None
                 match outcome {
                     .Ok(results) => {
-                        apply_more(mut state, kind, results, mut cmds)
+                        apply_more(lang, mut state, kind, results, mut cmds)
                         desktop.shell.Outcome.none()
                     }
                     .Err(problem) => {
@@ -478,7 +478,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent, mut cmds: ui.Cmds
     }
 }
 
-priv fn apply_first(mut state: State, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
+priv fn apply_first(lang: music.Language, mut state: State, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
     let n: u64 = 0u64
 
     state.tracks_next = results.tracks.next
@@ -501,7 +501,7 @@ priv fn apply_first(mut state: State, results: music.SearchResults, mut cmds: ui
     for i in 0..results.artists.items.len() {
         let item = results.artists.items[i].clone()
         n += request_art(mut state, artwork_url(item.artwork), mut cmds)
-        state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(item.followers)))
+        state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(lang, item.followers)))
         state.artists.push(item)
     }
     for i in 0..results.playlists.items.len() {
@@ -517,7 +517,7 @@ priv fn apply_first(mut state: State, results: music.SearchResults, mut cmds: ui
     let _ = n
 }
 
-priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
+priv fn apply_more(lang: music.Language, mut state: State, kind: Kind, results: music.SearchResults, mut cmds: ui.Cmds<desktop.Msg>) {
     let n: u64 = 0u64
     match kind {
         .Tracks => {
@@ -542,7 +542,7 @@ priv fn apply_more(mut state: State, kind: Kind, results: music.SearchResults, m
             for i in 0..results.artists.items.len() {
                 let item = results.artists.items[i].clone()
                 n += request_art(mut state, artwork_url(item.artwork), mut cmds)
-                state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(item.followers)))
+                state.artist_meta.push(label_meta(item.name, desktop.text.library_meta_followers(lang, item.followers)))
                 state.artists.push(item)
             }
             state.artists_next = results.artists.next
@@ -661,21 +661,21 @@ priv fn image_key(state: State, url: str) -> Option<ui.ImageId> {
     .None
 }
 
-priv fn section_label(kind: Kind) -> str {
+priv fn section_label(lang: music.Language, kind: Kind) -> str {
     match kind {
-        .Tracks => desktop.text.search_section_songs()
-        .Albums => desktop.text.search_section_albums()
-        .Artists => desktop.text.search_section_artists()
-        .Playlists => desktop.text.search_section_playlists()
+        .Tracks => desktop.text.search_section_songs(lang)
+        .Albums => desktop.text.search_section_albums(lang)
+        .Artists => desktop.text.search_section_artists(lang)
+        .Playlists => desktop.text.search_section_playlists(lang)
     }
 }
 
-priv fn load_more_label(kind: Kind) -> str {
+priv fn load_more_label(lang: music.Language, kind: Kind) -> str {
     match kind {
-        .Tracks => desktop.text.search_load_more_songs()
-        .Albums => desktop.text.search_load_more_albums()
-        .Artists => desktop.text.search_load_more_artists()
-        .Playlists => desktop.text.search_load_more_playlists()
+        .Tracks => desktop.text.search_load_more_songs(lang)
+        .Albums => desktop.text.search_load_more_albums(lang)
+        .Artists => desktop.text.search_load_more_artists(lang)
+        .Playlists => desktop.text.search_load_more_playlists(lang)
     }
 }
 
@@ -699,7 +699,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, now: desktop.she
         .Header(kind) => {
             let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
             v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: HEADER_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
-                v.text("label", section_label(kind), st)
+                v.text("label", section_label(pal.lang, kind), st)
                 v.describe_heading()
             }
         }
@@ -733,7 +733,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, now: desktop.she
                 let item = state.albums[index]
                 let meta = state.album_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_album(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenAlbum(index)), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_album(pal.lang), image, inner_w, pal, desktop.Msg.Search(Msg.OpenAlbum(index)), mut v)
             }
         }
         .Artist(index) => {
@@ -741,7 +741,7 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, now: desktop.she
                 let item = state.artists[index]
                 let meta = state.artist_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_artist(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenArtist(index)), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_artist(pal.lang), image, inner_w, pal, desktop.Msg.Search(Msg.OpenArtist(index)), mut v)
             }
         }
         .Playlist(index) => {
@@ -749,18 +749,18 @@ priv fn draw_row(state: State, row: Row, ix: u64, inner_w: f32, now: desktop.she
                 let item = state.playlists[index]
                 let meta = state.playlist_meta[index]
                 let image = image_key(state, artwork_url(item.artwork))
-                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_playlist(), image, inner_w, pal, desktop.Msg.Search(Msg.OpenPlaylist(index)), mut v)
+                draw_nav_row(ix, item.name, meta.subtitle, meta.label, desktop.text.palette_kind_playlist(pal.lang), image, inner_w, pal, desktop.Msg.Search(Msg.OpenPlaylist(index)), mut v)
             }
         }
         .LoadMore(kind) => {
             v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: MORE_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
-                design.button(mut v, "load_more", load_more_label(kind), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Search(Msg.LoadMore(kind)))
+                design.button(mut v, "load_more", load_more_label(pal.lang, kind), design.ButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Search(Msg.LoadMore(kind)))
             }
         }
         .LoadingMore(_kind) => {
             let st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
             v.row_ix(ix, ui.Box { w: .Fill, h: .Fixed { pt: MORE_ROW_H }, align: .Center, pad: ui.Insets.xy(design.SONG_ROW_PAD_X, 0.0) }) { mut v =>
-                v.text("loading_more", desktop.text.search_loading_more(), st)
+                v.text("loading_more", desktop.text.search_loading_more(pal.lang), st)
             }
         }
     }

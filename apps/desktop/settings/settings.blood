@@ -46,6 +46,7 @@ pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
     SetTheme(u64)
+    SetLanguage(u64)
     ToggleStartWithWindows
     ToggleCloseToTray
     TypedClientId(str)
@@ -87,7 +88,7 @@ pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: desig
     let title_style = desktop.shell.title_style(mut v, pal)
     v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page_header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-            v.text("title", desktop.text.settings_title(), title_style)
+            v.text("title", desktop.text.settings_title(pal.lang), title_style)
             v.describe_heading()
         }
         design.divider(mut v, "header_line", pal)
@@ -106,9 +107,9 @@ pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: desig
                     mut v,
                     "settings_failed",
                     design.ErrorState {
-                        title: desktop.text.settings_load_failed()
-                        body: desktop.text.problem_line(problem)
-                        retry_label: desktop.text.action_try_again()
+                        title: desktop.text.settings_load_failed(pal.lang)
+                        body: desktop.text.problem_line(pal.lang, problem)
+                        retry_label: desktop.text.action_try_again(pal.lang)
                     },
                     pal,
                     .Some(desktop.Msg.Settings(Msg.Reload)),
@@ -139,9 +140,9 @@ pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: desig
 priv fn draw_flash(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let line = match state.flash {
         .None => "",
-        .Saved => desktop.text.settings_saved(),
-        .CacheCleared => desktop.text.settings_cache_cleared(),
-        .Error { problem } => desktop.text.problem_line(problem)
+        .Saved => desktop.text.settings_saved(pal.lang),
+        .CacheCleared => desktop.text.settings_cache_cleared(pal.lang),
+        .Error { problem } => desktop.text.problem_line(pal.lang, problem)
     }
     if line.len() == 0u64 { return }
     let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
@@ -160,23 +161,23 @@ priv fn section(mut v: ui.View<desktop.Msg>, key: str, label: str, pal: design.P
 }
 
 priv fn draw_updates(updates: desktop.updates.State, live: bool, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
-    let detail = if live { desktop.text.updates_line(updates.phase) } else { desktop.text.updates_demo() }
+    let detail = if live { desktop.text.updates_line(pal.lang, updates.phase) } else { desktop.text.updates_demo(pal.lang) }
     let busy = updates.phase is .Checking | .Downloading { .. } | .Applying
-    section(mut v, "updates", desktop.text.settings_updates(), pal, |mut v| {
-        design.card_row(mut v, "update", design.CardRowSpec { title: desktop.text.settings_version(), detail: detail.clone() }, pal, |mut v| {
+    section(mut v, "updates", desktop.text.settings_updates(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "update", design.CardRowSpec { title: desktop.text.settings_version(pal.lang), detail: detail.clone() }, pal, |mut v| {
             if updates.staged is .Some(_) {
-                design.button(mut v, "update_now", desktop.text.action_restart_update(), design.ButtonSpec { kind: .Primary, disabled: busy }, pal, desktop.Msg.Updates(desktop.updates.Msg.ApplyNow))
+                design.button(mut v, "update_now", desktop.text.action_restart_update(pal.lang), design.ButtonSpec { kind: .Primary, disabled: busy }, pal, desktop.Msg.Updates(desktop.updates.Msg.ApplyNow))
             } else {
-                design.button(mut v, "check_now", desktop.text.action_check_updates(), design.ButtonSpec { kind: .Secondary, disabled: busy || !live }, pal, desktop.Msg.Updates(desktop.updates.Msg.CheckNow))
+                design.button(mut v, "check_now", desktop.text.action_check_updates(pal.lang), design.ButtonSpec { kind: .Secondary, disabled: busy || !live }, pal, desktop.Msg.Updates(desktop.updates.Msg.CheckNow))
             }
         })
         design.divider(mut v, "line", pal)
         let notes = updates.has_notes()
-        let title = if notes { desktop.text.updates_notes_title(updates.notes_version) } else { desktop.text.updates_history() }
+        let title = if notes { desktop.text.updates_notes_title(pal.lang, updates.notes_version) } else { desktop.text.updates_history(pal.lang) }
         design.card_row(mut v, "notes", design.CardRowSpec { title }, pal, |mut v| {
-            design.button(mut v, "all_versions", desktop.text.action_all_versions(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenReleases))
+            design.button(mut v, "all_versions", desktop.text.action_all_versions(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenReleases))
             if notes {
-                let label = if updates.notes_open { desktop.text.action_hide() } else { desktop.text.action_show() }
+                let label = if updates.notes_open { desktop.text.action_hide(pal.lang) } else { desktop.text.action_show(pal.lang) }
                 design.button(mut v, "toggle_notes", label, design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Updates(desktop.updates.Msg.ToggleNotes))
             }
         })
@@ -198,40 +199,54 @@ priv fn draw_notes(notes: str, pal: design.Palette, mut v: ui.View<desktop.Msg>)
 
 priv fn draw_appearance(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let labels: [str; 3] = [
-        desktop.text.theme_dark(),
-        desktop.text.theme_light(),
-        desktop.text.theme_follow_windows(),
+        desktop.text.theme_dark(pal.lang),
+        desktop.text.theme_light(pal.lang),
+        desktop.text.theme_follow_windows(pal.lang),
     ]
+    let languages: [str; 3] = [
+        desktop.text.theme_follow_windows(pal.lang),
+        desktop.text.language_english(),
+        desktop.text.language_spanish(),
+    ]
+    let language: u64 = match state.prefs.language {
+        .FollowWindows => 0u64,
+        .English => 1u64,
+        .Spanish => 2u64
+    }
     let selected: u64 = match state.prefs.theme {
         .Dark => 0u64,
         .Light => 1u64,
         .FollowWindows => 2u64
     }
-    section(mut v, "appearance", desktop.text.settings_appearance(), pal, |mut v| {
-        design.card_row(mut v, "theme_row", design.CardRowSpec { icon: .Some(.Theme), title: desktop.text.settings_theme() }, pal, |mut v| {
+    section(mut v, "appearance", desktop.text.settings_appearance(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "theme_row", design.CardRowSpec { icon: .Some(.Theme), title: desktop.text.settings_theme(pal.lang) }, pal, |mut v| {
             design.segments(mut v, "theme", labels, selected, pal, |i| desktop.Msg.Settings(Msg.SetTheme(i)))
         })
+        design.divider(mut v, "line_language", pal)
+        design.card_row(mut v, "language_row", design.CardRowSpec { icon: .Some(.Globe), title: desktop.text.settings_language(pal.lang) }, pal, |mut v| {
+            design.segments(mut v, "language", languages, language, pal, |i| desktop.Msg.Settings(Msg.SetLanguage(i)))
+        })
         design.divider(mut v, "line_1", pal)
-        design.switch(mut v, "start_with_windows", desktop.text.settings_start_with_windows(), design.SwitchSpec { checked: state.prefs.start_with_windows, icon: .Some(.Power), pad_x: design.CARD_PAD_X }, pal, desktop.Msg.Settings(Msg.ToggleStartWithWindows))
+        design.switch(mut v, "start_with_windows", desktop.text.settings_start_with_windows(pal.lang), design.SwitchSpec { checked: state.prefs.start_with_windows, icon: .Some(.Power), pad_x: design.CARD_PAD_X }, pal, desktop.Msg.Settings(Msg.ToggleStartWithWindows))
         design.divider(mut v, "line_2", pal)
-        design.switch(mut v, "close_to_tray", desktop.text.settings_close_to_tray(), design.SwitchSpec { checked: state.prefs.close_to_tray, icon: .Some(.Tray), pad_x: design.CARD_PAD_X }, pal, desktop.Msg.Settings(Msg.ToggleCloseToTray))
+        design.switch(mut v, "close_to_tray", desktop.text.settings_close_to_tray(pal.lang), design.SwitchSpec { checked: state.prefs.close_to_tray, icon: .Some(.Tray), pad_x: design.CARD_PAD_X }, pal, desktop.Msg.Settings(Msg.ToggleCloseToTray))
     })
 }
 
 priv fn draw_playback(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let retry = state.player is .Failed { .. } | .BuildExpired
-    section(mut v, "playback", desktop.text.settings_playback(), pal, |mut v| {
-        design.card_row(mut v, "player", design.CardRowSpec { icon: .Some(.Music), title: desktop.text.settings_player(), detail: desktop.text.player_setup_line(state.player) }, pal, |mut v| {
+    section(mut v, "playback", desktop.text.settings_playback(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "player", design.CardRowSpec { icon: .Some(.Music), title: desktop.text.settings_player(pal.lang), detail: desktop.text.player_setup_line(pal.lang, state.player) }, pal, |mut v| {
             if retry {
-                design.button(mut v, "retry_player", desktop.text.action_retry(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.RetryPlayer))
+                design.button(mut v, "retry_player", desktop.text.action_retry(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.RetryPlayer))
             }
-            design.button(mut v, "open_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+            design.button(mut v, "open_setup", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
         })
         design.divider(mut v, "line", pal)
         design.card_row(mut v, "quality", design.CardRowSpec {
             icon: .Some(.Volume)
-            title: desktop.text.settings_quality()
-            detail: desktop.text.settings_quality_detail(state.player, state.quality)
+            title: desktop.text.settings_quality(pal.lang)
+            detail: desktop.text.settings_quality_detail(pal.lang, state.player, state.quality)
         }, pal, |mut _v| {})
     })
 }
@@ -240,15 +255,15 @@ priv fn draw_account(state: State, pal: design.Palette, mut v: ui.View<desktop.M
     let active = state.session.is_active()
     let signing_in = state.session is .SigningIn { .. }
     let can_sign_in = music.normalize_client_id(state.client_id_text).len() > 0u64
-    section(mut v, "account", desktop.text.settings_account(), pal, |mut v| {
-        design.card_row(mut v, "session", design.CardRowSpec { icon: .Some(.User), title: desktop.text.session_line(state.session) }, pal, |mut v| {
+    section(mut v, "account", desktop.text.settings_account(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "session", design.CardRowSpec { icon: .Some(.User), title: desktop.text.session_line(pal.lang, state.session) }, pal, |mut v| {
             if active {
-                design.button(mut v, "sign_out", desktop.text.action_sign_out(), design.ButtonSpec { kind: .Secondary, disabled: state.sign_out_pending }, pal, desktop.Msg.Settings(Msg.SignOut))
+                design.button(mut v, "sign_out", desktop.text.action_sign_out(pal.lang), design.ButtonSpec { kind: .Secondary, disabled: state.sign_out_pending }, pal, desktop.Msg.Settings(Msg.SignOut))
             } else if signing_in {
-                design.button(mut v, "open_setup_signing", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+                design.button(mut v, "open_setup_signing", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Settings(Msg.OpenSetup))
             } else {
-                design.button(mut v, "open_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenSetup))
-                design.button(mut v, "sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Secondary, disabled: !can_sign_in || state.session_pending }, pal, desktop.Msg.Settings(Msg.SignIn))
+                design.button(mut v, "open_setup", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenSetup))
+                design.button(mut v, "sign_in", desktop.text.action_sign_in(pal.lang), design.ButtonSpec { kind: .Secondary, disabled: !can_sign_in || state.session_pending }, pal, desktop.Msg.Settings(Msg.SignIn))
             }
         })
         design.divider(mut v, "line", pal)
@@ -258,38 +273,38 @@ priv fn draw_account(state: State, pal: design.Palette, mut v: ui.View<desktop.M
 
 priv fn draw_client_id(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let can_save = music.normalize_client_id(state.client_id_text).len() > 0u64 && !state.saving
-    let detail = if state.client_id_error { desktop.text.settings_client_id_invalid() } else { desktop.text.settings_client_id_hint() }
-    design.card_row(mut v, "client_id", design.CardRowSpec { icon: .Some(.Key), title: desktop.text.settings_client_id(), detail }, pal, |mut _v| {})
+    let detail = if state.client_id_error { desktop.text.settings_client_id_invalid(pal.lang) } else { desktop.text.settings_client_id_hint(pal.lang) }
+    design.card_row(mut v, "client_id", design.CardRowSpec { icon: .Some(.Key), title: desktop.text.settings_client_id(pal.lang), detail }, pal, |mut _v| {})
     v.row("client_edit", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_2, pad: ui.Insets { left: design.CARD_PAD_X + design.ICON_SM + design.CARD_ICON_GAP, top: 0.0, right: design.CARD_PAD_X, bottom: design.SPACE_4 } }) { mut v =>
-        design.text_field(mut v, "client_id_field", desktop.text.settings_client_id(), state.client_id_text, pal, false, |move text| desktop.Msg.Settings(desktop.settings.Msg.TypedClientId(text)))
+        design.text_field(mut v, "client_id_field", desktop.text.settings_client_id(pal.lang), state.client_id_text, pal, false, |move text| desktop.Msg.Settings(desktop.settings.Msg.TypedClientId(text)))
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Settings(Msg.SaveClientId))
-        design.button(mut v, "save_client_id", desktop.text.action_save(), design.ButtonSpec { kind: .Secondary, disabled: !can_save }, pal, desktop.Msg.Settings(Msg.SaveClientId))
+        design.button(mut v, "save_client_id", desktop.text.action_save(pal.lang), design.ButtonSpec { kind: .Secondary, disabled: !can_save }, pal, desktop.Msg.Settings(Msg.SaveClientId))
     }
 }
 
 priv fn draw_cache(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let summary = if state.cache_loading {
-        desktop.text.settings_cache_loading()
+        desktop.text.settings_cache_loading(pal.lang)
     } else if state.cache_failed is .Some(problem) {
-        desktop.text.problem_line(problem)
+        desktop.text.problem_line(pal.lang, problem)
     } else if state.cache_info is .Some(info) {
-        desktop.text.settings_cache_usage(info.bytes_on_disk, info.limit_bytes)
+        desktop.text.settings_cache_usage(pal.lang, info.bytes_on_disk, info.limit_bytes)
     } else {
-        desktop.text.settings_cache_loading()
+        desktop.text.settings_cache_loading(pal.lang)
     }
-    let label = if state.clearing { desktop.text.settings_clearing() } else { desktop.text.settings_clear_cache() }
-    section(mut v, "cache", desktop.text.settings_cache(), pal, |mut v| {
-        design.card_row(mut v, "artwork", design.CardRowSpec { icon: .Some(.Album), title: desktop.text.settings_cache_artwork(), detail: summary.clone() }, pal, |mut v| {
+    let label = if state.clearing { desktop.text.settings_clearing(pal.lang) } else { desktop.text.settings_clear_cache(pal.lang) }
+    section(mut v, "cache", desktop.text.settings_cache(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "artwork", design.CardRowSpec { icon: .Some(.Album), title: desktop.text.settings_cache_artwork(pal.lang), detail: summary.clone() }, pal, |mut v| {
             design.button(mut v, "clear_cache", label, design.ButtonSpec { kind: .Secondary, disabled: state.clearing }, pal, desktop.Msg.Settings(Msg.ClearCache))
         })
     })
 }
 
 priv fn draw_about(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
-    section(mut v, "about", desktop.text.settings_about(), pal, |mut v| {
-        design.card_row(mut v, "version", design.CardRowSpec { title: music.product.NAME.clone(), detail: desktop.text.settings_version() }, pal, |mut v| { design.logo(mut v, "logo", design.LOGO_SM, logo, pal) })
+    section(mut v, "about", desktop.text.settings_about(pal.lang), pal, |mut v| {
+        design.card_row(mut v, "version", design.CardRowSpec { title: music.product.NAME.clone(), detail: desktop.text.settings_version(pal.lang) }, pal, |mut v| { design.logo(mut v, "logo", design.LOGO_SM, logo, pal) })
         design.divider(mut v, "line", pal)
-        design.card_row(mut v, "licences", design.CardRowSpec { title: desktop.text.settings_licences_title(), detail: desktop.text.settings_licences_body() }, pal, |mut _v| {})
+        design.card_row(mut v, "licences", design.CardRowSpec { title: desktop.text.settings_licences_title(pal.lang), detail: desktop.text.settings_licences_body(pal.lang) }, pal, |mut _v| {})
     })
 }
 
@@ -334,6 +349,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
                 _ => return desktop.shell.Outcome.none()
             }
             state.prefs.theme = mode
+            save(mut state, ctx.owner)
+        }
+        .SetLanguage(index) => {
+            state.prefs.language = match index {
+                0u64 => music.LanguageMode.FollowWindows
+                1u64 => music.LanguageMode.English
+                2u64 => music.LanguageMode.Spanish
+                _ => return desktop.shell.Outcome.none()
+            }
             save(mut state, ctx.owner)
         }
         .ToggleStartWithWindows => {

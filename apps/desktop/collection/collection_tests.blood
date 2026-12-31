@@ -101,7 +101,7 @@ test "owned playlist edits undo removals, refuse edits on others and roll back a
         let out2 = desktop.collection.on(mut app.collection, desktop.collection.Msg.Page(answer), ctx, mut cmds2)
         assert out2.requests == 0u64
         assert !is_saved(app.collection, uri)
-        assert app.collection.toast_message == desktop.text.problem_line(problem)
+        assert app.collection.toast_message == desktop.text.problem_line(music.Language.English, problem)
         assert app.collection.save_pending.is_empty()
     }
 }
@@ -144,7 +144,7 @@ test "collection menus and dialogs mark the player modal and move focus" {
         let _ = desktop.collection.on(mut app.collection, Msg.MenuOpen(0u64), ctx, mut cmds)
         let open_effects = collect_modal_effects(mut cmds)
         assert sent_modal(open_effects.sends, true)
-        assert open_effects.focus == .Some(menu_item_id(first_enabled_menu_item(app.collection)))
+        assert open_effects.focus == .Some(menu_item_id(first_enabled_menu_item(music.Language.English, app.collection)))
 
         let cmds = ui.Cmds.new<desktop.Msg>()
         let _ = desktop.collection.on(mut app.collection, Msg.MenuClose, ctx, mut cmds)
