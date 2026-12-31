@@ -75,7 +75,7 @@ and loopback HTTP.
   `.Ok(false)`, and provider failures answer `.Err` with the helper result code only.
 - **Processes.** `Processes.start` validates the spec, allocates one of 16 native process
   records and queues a job on a four-worker Blood pool. A worker calls `CreateProcessW` with
-  `CREATE_NO_WINDOW` in a kill-on-close job object, using an explicit inherited-handle list and
+  `CREATE_NO_WINDOW`, or `DETACHED_PROCESS` without pipes, in a kill-on-close job object, using an explicit inherited-handle list and
   standard Windows argv quoting. Stdout and stderr are read in 8 KiB chunks, stdin is queued
   (1 MiB bound) and written by a per-process writer thread, and events (`Started`, `Stdout`,
   `Stderr`, `Exited`, `Failed`) are delivered in order on the caller's sink from a bounded
