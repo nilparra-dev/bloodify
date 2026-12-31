@@ -8,6 +8,12 @@ The guide opens the first time and saves your progress. It takes about five minu
 2. **Turn on playback.** Bloodify downloads Soloist, Spotify's player without a window. Create a key on the [Soloist page](https://developer.spotify.com/dashboard/soloist) and paste it. Soloist keeps the key. Bloodify does not.
 3. **Approve the player.** In the Spotify app, open the devices menu and choose **Bloodify**. You can do it on this PC or on a phone on the same network, and only once. In the same menu, set the device to **Lossless** or **Very high**.
 
+If a phone does not list Bloodify:
+
+- **iPhone:** turn on Spotify in **Settings > Privacy & Security > Local Network**, then close Spotify and open it again.
+- Use the same Wi-Fi as the PC, not a guest network or a VPN.
+- In Windows, set the Wi-Fi as a **private** network, and allow Soloist if Windows asks.
+
 A Spotify developer app works for its owner and up to five people added by hand.
 
 If something fails later, Bloodify takes you back to the step that needs attention. You can also open **Set Up Playback** in the sidebar.
@@ -66,6 +72,6 @@ If the new version does not start, the previous one comes back.
 | Settings, covers, log and Soloist | `%LOCALAPPDATA%\Bloodify` |
 | Spotify sign-in | Windows Credential Manager, as `Bloodify.SpotifyTokens` |
 
-Signing out deletes the saved library, covers and sign-in. The uninstaller removes the app, Soloist and the caches, and asks before deleting your settings and sign-in.
+Signing out deletes the saved library, covers and sign-in. The uninstaller removes the app, Soloist and the caches, and asks before deleting your settings, sign-in and player setup. If you keep them, a new install does not ask for them again.
 
 If something goes wrong, `%LOCALAPPDATA%\Bloodify\bloodify.log` says why.
