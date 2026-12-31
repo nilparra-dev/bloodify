@@ -557,6 +557,54 @@ test "the notes of an installed update survive the restart and are announced onc
     }
 }
 
+test "a version that did not start is not installed again until the user asks" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-skip-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let manifest = manifest_json("1.1.0", "${base}/Bloodify-Setup-1.1.0.exe", all_sha(0xa5u8), 4u64, "")
+        let responses: Vec<ScriptedResponse> = []
+        for _ in 0..2u64 {
+            responses.push(text_response(release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)))
+            responses.push(text_response(manifest))
+            responses.push(text_response(sig_hex()))
+        }
+        responses.push(ok(std.bytes.of_str("exe!")))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let paths = paths_from_env()
+                assert write_result(paths, ApplyResult { status: RESULT_ROLLED_BACK.clone(), version: "1.1.0" }) is .Ok(())
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                for _ in 0..5u64 { pump_tick(mut state, ctx) }
+                assert state.phase is .RolledBack { version } && version == "1.1.0"
+                assert get_calls(transport) == 3u64 && state.staged is .None
+
+                // Another launch still remembers it, and the button tries again.
+                let restarted = new_state_impl()
+                pump_tick(mut restarted, ctx)
+                assert restarted.skipped_version == "1.1.0" && get_calls(transport) == 3u64
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let _ = on_impl(mut restarted, Msg.CheckNow, ctx, mut cmds)
+                for _ in 0..4u64 { pump_tick(mut restarted, ctx) }
+                assert restarted.phase is .Staged { version } && version == "1.1.0"
+            }
+        }
+    }
+}
+
 test "helper script carries paths, probe flag and installer hash" {
     let script = helper_script()
     assert script.contains("/VERYSILENT") && script.contains("/NORESTART") && script.contains("/SUPPRESSMSGBOXES") && script.contains("/CLOSEAPPLICATIONS")

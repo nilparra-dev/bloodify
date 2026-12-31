@@ -71,6 +71,8 @@ pub struct SavedState {
     /// The version `notes` describes: the staged one, or the one it became once installed.
     pub notes_version: str = ""
     pub notes: str = ""
+    /// The version that did not start and was put back. The daily check leaves it alone.
+    pub skipped_version: str = ""
 }
 
 /// Pending update marker stored in `updates\pending.json`.
@@ -124,6 +126,7 @@ priv fn sanitize_saved(s: SavedState) -> SavedState {
         staged_version: bounded_text(s.staged_version, 32u64)
         notes_version: bounded_text(s.notes_version, 32u64)
         notes: bounded_text(s.notes, MAX_NOTES_BYTES)
+        skipped_version: bounded_text(s.skipped_version, 32u64)
     }
 }
 
