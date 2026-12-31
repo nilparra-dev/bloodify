@@ -13,9 +13,7 @@
 #define WH_MEDIA_THUMB_MAX_DIM 256u
 #define WH_MEDIA_FIELD_MAX_BYTES 4096u
 
-// ---------------------------------------------------------------------------
 // GUIDs (defined locally so no uuid.lib symbols are required)
-// ---------------------------------------------------------------------------
 static const GUID k_iid_unknown = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 static const GUID k_iid_agile_object = { 0x94EA2B94, 0xE9CC, 0x49E0, { 0xC0, 0xFF, 0xEE, 0x64, 0xCA, 0x8F, 0x5B, 0x90 } };
 static const GUID k_iid_activation_factory = { 0x00000035, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
@@ -28,9 +26,7 @@ static const GUID k_iid_output_stream = { 0x905A0FE6, 0xBC53, 0x11DF, { 0x8C, 0x
 static const GUID k_iid_random_access_stream = { 0x905A0FE1, 0xBC53, 0x11DF, { 0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA } };
 static const GUID k_iid_random_access_reference_statics = { 0x857309DC, 0x3FBF, 0x4E7D, { 0x98, 0x6F, 0xEF, 0x3B, 0x1A, 0x07, 0xA9, 0x64 } };
 
-// ---------------------------------------------------------------------------
 // Minimal IUnknown / IInspectable helpers
-// ---------------------------------------------------------------------------
 typedef HRESULT (STDMETHODCALLTYPE *WhQueryInterfaceFn)(void *self, const GUID *riid, void **out);
 typedef ULONG (STDMETHODCALLTYPE *WhAddRefFn)(void *self);
 typedef ULONG (STDMETHODCALLTYPE *WhReleaseFn)(void *self);
@@ -306,9 +302,7 @@ typedef struct WhButtonArgsVtbl {
 } WhButtonArgsVtbl;
 typedef struct WhButtonArgs { const WhButtonArgsVtbl *vtbl; } WhButtonArgs;
 
-// ---------------------------------------------------------------------------
 // Media state
-// ---------------------------------------------------------------------------
 static SRWLOCK g_media_lock = SRWLOCK_INIT;
 static void *g_smtc = NULL;
 static bool g_smtc_tried = false;
@@ -456,9 +450,7 @@ static bool wait_async_op(void *op_raw, uint32_t timeout_ms) {
     return done;
 }
 
-// ---------------------------------------------------------------------------
 // PNG encoder with stored DEFLATE blocks (no external libraries)
-// ---------------------------------------------------------------------------
 static uint32_t png_crc32(const uint8_t *data, size_t len, uint32_t crc) {
     crc = ~crc;
     for (size_t i = 0u; i < len; i++) {
@@ -662,9 +654,7 @@ static void *make_thumbnail_reference(const uint8_t *rgba, uint32_t w, uint32_t 
     return ref_raw;
 }
 
-// ---------------------------------------------------------------------------
 // Initialisation and updates
-// ---------------------------------------------------------------------------
 
 void wh_media_thread_init(HWND hwnd) {
     AcquireSRWLockExclusive(&g_media_lock);

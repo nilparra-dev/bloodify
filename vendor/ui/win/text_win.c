@@ -160,6 +160,7 @@ struct UiText {
     uint32_t               ct_mask_cap;
     bool                   cleartype;
     bool                   atlas_full;
+    uint32_t               atlas_gen;
     bool                   last_shape_complete;
     ShapedGlyph           *shaped;
     uint32_t               shaped_cap;
@@ -474,6 +475,7 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
 }
 
 static void forget_glyphs(UiText *t) {
+    t->atlas_gen++;
     clear_shape_cache(t);
     memset(t->glyphs, 0, sizeof(t->glyphs));
     memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
@@ -2075,6 +2077,8 @@ bool ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1) {
     t->dirty_y1 = 0u;
     return true;
 }
+
+uint32_t ui_text_atlas_gen(const UiText *t) { return t ? t->atlas_gen : 0u; }
 
 const uint8_t *ui_text_atlas(const UiText *t) {
     return t ? t->atlas : NULL;

@@ -358,8 +358,6 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
     let runtime: Runtime = start_runtime()
     defer stop_runtime(move runtime)
 
-    // ---- Account ----
-
     fn account_session(owner: music.OwnerId, client_id: str) -> music.RequestId {
         let started = begin_account(runtime, owner)
         let req = started.0
@@ -431,8 +429,6 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         pump_host_ops(runtime)
         drain_account(runtime, max)
     }
-
-    // ---- Catalog ----
 
     fn playlists(owner: music.OwnerId, cursor: music.PageCursor) -> music.RequestId {
         submit_catalog(runtime, owner, CatalogJob.Playlists { cursor })

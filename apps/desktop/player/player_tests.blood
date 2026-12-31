@@ -57,8 +57,6 @@ priv fn harness_on(mut s: Harness, move msg: desktop.Msg, move cmds: ui.Cmds<des
     cmds
 }
 
-// --- Scripted failing Player for optimistic rollback ---
-
 priv struct RefuseState {
     events: std.VecDeque<music.PlayerEvent>
 }
@@ -358,8 +356,6 @@ test "one-second tick advances the displayed position while playing" {
         assert scene.a11y.speak(time_id).contains("0:12")
     }
 }
-
-// --- Focused text field harness ---
 
 priv enum KbMsg {
     Player(desktop.Msg)

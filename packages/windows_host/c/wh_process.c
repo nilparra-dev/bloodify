@@ -220,9 +220,7 @@ uint64_t wh_proc_create(void) {
     return id;
 }
 
-// ---------------------------------------------------------------------------
 // Command line and argument decoding
-// ---------------------------------------------------------------------------
 
 typedef struct WhWStr {
     wchar_t *p;
@@ -339,9 +337,7 @@ static void free_args(wchar_t **args, size_t count) {
     free(args);
 }
 
-// ---------------------------------------------------------------------------
 // Stdin writer thread
-// ---------------------------------------------------------------------------
 
 static DWORD WINAPI proc_writer_thread(LPVOID param) {
     uint64_t id = (uint64_t)(uintptr_t)param;
@@ -408,9 +404,7 @@ static DWORD WINAPI proc_writer_thread(LPVOID param) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Start
-// ---------------------------------------------------------------------------
 
 static bool handle_list_attr(LPPROC_THREAD_ATTRIBUTE_LIST *out_list, HANDLE *inherit, DWORD count) {
     *out_list = NULL;
@@ -711,9 +705,7 @@ cleanup:
     return 0u;
 }
 
-// ---------------------------------------------------------------------------
 // Events
-// ---------------------------------------------------------------------------
 
 static void proc_read_stream(WhProc *p, HANDLE read_handle, uint32_t kind, bool *stream_dead) {
     if (read_handle == NULL || *stream_dead) return;
@@ -903,9 +895,7 @@ uint32_t wh_proc_next_event(uint64_t id, uint32_t timeout_ms, uint32_t *kind_out
     }
 }
 
-// ---------------------------------------------------------------------------
 // Calls from any thread
-// ---------------------------------------------------------------------------
 
 uint32_t wh_proc_write(uint64_t id, const uint8_t *data, uint64_t len) {
     if (len > 0u && data == NULL) return ERROR_INVALID_PARAMETER;
