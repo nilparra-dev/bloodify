@@ -120,7 +120,7 @@ jobs:
             installer_url = $url
             sha256 = $hash
             size_bytes = $size
-            notes = "Bloodify $version"
+            notes = & .\scripts\changelog-section.ps1 -Version $version
           } | ConvertTo-Json -Compress
           $utf8 = [Text.UTF8Encoding]::new($false)
           $manifestPath = Join-Path (Resolve-Path dist).Path 'update.json'
@@ -171,10 +171,7 @@ jobs:
           foreach ($file in $files) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "missing release asset $file" }
           }
-          $changelog = (Get-Content -Raw CHANGELOG.md).Replace("`r`n", "`n")
-          $section = [regex]::Match($changelog, '(?ms)^## \[' + [regex]::Escape($version) + '\][^\n]*\n(.*?)(?=^## |\z)')
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and -not $section.Success) { throw "CHANGELOG.md has no section for $version" }
-          $changes = if ($section.Success) { $section.Groups[1].Value.Trim() } else { "Test build of $version." }
+          $changes = & .\scripts\changelog-section.ps1 -Version $version
           $hash = (Get-FileHash -LiteralPath $files[0] -Algorithm SHA256).Hash.ToLowerInvariant()
           $repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           $notes = @"
