@@ -11,8 +11,8 @@
 ;   %LOCALAPPDATA%\Programs\Bloodify\unins000.exe          (and unins000.dat)
 ;
 ; User data stays in %LOCALAPPDATA%\Bloodify and is never touched by install.
-; The uninstaller removes Soloist and the cache there, then asks whether to
-; also remove settings, update state and the Credential Manager tokens.
+; The uninstaller removes the Soloist program and the cache there, then asks whether
+; to also remove settings, update state, the player setup and the Credential Manager tokens.
 ;
 ; Compile with installer\build-installer.ps1, which reads packages\music\product.blood
 ; and passes:
@@ -131,7 +131,8 @@ begin
     RegDeleteValue(HKCU, RunKey, '{#AppName}');
 end;
 
-{ Removes Soloist and cached files. Settings, backups and update state stay. }
+{ Removes the Soloist program and cached files. Settings, update state and Soloist's own folder,
+  with its key and the approval from the Spotify app, stay for a future install. }
 procedure RemoveRuntimeFiles();
 var
   Data: String;
@@ -141,11 +142,9 @@ begin
   DeleteFile(Data + '\soloist.exe.new');
   DeleteFile(Data + '\soloist.exe.old');
   DeleteFile(Data + '\soloist.zip');
-  DeleteFile(Data + '\soloist.key.saved');
   DeleteFile(Data + '\library.cache');
   DeleteFile(Data + '\rate-gate');
   DeleteFile(Data + '\bloodify.log');
-  DelTree(Data + '\soloist', True, True, True);
   DelTree(Data + '\soloist-cache', True, True, True);
   DelTree(Data + '\artwork', True, True, True);
 end;
@@ -157,9 +156,9 @@ begin
     Result := ExpandConstant('{param:REMOVEDATA|0}') = '1'
   else
     Result := MsgBox(
-      'Also remove your Bloodify settings and saved Spotify sign-in?' + #13#10#13#10 +
-      'Choose No to keep settings, update state and the ' + '{#CredentialTarget}' +
-      ' credential for a future install. Choose Yes to remove them.',
+      'Also remove your Bloodify settings, Spotify sign-in and player setup?' + #13#10#13#10 +
+      'Choose No to keep them for a future install, so you do not have to set up Bloodify again. ' +
+      'Choose Yes to remove everything.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = idYes;
 end;
 

@@ -24,6 +24,6 @@ Only the latest version gets fixes. Problems in Spotify, Soloist, Windows or Blo
 - **Encryption.** HTTPS, hashes and signatures use Windows, not Blood's own code.
 - **What arrives from outside.** Spotify's answers, downloads and Soloist's messages have size limits and are checked before use.
 - **Log.** At most 256 KiB, only on your PC. It has failures, setup steps and the kind of page shown, never songs, searches, accounts, tokens or keys.
-- **Uninstall.** Asks before deleting your settings and sign-in.
+- **Uninstall.** Asks before deleting your settings, your sign-in and the Soloist folder with its key.
 
 Soloist's local connection has no password. It listens only on your PC, on a random port, but another program on the same PC could connect to it while it runs.
