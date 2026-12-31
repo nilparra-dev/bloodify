@@ -15,6 +15,7 @@ The first version, 0.1.0.
 - A player bar with a seek bar, shuffle, repeat, volume, the queue and your other Spotify devices, and a now playing screen with the cover in large.
 - Media keys, Windows media controls, taskbar buttons and a tray menu with a sleep timer.
 - Dark and light themes, or the one Windows uses.
+- English and Spanish. The app follows the language of Windows, and Settings can change it.
 - The app opens where you left it: song, second, volume, shuffle, repeat and window position.
 - An installer that needs no administrator rights and says what it will do first.
 - Signed updates that install on their own and go back to the previous version if the new one doesn't start. Settings has a button to look for one now and shows what changed.

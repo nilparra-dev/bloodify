@@ -43,6 +43,7 @@ Package {
             "wh_proc_release",
             "wh_proc_release_memory",
             "wh_desktop_system_prefers_dark",
+            "wh_desktop_system_is_spanish",
             "wh_desktop_open_url",
             "wh_desktop_open_spotify",
             "wh_desktop_spotify_installed",

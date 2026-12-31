@@ -55,6 +55,8 @@ pub layer Desktop.Memory: music.Desktop {
         true
     }
 
+    fn system_language() -> music.Language { .English }
+
     fn verify_authenticode(path: str) -> Result<music.AuthenticodeStatus, music.Problem> {
         // No real file is signed in memory.
         let _ = path

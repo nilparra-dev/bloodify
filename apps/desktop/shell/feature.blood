@@ -12,6 +12,8 @@ pub struct Ctx {
     pub window_h: f32
     /// True when the app runs on the live layers; false in `--demo` and headless demo tests.
     pub live: bool = false
+    /// The language of any text the feature keeps in its state.
+    pub lang: music.Language = .English
 }
 
 /// What a feature asks the shell to do after handling a message.

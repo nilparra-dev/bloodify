@@ -23,6 +23,7 @@ pub struct Sidebar {
     pub playlists: Vec<music.Playlist> = []
     /// Second line of each row, built when the playlists arrive.
     details: Vec<str> = []
+    lang: music.Language = .English
     covers: Vec<SidebarCover> = []
     pub loaded: bool = false
     pub failed: Option<music.Problem> = .None
@@ -144,9 +145,14 @@ priv fn Sidebar.cover(sidebar: Sidebar, i: u64) -> Option<ui.ImageId> {
     .None
 }
 
+pub fn Sidebar.set_language(mut sidebar: Sidebar, lang: music.Language) {
+    sidebar.lang = lang
+    sidebar.rebuild_list(true)
+}
+
 priv fn Sidebar.rebuild_list(mut sidebar: Sidebar, keep_offset: bool) {
     sidebar.details.clear()
-    for playlist in sidebar.playlists { sidebar.details.push(desktop.text.sidebar_playlist_detail(playlist.owner_name)) }
+    for playlist in sidebar.playlists { sidebar.details.push(desktop.text.sidebar_playlist_detail(sidebar.lang, playlist.owner_name)) }
     let total = sidebar.playlists.len()
     if sidebar.list_total == total { return }
     let offset = if keep_offset { sidebar.list.offset() } else { 0i64 }
@@ -169,8 +175,8 @@ pub fn draw_titlebar(nav: Nav, pal: design.Palette, mut v: ui.View<desktop.Msg>)
         v.row("brand", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, align: .Center, pad: ui.Insets { left: design.PAGE_EDGE, top: 0.0, right: design.SPACE_2, bottom: 0.0 } }) { mut v =>
             v.text("name", desktop.text.window_title(), name)
             v.space()
-            design.icon_button(mut v, "back", desktop.text.nav_back(), .ChevronLeft, design.IconButtonSpec { size: .Sm, disabled: nav.back.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Back))
-            design.icon_button(mut v, "forward", desktop.text.nav_forward(), .ChevronRight, design.IconButtonSpec { size: .Sm, disabled: nav.forward.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Forward))
+            design.icon_button(mut v, "back", desktop.text.nav_back(pal.lang), .ChevronLeft, design.IconButtonSpec { size: .Sm, disabled: nav.back.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Back))
+            design.icon_button(mut v, "forward", desktop.text.nav_forward(pal.lang), .ChevronRight, design.IconButtonSpec { size: .Sm, disabled: nav.forward.is_empty() }, pal, desktop.Msg.Shell(desktop.ShellMsg.Forward))
         }
     }
 }
@@ -183,26 +189,26 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
     v.col("sidebar", ui.Box { w: .Fixed { pt: design.SIDEBAR_W }, h: .Fill, pad: ui.Insets.xy(design.SPACE_2, 0.0) }) { mut v =>
         draw_find(mut v, pal)
         v.spacer("find_gap", .Fill, .Fixed { pt: design.SPACE_2 })
-        nav_item(mut v, "nav_home", desktop.text.nav_home(), .Home, nav.current is .Home, pal, Route.Home)
-        nav_item(mut v, "nav_search", desktop.text.nav_search(), .Search, nav.current is .Search, pal, Route.Search)
-        nav_item(mut v, "nav_library", desktop.text.nav_library(), .Library, nav.current is .Library, pal, Route.Library)
+        nav_item(mut v, "nav_home", desktop.text.nav_home(pal.lang), .Home, nav.current is .Home, pal, Route.Home)
+        nav_item(mut v, "nav_search", desktop.text.nav_search(pal.lang), .Search, nav.current is .Search, pal, Route.Search)
+        nav_item(mut v, "nav_library", desktop.text.nav_library(pal.lang), .Library, nav.current is .Library, pal, Route.Library)
         v.spacer("playlists_gap", .Fill, .Fixed { pt: design.SPACE_2 })
         v.row("playlists_head", ui.Box { w: .Fill, h: .Fixed { pt: design.SIDEBAR_ITEM_H }, align: .Center, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0) }) { mut v =>
-            v.text("label", desktop.text.nav_playlists(), section)
+            v.text("label", desktop.text.nav_playlists(pal.lang), section)
         }
         if !sidebar.loaded && sidebar.playlists.is_empty() {
             v.row("playlists_loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
-                v.text("text", desktop.text.playlists_loading(), hint)
+                v.text("text", desktop.text.playlists_loading(pal.lang), hint)
             }
             v.space()
         } else if sidebar.failed is .Some(_) && sidebar.playlists.is_empty() {
             v.row("playlists_failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
-                v.text("text", desktop.text.playlists_failed(), hint)
+                v.text("text", desktop.text.playlists_failed(pal.lang), hint)
             }
             v.space()
         } else if sidebar.playlists.is_empty() {
             v.row("playlists_empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_1) }) { mut v =>
-                v.text("text", desktop.text.playlists_empty(), hint)
+                v.text("text", desktop.text.playlists_empty(pal.lang), hint)
             }
             v.space()
         } else {
@@ -226,8 +232,8 @@ pub fn draw_sidebar(sidebar: Sidebar, nav: Nav, pal: design.Palette, screen: Scr
         v.col("sidebar_foot", ui.Box { w: .Fill, h: .Fixed { pt: design.SPACE_2 * 2.0 + design.DIVIDER_H }, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, design.SPACE_2) }) { mut v =>
             design.divider(mut v, "line", pal)
         }
-        nav_item(mut v, "nav_setup", desktop.text.nav_setup(), .Download, nav.current is .Setup, pal, Route.Setup)
-        nav_item(mut v, "nav_settings", desktop.text.nav_settings(), .Settings, nav.current is .Settings, pal, Route.Settings)
+        nav_item(mut v, "nav_setup", desktop.text.nav_setup(pal.lang), .Download, nav.current is .Setup, pal, Route.Setup)
+        nav_item(mut v, "nav_settings", desktop.text.nav_settings(pal.lang), .Settings, nav.current is .Settings, pal, Route.Settings)
     }
 }
 
@@ -248,9 +254,9 @@ priv fn draw_find(mut v: ui.View<desktop.Msg>, pal: design.Palette) {
     let keys_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted), opacity: FIND_KEYS_REST, hover_opacity: .Some(1.0), inherit_hover: true })
     v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.SIDEBAR_ITEM_PAD_X, 0.0), style: st }) { mut v =>
         v.on_click(desktop.Msg.Shell(desktop.ShellMsg.OpenPalette))
-        v.describe_label(desktop.text.nav_find())
+        v.describe_label(desktop.text.nav_find(pal.lang))
         design.icon(mut v, "icon", .Search, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
-        v.text("text", desktop.text.nav_find(), text_st)
+        v.text("text", desktop.text.nav_find(pal.lang), text_st)
         v.space()
         v.text("keys", desktop.text.nav_find_keys(), keys_st)
     }

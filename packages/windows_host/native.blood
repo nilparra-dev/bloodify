@@ -43,6 +43,7 @@ pub shareable extern service NativeSys {
 
     // Desktop, tray, media
     fn wh_desktop_system_prefers_dark() -> u32 = "wh_desktop_system_prefers_dark"
+    fn wh_desktop_system_is_spanish() -> u32 = "wh_desktop_system_is_spanish"
     fn wh_desktop_open_url(url: [u8]) -> u32 = "wh_desktop_open_url"
     fn wh_desktop_open_spotify() -> u32 = "wh_desktop_open_spotify"
     fn wh_desktop_spotify_installed() -> u32 = "wh_desktop_spotify_installed"

@@ -551,6 +551,11 @@ uint32_t wh_desktop_system_prefers_dark(void) {
     return value == 0u ? 1u : 0u;
 }
 
+/// 1 when Windows shows its own interface in Spanish, from any country.
+uint32_t wh_desktop_system_is_spanish(void) {
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_SPANISH ? 1u : 0u;
+}
+
 /// Opens an https URL in the default browser. Returns 0 on success, 2 for a refused URL, 1 when
 /// ShellExecute failed.
 uint32_t wh_desktop_open_url(const uint8_t *url, uint64_t len) {

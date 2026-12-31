@@ -105,16 +105,16 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
 
     v.col("queue_panel", ui.Box { w: .Fixed { pt: desktop.shell.QUEUE_PANEL_W }, h: .Fill, style: panel_style, gap: design.SPACE_3 }) { mut v =>
         v.row("queue_header", ui.Box { w: .Fill, h: .Fixed { pt: design.BUTTON_H_MD }, align: .Center, pad: ui.Insets { left: design.SONG_ROW_PAD_X, top: 0.0, right: design.SPACE_1, bottom: 0.0 } }) { mut v =>
-            v.text("title", desktop.text.queue_title(), title_style)
+            v.text("title", desktop.text.queue_title(pal.lang), title_style)
             v.describe_heading()
             v.space()
-            design.icon_button(mut v, "close", desktop.text.close(), .Close, design.IconButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Queue(Msg.Toggle))
+            design.icon_button(mut v, "close", desktop.text.close(pal.lang), .Close, design.IconButtonSpec { kind: .Ghost, size: .Sm }, pal, desktop.Msg.Queue(Msg.Toggle))
         }
         if empty {
             let spec = design.EmptyState {
                 icon: .Some(.Queue)
-                title: desktop.text.queue_empty_title()
-                body: desktop.text.queue_empty_body()
+                title: desktop.text.queue_empty_title(pal.lang)
+                body: desktop.text.queue_empty_body(pal.lang)
             }
             design.empty_state(mut v, "queue_empty", spec, pal, .None)
         } else {
@@ -123,7 +123,7 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
             for i in at.first..at.end {
                 if i >= state.rows.len() { break }
                 match state.rows[i] {
-                    .Heading(section) => draw_heading(mut v, i, section_title(section), section_style)
+                    .Heading(section) => draw_heading(mut v, i, section_title(pal.lang, section), section_style)
                     .Current => if state.queue.current is .Some(track) {
                         draw_row(state, pal, i, track, state.current_label, state.playing, row_text_w, mut v)
                     }
@@ -138,18 +138,18 @@ pub fn draw_panel(state: State, pal: design.Palette, screen: desktop.shell.Scree
             } })
         }
         if state.notice is .Some(problem) {
-            let line = desktop.text.problem_line(problem)
+            let line = desktop.text.problem_line(pal.lang, problem)
             design.fitted_text_box(mut v, "queue_notice", line, design.font(design.TYPE_XS, design.WEIGHT_REGULAR), inner_w, .Fill, notice_style)
             v.describe_label(line)
         }
     }
 }
 
-priv fn section_title(section: Section) -> str {
+priv fn section_title(lang: music.Language, section: Section) -> str {
     match section {
-        .Current => desktop.text.queue_now_playing()
-        .Previous => desktop.text.queue_previous()
-        .Upcoming => desktop.text.queue_up_next()
+        .Current => desktop.text.queue_now_playing(lang)
+        .Previous => desktop.text.queue_previous(lang)
+        .Upcoming => desktop.text.queue_up_next(lang)
     }
 }
 
@@ -209,7 +209,7 @@ priv fn list_h(window_h: f32) -> f32 {
 }
 
 priv fn draw_row(state: State, pal: design.Palette, ix: u64, track: music.Track, label: str, playing: bool, text_w: f32, mut v: ui.View<desktop.Msg>) {
-    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist(pal.lang) }
     // A playing row ends with the playing indicator.
     let fit_w = if playing { text_w - design.ICON_SM - design.SONG_ROW_GAP * 2.0 } else { text_w }
     let spec = design.SongRowSpec {

@@ -174,34 +174,34 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     }
 
     let tabs: [str; 4] = [
-        desktop.text.library_tab_playlists(),
-        desktop.text.library_tab_albums(),
-        desktop.text.library_tab_artists(),
-        desktop.text.library_tab_liked(),
+        desktop.text.library_tab_playlists(pal.lang),
+        desktop.text.library_tab_albums(pal.lang),
+        desktop.text.library_tab_artists(pal.lang),
+        desktop.text.library_tab_liked(pal.lang),
     ]
 
     v.stack("library_root", ui.Box.fill(), |mut v| {
         v.col("library", ui.Box.fill(), |mut v| {
             v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
-                v.text("title", desktop.text.nav_library(), title_style)
+                v.text("title", desktop.text.nav_library(pal.lang), title_style)
                 v.describe_heading()
                 v.space()
                 v.col("filter_box", ui.Box { w: .Fixed { pt: FILTER_W }, h: .Hug }, |mut v| {
-                    design.search_field(mut v, "filter", desktop.text.library_filter_label(), state.filter, desktop.text.search_clear(), pal, |move text| desktop.Msg.Library(Msg.Filter(text)))
+                    design.search_field(mut v, "filter", desktop.text.library_filter_label(pal.lang), state.filter, desktop.text.search_clear(pal.lang), pal, |move text| desktop.Msg.Library(Msg.Filter(text)))
                 })
-                design.button(mut v, "new_playlist", desktop.text.library_new_playlist(), design.ButtonSpec { kind: .Secondary, icon: .Some(.Plus) }, pal, desktop.Msg.Library(Msg.OpenCreate))
+                design.button(mut v, "new_playlist", desktop.text.library_new_playlist(pal.lang), design.ButtonSpec { kind: .Secondary, icon: .Some(.Plus) }, pal, desktop.Msg.Library(Msg.OpenCreate))
             })
             design.divider(mut v, "header_line", pal)
             v.row("controls", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_3, pad: ui.Insets { left: design.PAGE_EDGE, top: design.SPACE_3, right: design.PAGE_EDGE, bottom: design.SPACE_3 } }, |mut v| {
                 design.segments(mut v, "library_tabs", tabs, state.tab, pal, |i| desktop.Msg.Library(Msg.Tab(i)))
                 v.space()
                 if state.tab == TAB_ARTISTS {
-                    let labels: [str; 2] = [desktop.text.library_sort_added(), desktop.text.library_sort_name()]
+                    let labels: [str; 2] = [desktop.text.library_sort_added(pal.lang), desktop.text.library_sort_name(pal.lang)]
                     let selected = if state.sort > 1u64 { 1u64 } else { state.sort }
                     design.segments(mut v, "library_sort", labels, selected, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
                 } else {
-                    let extra = if state.tab == TAB_PLAYLISTS { desktop.text.library_sort_owner() } else { desktop.text.library_sort_artist() }
-                    let shown: [str; 3] = [desktop.text.library_sort_added(), desktop.text.library_sort_name(), extra]
+                    let extra = if state.tab == TAB_PLAYLISTS { desktop.text.library_sort_owner(pal.lang) } else { desktop.text.library_sort_artist(pal.lang) }
+                    let shown: [str; 3] = [desktop.text.library_sort_added(pal.lang), desktop.text.library_sort_name(pal.lang), extra]
                     design.segments(mut v, "library_sort", shown, state.sort, pal, |i| desktop.Msg.Library(Msg.Sort(i)))
                 }
             })
@@ -221,9 +221,9 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, styles: ListS
         }
         .Failed { problem } => {
             design.error_state(mut v, "library_failed", design.ErrorState {
-                title: desktop.text.library_failed_title()
-                body: desktop.text.problem_line(problem)
-                retry_label: desktop.text.library_retry()
+                title: desktop.text.library_failed_title(pal.lang)
+                body: desktop.text.problem_line(pal.lang, problem)
+                retry_label: desktop.text.library_retry(pal.lang)
             }, pal, .Some(desktop.Msg.Library(Msg.Retry)))
         }
         .Empty => {
@@ -232,7 +232,7 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, styles: ListS
         .Ready => {
             if !has_matches(state) {
                 v.col("no_matches", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
-                    v.text("text", desktop.text.library_no_matches(), body)
+                    v.text("text", desktop.text.library_no_matches(pal.lang), body)
                 })
             } else {
                 let at = state.list.shown()
@@ -259,7 +259,7 @@ priv fn draw_body(state: State, pal: design.Palette, inner_w: f32, styles: ListS
             v.row("footer", ui.Box { w: .Fill, h: .Fixed { pt: FOOTER_H }, align: .Center, justify: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }, |mut v| {
                 if loaded < meta.total {
                     let pending = active_pending(state)
-                    design.button(mut v, "load_more", desktop.text.library_load_more(), design.ButtonSpec { kind: .Secondary, size: .Sm, disabled: pending }, pal, desktop.Msg.Library(Msg.LoadMore))
+                    design.button(mut v, "load_more", desktop.text.library_load_more(pal.lang), design.ButtonSpec { kind: .Secondary, size: .Sm, disabled: pending }, pal, desktop.Msg.Library(Msg.LoadMore))
                 }
             })
         }
@@ -272,30 +272,30 @@ priv fn draw_empty(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg
         TAB_PLAYLISTS => {
             design.empty_state(mut v, "library_empty", design.EmptyState {
                 icon: .Some(.Playlist)
-                title: desktop.text.library_empty_playlists_title()
-                body: desktop.text.library_empty_playlists_body()
-                action_label: desktop.text.library_new_playlist()
+                title: desktop.text.library_empty_playlists_title(pal.lang)
+                body: desktop.text.library_empty_playlists_body(pal.lang)
+                action_label: desktop.text.library_new_playlist(pal.lang)
             }, pal, .Some(desktop.Msg.Library(Msg.OpenCreate)))
         }
         TAB_ALBUMS => {
             design.empty_state(mut v, "library_empty", design.EmptyState {
                 icon: .Some(.Album)
-                title: desktop.text.library_empty_albums_title()
-                body: desktop.text.library_empty_albums_body()
+                title: desktop.text.library_empty_albums_title(pal.lang)
+                body: desktop.text.library_empty_albums_body(pal.lang)
             }, pal, .None)
         }
         TAB_ARTISTS => {
             design.empty_state(mut v, "library_empty", design.EmptyState {
                 icon: .Some(.Artist)
-                title: desktop.text.library_empty_artists_title()
-                body: desktop.text.library_empty_artists_body()
+                title: desktop.text.library_empty_artists_title(pal.lang)
+                body: desktop.text.library_empty_artists_body(pal.lang)
             }, pal, .None)
         }
         _ => {
             design.empty_state(mut v, "library_empty", design.EmptyState {
                 icon: .Some(.Heart)
-                title: desktop.text.library_empty_liked_title()
-                body: desktop.text.library_empty_liked_body()
+                title: desktop.text.library_empty_liked_title(pal.lang)
+                body: desktop.text.library_empty_liked_body(pal.lang)
             }, pal, .None)
         }
     }
@@ -316,17 +316,17 @@ priv fn draw_skeleton(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
 }
 
 priv fn draw_create_dialog(state: State, pal: design.Palette, caption: ui.StyleId, error_st: ui.StyleId, mut v: ui.View<desktop.Msg>) {
-    design.dialog(mut v, "library_create", state.create_open, desktop.text.library_create_title(), pal, desktop.Msg.Library(Msg.DismissCreate), |mut v| {
-        v.text("caption", desktop.text.library_create_label(), caption)
-        design.text_field(mut v, "create_name", desktop.text.library_create_label(), state.create_name, pal, false, |move text| desktop.Msg.Library(Msg.CreateName(text)))
+    design.dialog(mut v, "library_create", state.create_open, desktop.text.library_create_title(pal.lang), pal, desktop.Msg.Library(Msg.DismissCreate), |mut v| {
+        v.text("caption", desktop.text.library_create_label(pal.lang), caption)
+        design.text_field(mut v, "create_name", desktop.text.library_create_label(pal.lang), state.create_name, pal, false, |move text| desktop.Msg.Library(Msg.CreateName(text)))
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Library(Msg.CreateConfirm))
         if state.create_error.len() > 0u64 {
             v.text("error", state.create_error, error_st)
         }
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, justify: .End }, |mut v| {
             let pending = state.create_req is .Some(_)
-            design.button(mut v, "cancel", desktop.text.library_cancel(), design.ButtonSpec { kind: .Ghost, disabled: pending }, pal, desktop.Msg.Library(Msg.DismissCreate))
-            design.button(mut v, "create", desktop.text.library_create_confirm(), design.ButtonSpec { kind: .Primary, disabled: pending }, pal, desktop.Msg.Library(Msg.CreateConfirm))
+            design.button(mut v, "cancel", desktop.text.library_cancel(pal.lang), design.ButtonSpec { kind: .Ghost, disabled: pending }, pal, desktop.Msg.Library(Msg.DismissCreate))
+            design.button(mut v, "create", desktop.text.library_create_confirm(pal.lang), design.ButtonSpec { kind: .Primary, disabled: pending }, pal, desktop.Msg.Library(Msg.CreateConfirm))
         })
     })
 }
@@ -359,8 +359,8 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
     })
     if state.tab == TAB_LIKED && raw == LIKED_ENTRY {
         let tile_st = v.style(ui.Style { bg: .Some(pal.raised), radius: design.ARTWORK_RADIUS_SM })
-        let liked_title = desktop.text.library_liked_title()
-        let liked_label = "${liked_title}, ${desktop.text.song_count(state.liked_meta.total)}"
+        let liked_title = desktop.text.library_liked_title(pal.lang)
+        let liked_label = "${liked_title}, ${desktop.text.song_count(pal.lang, state.liked_meta.total)}"
         v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
             v.on_click(desktop.Msg.Library(Msg.OpenRow(LIKED_ENTRY)))
             v.describe_label(liked_label)
@@ -372,8 +372,8 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
                 })
             })
             v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 0.0 }, |mut v| {
-                v.text_box("title", desktop.text.library_liked_title(), .Fill, .Hug, styles.title)
-                v.text_box("sub", desktop.text.song_count(state.liked_meta.total), .Fill, .Hug, styles.subtitle)
+                v.text_box("title", desktop.text.library_liked_title(pal.lang), .Fill, .Hug, styles.title)
+                v.text_box("sub", desktop.text.song_count(pal.lang, state.liked_meta.total), .Fill, .Hug, styles.subtitle)
             })
         })
         return
@@ -384,7 +384,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.playlists[raw]
             let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
-            let sub_text = desktop.text.library_meta_owner(item.owner_name)
+            let sub_text = desktop.text.library_meta_owner(pal.lang, item.owner_name)
             let label = "${item.name}, ${sub_text}"
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
@@ -418,7 +418,7 @@ priv fn draw_row(state: State, raw: u64, view_ix: u64, focused: bool, pal: desig
             let item = state.artists[raw]
             let url = artwork_url(item.artwork, music.ARTWORK_ROW_PX)
             let image = state.art.image_for_url(url)
-            let sub_text = desktop.text.library_meta_followers(item.followers)
+            let sub_text = desktop.text.library_meta_followers(pal.lang, item.followers)
             let label = "${item.name}, ${sub_text}"
             v.row_ix(view_ix, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: design.SPACE_3, style: row_st }, |mut v| {
                 v.on_click(desktop.Msg.Library(Msg.OpenRow(raw)))
@@ -566,7 +566,7 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
             if state.create_req is .Some(_) { return desktop.shell.Outcome.none() }
             let name = state.create_name.trim()
             if name.len() == 0u64 {
-                state.create_error = desktop.text.library_name_required()
+                state.create_error = desktop.text.library_name_required(ctx.lang)
                 return desktop.shell.Outcome.none()
             }
             let req = music.Catalog.create_playlist(ctx.owner, name)
@@ -705,7 +705,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.note = ""
                     after_data(mut state, TAB_PLAYLISTS, ctx)
                 }
-                .Err(problem) => page_failed(mut state, TAB_PLAYLISTS, problem)
+                .Err(problem) => page_failed(ctx.lang, mut state, TAB_PLAYLISTS, problem)
             }
         }
         .SavedAlbums { request, outcome } => {
@@ -721,7 +721,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.note = ""
                     after_data(mut state, TAB_ALBUMS, ctx)
                 }
-                .Err(problem) => page_failed(mut state, TAB_ALBUMS, problem)
+                .Err(problem) => page_failed(ctx.lang, mut state, TAB_ALBUMS, problem)
             }
         }
         .FollowedArtists { request, outcome } => {
@@ -737,7 +737,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.note = ""
                     after_data(mut state, TAB_ARTISTS, ctx)
                 }
-                .Err(problem) => page_failed(mut state, TAB_ARTISTS, problem)
+                .Err(problem) => page_failed(ctx.lang, mut state, TAB_ARTISTS, problem)
             }
         }
         .LikedSongs { request, outcome } => {
@@ -752,7 +752,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.note = ""
                     after_data(mut state, TAB_LIKED, ctx)
                 }
-                .Err(problem) => page_failed(mut state, TAB_LIKED, problem)
+                .Err(problem) => page_failed(ctx.lang, mut state, TAB_LIKED, problem)
             }
         }
         .PlaylistCreated { request, outcome } => {
@@ -768,7 +768,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     return 0u64
                 }
                 .Err(problem) => {
-                    state.create_error = desktop.text.problem_line(problem)
+                    state.create_error = desktop.text.problem_line(ctx.lang, problem)
                 }
             }
             0u64
@@ -783,7 +783,7 @@ priv fn after_data(mut state: State, tab: u64, ctx: desktop.shell.Ctx) -> u64 ne
     ensure_visible_art(mut state, ctx)
 }
 
-priv fn page_failed(mut state: State, tab: u64, problem: music.Problem) -> u64 {
+priv fn page_failed(lang: music.Language, mut state: State, tab: u64, problem: music.Problem) -> u64 {
     let loaded = match tab {
         TAB_PLAYLISTS => state.playlists.len()
         TAB_ALBUMS => state.albums.len()
@@ -807,7 +807,7 @@ priv fn page_failed(mut state: State, tab: u64, problem: music.Problem) -> u64 {
             }
         }
     } else {
-        state.note = desktop.text.problem_line(problem)
+        state.note = desktop.text.problem_line(lang, problem)
     }
     0u64
 }

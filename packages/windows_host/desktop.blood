@@ -120,6 +120,10 @@ pub layer Desktop.Windows: music.Desktop needs { NativeSys } {
         NativeSys.wh_desktop_system_prefers_dark() != 0u32
     }
 
+    fn system_language() -> music.Language {
+        if NativeSys.wh_desktop_system_is_spanish() != 0u32 { .Spanish } else { .English }
+    }
+
     fn verify_authenticode(path: str) -> Result<music.AuthenticodeStatus, music.Problem> {
         let bytes = std.bytes.of_str(path)
         let rc = NativeSys.wh_desktop_verify_authenticode(bytes)

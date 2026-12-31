@@ -60,13 +60,16 @@ pub fn format_total(ms: u64) -> str {
     if minutes < 60u64 { "${minutes} min" } else { "${minutes / 60u64} h ${minutes % 60u64} min" }
 }
 
-/// A `YYYY-MM-DD` day as `3 Apr 2024`, or `""` when it is not one.
-pub fn format_day(day: str) -> str {
+/// A `YYYY-MM-DD` day as `3 Apr 2024` or `3 abr 2024`, or `""` when it is not one.
+pub fn format_day(lang: Language, day: str) -> str {
     if day.len() != 10u64 || day.byte(4u64) != '-' || day.byte(7u64) != '-' { return "" }
     let month = number_at(day, 5u64, 7u64)
     let date = number_at(day, 8u64, 10u64)
     if month < 1u64 || month > 12u64 || date < 1u64 || date > 31u64 { return "" }
-    let names: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let names: [str; 12] = match lang {
+        .English => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .Spanish => ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"]
+    }
     "${date} ${names[month - 1u64]} ${day[0..4]}"
 }
 

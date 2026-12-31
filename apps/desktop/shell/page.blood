@@ -42,7 +42,7 @@ pub fn draw_pinned(mut v: ui.View<desktop.Msg>, spec: PinnedSpec, pal: design.Pa
     v.row("pinned", ui.Box { w: .Fill, h: .Fixed { pt: PINNED_H }, align: .Center, gap: design.SPACE_3, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0), style: st }) { mut v =>
         // A press here must not reach the song underneath.
         v.on_input_masked(ui.InputMask.of(.Down), { move _ev => ui.Reply<desktop.Msg>.Take })
-        let label = if spec.playing { desktop.text.player_pause() } else { desktop.text.collection_play() }
+        let label = if spec.playing { desktop.text.player_pause(pal.lang) } else { desktop.text.collection_play(pal.lang) }
         design.play_button(mut v, "play", label, design.PlaySpec { size: design.PLAY_CARD, playing: spec.playing }, pal, move on_play)
         design.fitted_text_box(mut v, "title", spec.title, title_font, spec.width - design.PLAY_CARD - design.SPACE_3, .Fill, title_st)
     }

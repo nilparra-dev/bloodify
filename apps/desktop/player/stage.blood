@@ -51,7 +51,7 @@ priv fn draw_bar_cover(state: State, spec: design.ArtworkSpec, pal: design.Palet
     let over = v.is_hovered(id)
     let from = if state.expanded { 1.0 } else { 0.0 }
     let glyph: design.Icon = if state.expanded { .ChevronDown } else { .ChevronUp }
-    let label = if state.expanded { desktop.text.player_collapse() } else { desktop.text.viewer_open() }
+    let label = if state.expanded { desktop.text.player_collapse(pal.lang) } else { desktop.text.viewer_open(pal.lang) }
     let tap = if state.expanded { desktop.Msg.Player(Msg.Expand(false)) } else { desktop.Msg.Player(Msg.Preview(!state.preview_open)) }
     let st = v.style(ui.Style { radius: design.ARTWORK_RADIUS_SM, focus_for: pal.focus_target(id) })
     v.stack("art", ui.Box { w: .Fixed { pt: spec.size }, h: .Fixed { pt: spec.size }, style: st }) { mut v =>
@@ -98,8 +98,8 @@ pub fn draw_cover_preview(state: State, pal: design.Palette, mut v: ui.View<desk
                 let image = if state.big_image is .Some(_) { state.big_image } else { state.art_image }
                 v.stack("cover", ui.Box { w: .Fixed { pt: design.COVER_PREVIEW_SIZE }, h: .Fixed { pt: design.COVER_PREVIEW_SIZE } }) { mut v =>
                     v.on_click(close.clone())
-                    v.describe_label(desktop.text.viewer_close())
-                    design.artwork(mut v, "art", design.ArtworkSpec { size: design.COVER_PREVIEW_SIZE, large: true, image, label: desktop.text.viewer_cover(track.name) }, pal)
+                    v.describe_label(desktop.text.viewer_close(pal.lang))
+                    design.artwork(mut v, "art", design.ArtworkSpec { size: design.COVER_PREVIEW_SIZE, large: true, image, label: desktop.text.viewer_cover(pal.lang, track.name) }, pal)
                 }
                 draw_preview_text(state, track, pal, mut v)
             }
@@ -119,13 +119,13 @@ priv fn draw_preview_text(state: State, track: music.Track, pal: design.Palette,
     let text_w = design.COVER_PREVIEW_SIZE
     v.col("meta", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: design.SPACE_1 }) { mut v =>
         if state.playback.context is .Some(context) && context.name.len() > 0u64 && context.name != track.album_name {
-            let from = desktop.text.player_playing_from(context.name)
+            let from = desktop.text.player_playing_from(pal.lang, context.name)
             design.fitted_text_box(mut v, "from", from, from_font, text_w, .Fill, from_st)
             v.describe_label(from)
         }
         design.fitted_text_box(mut v, "title", track.name, title_font, text_w, .Fill, title_st)
         v.describe_label(track.name)
-        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist(pal.lang) }
         design.fitted_text_box(mut v, "artist", artist, artist_font, text_w, .Fill, artist_st)
         if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
         v.describe_label(artist)
@@ -135,7 +135,7 @@ priv fn draw_preview_text(state: State, track: music.Track, pal: design.Palette,
             v.describe_label(track.album_name)
         }
         if state.playback.audio_quality.tier != .Unknown {
-            let quality = desktop.text.quality_line(state.playback.audio_quality)
+            let quality = desktop.text.quality_line(pal.lang, state.playback.audio_quality)
             design.fitted_text_box(mut v, "quality", quality, from_font, text_w, .Fill, from_st)
             v.describe_label(quality)
         }
@@ -158,12 +158,12 @@ pub fn draw_stage(state: State, rise: f32, pal: design.Palette, screen: desktop.
                 let image = if state.big_image is .Some(_) { state.big_image } else { state.art_image }
                 v.stack("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
                     v.on_drag(|ev| drag_msg(ev, 1.0, screen.win_h, false, false))
-                    design.artwork(mut v, "art", design.ArtworkSpec { size: side, large: true, image, label: desktop.text.viewer_cover(track.name), shadow: true }, pal)
+                    design.artwork(mut v, "art", design.ArtworkSpec { size: side, large: true, image, label: desktop.text.viewer_cover(pal.lang, track.name), shadow: true }, pal)
                 }
                 draw_stage_text(state, track, pal, text_w, mut v)
             }
             v.row("close_row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(design.SPACE_3) }) { mut v =>
-                design.icon_button(mut v, "close", desktop.text.player_collapse(), .ChevronDown, design.IconButtonSpec { size: .Lg }, pal, desktop.Msg.Player(Msg.Expand(false)))
+                design.icon_button(mut v, "close", desktop.text.player_collapse(pal.lang), .ChevronDown, design.IconButtonSpec { size: .Lg }, pal, desktop.Msg.Player(Msg.Expand(false)))
             }
         }
     }
@@ -180,11 +180,11 @@ priv fn draw_stage_text(state: State, track: music.Track, pal: design.Palette, t
     let album_st = v.style(ui.Style { font: album_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
     v.col("text", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: design.SPACE_2 }) { mut v =>
         if state.playback.context is .Some(context) && context.name.len() > 0u64 && context.name != track.album_name {
-            design.fitted_text_box(mut v, "from", desktop.text.player_playing_from(context.name), from_font, text_w, .Fill, from_st)
+            design.fitted_text_box(mut v, "from", desktop.text.player_playing_from(pal.lang, context.name), from_font, text_w, .Fill, from_st)
         }
         v.text_box("title", track.name, .Fill, .Hug, title_st)
         v.describe_heading()
-        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+        let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist(pal.lang) }
         design.fitted_text_box(mut v, "artist", artist, artist_font, text_w, .Hug, artist_st)
         if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
         v.describe_label(artist)
@@ -194,7 +194,7 @@ priv fn draw_stage_text(state: State, track: music.Track, pal: design.Palette, t
             v.describe_label(track.album_name)
         }
         if state.playback.audio_quality.tier != .Unknown {
-            let quality = desktop.text.quality_line(state.playback.audio_quality)
+            let quality = desktop.text.quality_line(pal.lang, state.playback.audio_quality)
             design.fitted_text_box(mut v, "quality", quality, from_font, text_w, .Hug, from_st)
             v.describe_label(quality)
         }

@@ -868,7 +868,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
     let title_style = desktop.shell.title_style(mut v, pal)
     v.col("setup", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, pad: ui.Insets.xy(design.PAGE_EDGE, 0.0) }) { mut v =>
-            v.text("title", desktop.text.nav_setup(), title_style)
+            v.text("title", desktop.text.nav_setup(pal.lang), title_style)
             v.describe_heading()
         }
         design.divider(mut v, "header_line", pal)
@@ -876,9 +876,9 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
             .Loading => draw_loading(pal, mut v),
             .Failed { .. } => {
                 let spec = design.ErrorState {
-                    title: desktop.text.setup_load_failed_title()
-                    body: desktop.text.setup_load_failed_body()
-                    retry_label: desktop.text.setup_try_again()
+                    title: desktop.text.setup_load_failed_title(pal.lang)
+                    body: desktop.text.setup_load_failed_body(pal.lang)
+                    retry_label: desktop.text.setup_try_again(pal.lang)
                 }
                 design.error_state(mut v, "setup_failed", spec, pal, .Some(desktop.Msg.Setup(Msg.Reload)))
             }
@@ -892,7 +892,7 @@ priv fn draw_loading(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
         v.col("loading_col", ui.Box { w: .Fill, max_w: COLUMN_W, h: .Hug, gap: design.SPACE_4 }, |mut v| {
             design.skeleton_lines(mut v, "loading_head", 1u64, design.SKELETON_LINE_H, 0.0, pal)
             design.skeleton_lines(mut v, "loading_body", 3u64, design.SKELETON_LINE_H, design.SPACE_2, pal)
-            draw_body(mut v, "loading_text", desktop.text.setup_loading(), pal)
+            draw_body(mut v, "loading_text", desktop.text.setup_loading(pal.lang), pal)
         })
     })
 }
@@ -941,7 +941,7 @@ priv fn draw_step_progress(step: Step, pal: design.Palette, mut v: ui.View<deskt
     if current == 0u64 { return }
     let label_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_MEDIUM), color: .Some(pal.text_muted) })
     v.col("step_progress", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-        v.text("step_label", desktop.text.setup_step_of(current, STEP_COUNT), label_st)
+        v.text("step_label", desktop.text.setup_step_of(pal.lang, current, STEP_COUNT), label_st)
         v.row("step_bars", ui.Box { w: .Fill, h: .Fixed { pt: design.SPACE_1 }, gap: design.SPACE_1 }, |mut v| {
             for i in 0..STEP_COUNT {
                 let color = if i < current { pal.accent } else { pal.raised_strong }
@@ -1036,16 +1036,16 @@ priv fn draw_progress_bar(mut v: ui.View<desktop.Msg>, key: str, frac: f32, pal:
 priv fn draw_intro(pal: design.Palette, logo: Option<ui.ImageId>, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "intro_card", pal, |mut v| {
         design.logo(mut v, "logo", design.LOGO_SM, logo, pal)
-        draw_title(mut v, "title", desktop.text.setup_intro_title(), pal)
-        draw_body(mut v, "intro", desktop.text.setup_intro_body(), pal)
-        draw_small(mut v, "needs_label", desktop.text.setup_intro_needs_label(), pal)
+        draw_title(mut v, "title", desktop.text.setup_intro_title(pal.lang), pal)
+        draw_body(mut v, "intro", desktop.text.setup_intro_body(pal.lang), pal)
+        draw_small(mut v, "needs_label", desktop.text.setup_intro_needs_label(pal.lang), pal)
         v.col("needs", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }, |mut v| {
-            draw_need(mut v, "premium", desktop.text.setup_intro_need_premium(), pal)
-            draw_need(mut v, "browser", desktop.text.setup_intro_need_browser(), pal)
-            draw_need(mut v, "app", desktop.text.setup_intro_need_app(), pal)
+            draw_need(mut v, "premium", desktop.text.setup_intro_need_premium(pal.lang), pal)
+            draw_need(mut v, "browser", desktop.text.setup_intro_need_browser(pal.lang), pal)
+            draw_need(mut v, "app", desktop.text.setup_intro_need_app(pal.lang), pal)
         })
         v.row("actions", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-            design.button(mut v, "start", desktop.text.setup_intro_continue(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.ContinueIntro))
+            design.button(mut v, "start", desktop.text.setup_intro_continue(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.ContinueIntro))
         })
     })
 }
@@ -1060,18 +1060,18 @@ priv fn draw_account(state: State, pal: design.Palette, mut v: ui.View<desktop.M
 
 priv fn draw_account_waiting(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "signing_card", pal, |mut v| {
-        draw_title(mut v, "title", desktop.text.setup_account_signing_title(), pal)
+        draw_title(mut v, "title", desktop.text.setup_account_signing_title(pal.lang), pal)
         draw_account_notice(state, pal, mut v)
         if state.session is .SigningIn { .. } {
-            draw_body(mut v, "body", desktop.text.setup_account_signing_body(), pal)
+            draw_body(mut v, "body", desktop.text.setup_account_signing_body(pal.lang), pal)
             v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                design.button(mut v, "reopen", desktop.text.setup_account_reopen(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.OpenSignInPage))
-                design.button(mut v, "cancel", desktop.text.setup_account_cancel(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
+                design.button(mut v, "reopen", desktop.text.setup_account_reopen(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.OpenSignInPage))
+                design.button(mut v, "cancel", desktop.text.setup_account_cancel(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
             })
         } else {
-            draw_body(mut v, "body", desktop.text.setup_account_opening(), pal)
+            draw_body(mut v, "body", desktop.text.setup_account_opening(pal.lang), pal)
             v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                design.button(mut v, "cancel", desktop.text.setup_account_cancel(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
+                design.button(mut v, "cancel", desktop.text.setup_account_cancel(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.CancelSignIn))
             })
         }
     })
@@ -1080,8 +1080,8 @@ priv fn draw_account_waiting(state: State, pal: design.Palette, mut v: ui.View<d
 priv fn draw_account_form(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "account_card", pal, |mut v| {
         let own = state.path is .OwnRegistration
-        let title = if own { desktop.text.setup_account_title() } else { desktop.text.setup_account_shared_title() }
-        let intro = if own { desktop.text.setup_account_intro() } else { desktop.text.setup_account_shared_intro() }
+        let title = if own { desktop.text.setup_account_title(pal.lang) } else { desktop.text.setup_account_shared_title(pal.lang) }
+        let intro = if own { desktop.text.setup_account_intro(pal.lang) } else { desktop.text.setup_account_shared_intro(pal.lang) }
         draw_title(mut v, "title", title, pal)
         // A problem takes the introduction's place, so the form keeps its size.
         if has_account_banner(state) {
@@ -1090,22 +1090,22 @@ priv fn draw_account_form(state: State, pal: design.Palette, mut v: ui.View<desk
             draw_body(mut v, "intro", intro, pal)
         }
         if own {
-            draw_step_action(mut v, "dashboard_step", desktop.text.setup_account_dashboard_step(), "dashboard", desktop.text.setup_account_open_dashboard(), .Secondary, pal, desktop.Msg.Setup(Msg.OpenDashboard))
+            draw_step_action(mut v, "dashboard_step", desktop.text.setup_account_dashboard_step(pal.lang), "dashboard", desktop.text.setup_account_open_dashboard(pal.lang), .Secondary, pal, desktop.Msg.Setup(Msg.OpenDashboard))
             if state.clipboard_error {
-                draw_field_error(mut v, "copy_error", desktop.text.setup_account_copy_failed(), pal)
+                draw_field_error(mut v, "copy_error", desktop.text.setup_account_copy_failed(pal.lang), pal)
             } else {
-                draw_body(mut v, "redirect_step", desktop.text.setup_account_redirect_step(), pal)
+                draw_body(mut v, "redirect_step", desktop.text.setup_account_redirect_step(pal.lang), pal)
             }
             draw_redirect_row(state.copied, pal, mut v)
-            draw_body(mut v, "client_step", desktop.text.setup_account_client_step(), pal)
+            draw_body(mut v, "client_step", desktop.text.setup_account_client_step(pal.lang), pal)
         }
         draw_client_field(state, pal, mut v)
         v.row("account_actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            design.button(mut v, "sign_in", desktop.text.setup_account_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitClientId))
+            design.button(mut v, "sign_in", desktop.text.setup_account_sign_in(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitClientId))
             if own {
-                design.button(mut v, "shared", desktop.text.setup_account_shared_link(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseSharedClientId))
+                design.button(mut v, "shared", desktop.text.setup_account_shared_link(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseSharedClientId))
             } else {
-                design.button(mut v, "own", desktop.text.setup_account_own_registration(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseOwnRegistration))
+                design.button(mut v, "own", desktop.text.setup_account_own_registration(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.UseOwnRegistration))
             }
         })
     })
@@ -1129,7 +1129,7 @@ priv fn draw_redirect_row(copied: bool, pal: design.Palette, mut v: ui.View<desk
     })
     let url_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text) })
     let copy_icon: Option<design.Icon> = .Some(if copied { .Check } else { .Copy })
-    let copy_label = if copied { desktop.text.setup_account_copied() } else { desktop.text.setup_account_copy() }
+    let copy_label = if copied { desktop.text.setup_account_copied(pal.lang) } else { desktop.text.setup_account_copy(pal.lang) }
     v.row("redirect_row", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, align: .Center }, |mut v| {
         v.row("address", ui.Box { w: .Fill, h: .Fixed { pt: design.FIELD_H }, align: .Center, style: box_st }, |mut v| {
             v.text_box("url", music.product.OAUTH_REDIRECT_URI, .Fill, .Hug, url_st)
@@ -1140,39 +1140,39 @@ priv fn draw_redirect_row(copied: bool, pal: design.Palette, mut v: ui.View<desk
 
 priv fn draw_client_field(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     v.col("client_field", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-        design.text_field(mut v, "client_id", desktop.text.setup_account_client_label(), state.client_input, pal, false, |move text| desktop.Msg.Setup(Msg.ClientIdChanged(text)))
+        design.text_field(mut v, "client_id", desktop.text.setup_account_client_label(pal.lang), state.client_input, pal, false, |move text| desktop.Msg.Setup(Msg.ClientIdChanged(text)))
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Setup(Msg.SubmitClientId))
         match state.account_notice {
-            .Some(.Missing) => draw_field_error(mut v, "client_missing", desktop.text.setup_account_client_missing(), pal)
-            .Some(.Format) => draw_field_error(mut v, "client_format", desktop.text.setup_account_client_format(), pal)
+            .Some(.Missing) => draw_field_error(mut v, "client_missing", desktop.text.setup_account_client_missing(pal.lang), pal)
+            .Some(.Format) => draw_field_error(mut v, "client_format", desktop.text.setup_account_client_format(pal.lang), pal)
             _ => {
                 let ready = music.valid_client_id(state.client_input.trim())
-                draw_small(mut v, "client_hint", if ready { desktop.text.setup_account_client_ready() } else { desktop.text.setup_account_client_hint() }, pal)
+                draw_small(mut v, "client_hint", if ready { desktop.text.setup_account_client_ready(pal.lang) } else { desktop.text.setup_account_client_hint(pal.lang) }, pal)
             }
         }
     })
 }
 
-priv fn account_problem_text(problem: music.Problem, path: AccountPath) -> str {
+priv fn account_problem_text(lang: music.Language, problem: music.Problem, path: AccountPath) -> str {
     match problem {
         .NotAllowed { .. } => if path is .SharedClientId {
-            desktop.text.setup_account_not_allowed_shared()
+            desktop.text.setup_account_not_allowed_shared(lang)
         } else {
-            desktop.text.setup_account_not_allowed_own()
+            desktop.text.setup_account_not_allowed_own(lang)
         }
-        .Offline { .. } => desktop.text.setup_account_error_offline()
-        .RateLimited { .. } => desktop.text.setup_account_error_rate_limited()
-        .QuotaExhausted { .. } => desktop.text.setup_account_error_rate_limited()
-        .SessionExpired => desktop.text.setup_account_expired()
+        .Offline { .. } => desktop.text.setup_account_error_offline(lang)
+        .RateLimited { .. } => desktop.text.setup_account_error_rate_limited(lang)
+        .QuotaExhausted { .. } => desktop.text.setup_account_error_rate_limited(lang)
+        .SessionExpired => desktop.text.setup_account_expired(lang)
         .NotFound { .. } => if path is .SharedClientId {
-            desktop.text.setup_account_error_bad_client_shared()
+            desktop.text.setup_account_error_bad_client_shared(lang)
         } else {
-            desktop.text.setup_account_error_bad_client()
+            desktop.text.setup_account_error_bad_client(lang)
         }
         .Unexpected { .. } => if path is .SharedClientId {
-            desktop.text.setup_account_error_other_shared()
+            desktop.text.setup_account_error_other_shared(lang)
         } else {
-            desktop.text.setup_account_error_other()
+            desktop.text.setup_account_error_other(lang)
         }
     }
 }
@@ -1188,10 +1188,10 @@ priv fn has_account_banner(state: State) -> bool {
 priv fn draw_account_notice(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let text = match state.account_notice {
         .None | .Some(.Missing) | .Some(.Format) => return
-        .Some(.Cancelled) => desktop.text.setup_account_cancelled()
-        .Some(.Expired) => desktop.text.setup_account_expired()
-        .Some(.OpenFailed) => desktop.text.setup_account_open_failed()
-        .Some(.Problem { problem }) => account_problem_text(problem, state.path)
+        .Some(.Cancelled) => desktop.text.setup_account_cancelled(pal.lang)
+        .Some(.Expired) => desktop.text.setup_account_expired(pal.lang)
+        .Some(.OpenFailed) => desktop.text.setup_account_open_failed(pal.lang)
+        .Some(.Problem { problem }) => account_problem_text(pal.lang, problem, state.path)
     }
     draw_banner(mut v, "notice", text, pal)
 }
@@ -1200,49 +1200,49 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
     match state.player {
         .NotInstalled => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_title(), pal)
-                draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
+                draw_title(mut v, "title", desktop.text.setup_player_title(pal.lang), pal)
+                draw_body(mut v, "intro", desktop.text.setup_player_intro(pal.lang), pal)
                 draw_player_notice(state, pal, mut v)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "download", desktop.text.setup_player_download(), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
+                    design.button(mut v, "download", desktop.text.setup_player_download(pal.lang), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
                 })
             })
         }
         .Downloading { received_bytes, total_bytes } => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_title(), pal)
-                draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
-                draw_subtitle(mut v, "downloading", desktop.text.setup_player_downloading(), pal)
+                draw_title(mut v, "title", desktop.text.setup_player_title(pal.lang), pal)
+                draw_body(mut v, "intro", desktop.text.setup_player_intro(pal.lang), pal)
+                draw_subtitle(mut v, "downloading", desktop.text.setup_player_downloading(pal.lang), pal)
                 if total_bytes > 0u64 {
                     let frac = std.num.clamp<f32>(received_bytes.to_f32() / total_bytes.to_f32(), 0.0, 1.0)
                     draw_progress_bar(mut v, "download_bar", frac, pal)
                     let pct = (frac * 100.0).to_u64()
-                    draw_small(mut v, "percent", desktop.text.setup_player_download_percent(pct), pal)
+                    draw_small(mut v, "percent", desktop.text.setup_player_download_percent(pal.lang, pct), pal)
                 } else {
-                    draw_small(mut v, "unknown", desktop.text.setup_player_downloading_unknown(), pal)
+                    draw_small(mut v, "unknown", desktop.text.setup_player_downloading_unknown(pal.lang), pal)
                 }
-                draw_small(mut v, "download_note", desktop.text.setup_player_downloading_note(), pal)
+                draw_small(mut v, "download_note", desktop.text.setup_player_downloading_note(pal.lang), pal)
                 draw_player_notice(state, pal, mut v)
             })
         }
         .Starting => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_title(), pal)
-                draw_body(mut v, "intro", desktop.text.setup_player_intro(), pal)
-                draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(), pal)
-                draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(), pal)
+                draw_title(mut v, "title", desktop.text.setup_player_title(pal.lang), pal)
+                draw_body(mut v, "intro", desktop.text.setup_player_intro(pal.lang), pal)
+                draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(pal.lang), pal)
+                draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(pal.lang), pal)
                 draw_player_notice(state, pal, mut v)
             })
         }
         .NeedsKey => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_key_title(), pal)
-                draw_body(mut v, "body", desktop.text.setup_player_key_body(), pal)
+                draw_title(mut v, "title", desktop.text.setup_player_key_title(pal.lang), pal)
+                draw_body(mut v, "body", desktop.text.setup_player_key_body(pal.lang), pal)
                 draw_player_notice(state, pal, mut v)
                 draw_key_steps(state, pal, mut v)
-                draw_small(mut v, "key_hint", desktop.text.setup_player_key_hint(), pal)
+                draw_small(mut v, "key_hint", desktop.text.setup_player_key_hint(pal.lang), pal)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "save_key", desktop.text.setup_player_key_save(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
+                    design.button(mut v, "save_key", desktop.text.setup_player_key_save(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
                 })
             })
         }
@@ -1251,19 +1251,19 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
         }
         .Ready => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
-                draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
+                draw_title(mut v, "title", desktop.text.setup_done_title(pal.lang), pal)
+                draw_body(mut v, "body", desktop.text.setup_done_body(pal.lang), pal)
             })
         }
         .BuildExpired => {
             draw_card(mut v, "player_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_player_expired_title(), pal)
-                draw_body(mut v, "body", desktop.text.setup_player_expired_body(), pal)
-                draw_small(mut v, "premium_note", desktop.text.setup_player_premium_note(), pal)
+                draw_title(mut v, "title", desktop.text.setup_player_expired_title(pal.lang), pal)
+                draw_body(mut v, "body", desktop.text.setup_player_expired_body(pal.lang), pal)
+                draw_small(mut v, "premium_note", desktop.text.setup_player_premium_note(pal.lang), pal)
                 draw_player_notice(state, pal, mut v)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "update", desktop.text.setup_player_update(), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
-                    design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+                    design.button(mut v, "update", desktop.text.setup_player_update(pal.lang), design.ButtonSpec { kind: .Primary, icon: .Some(.Download) }, pal, desktop.Msg.Setup(Msg.InstallPlayer))
+                    design.button(mut v, "retry", desktop.text.setup_try_again(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
                 })
             })
         }
@@ -1279,13 +1279,13 @@ priv fn draw_player(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
 
 /// The two key steps: create it on Spotify's page, then paste it here.
 priv fn draw_key_steps(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
-    draw_step_action(mut v, "key_step_create", desktop.text.setup_player_key_step_create(), "key_page", desktop.text.setup_player_open_key_page(), .Secondary, pal, desktop.Msg.Setup(Msg.OpenKeyPage))
-    draw_body(mut v, "key_step_paste", desktop.text.setup_player_key_step_paste(), pal)
+    draw_step_action(mut v, "key_step_create", desktop.text.setup_player_key_step_create(pal.lang), "key_page", desktop.text.setup_player_open_key_page(pal.lang), .Secondary, pal, desktop.Msg.Setup(Msg.OpenKeyPage))
+    draw_body(mut v, "key_step_paste", desktop.text.setup_player_key_step_paste(pal.lang), pal)
     v.col("key_field", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2 }, |mut v| {
-        design.text_field(mut v, "api_key", desktop.text.setup_player_key_label(), state.key_input, pal, false, |move text| desktop.Msg.Setup(Msg.KeyChanged(text)))
+        design.text_field(mut v, "api_key", desktop.text.setup_player_key_label(pal.lang), state.key_input, pal, false, |move text| desktop.Msg.Setup(Msg.KeyChanged(text)))
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, desktop.Msg.Setup(Msg.SubmitKey))
         if state.key_missing {
-            draw_field_error(mut v, "key_missing", desktop.text.setup_player_key_missing(), pal)
+            draw_field_error(mut v, "key_missing", desktop.text.setup_player_key_missing(pal.lang), pal)
         }
     })
 }
@@ -1293,12 +1293,12 @@ priv fn draw_key_steps(state: State, pal: design.Palette, mut v: ui.View<desktop
 /// The download or install failed. No key is involved yet, so the only action is trying again.
 priv fn draw_install_failed(problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "player_card", pal, |mut v| {
-        draw_title(mut v, "title", desktop.text.setup_player_install_failed_title(), pal)
-        draw_banner(mut v, "failed", desktop.text.setup_player_install_failed_body(problem), pal)
+        draw_title(mut v, "title", desktop.text.setup_player_install_failed_title(pal.lang), pal)
+        draw_banner(mut v, "failed", desktop.text.setup_player_install_failed_body(pal.lang, problem), pal)
         draw_problem_detail(problem, pal, mut v)
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
-            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
+            design.button(mut v, "retry", desktop.text.setup_try_again(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
         })
     })
 }
@@ -1306,14 +1306,14 @@ priv fn draw_install_failed(problem: music.Problem, pal: design.Palette, mut v: 
 /// Soloist is installed but did not start: try again, or replace a key it may have rejected.
 priv fn draw_start_failed(state: State, problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     draw_card(mut v, "player_card", pal, |mut v| {
-        draw_title(mut v, "title", desktop.text.setup_player_failed_title(), pal)
-        draw_banner(mut v, "failed", desktop.text.setup_player_failed_body(problem), pal)
+        draw_title(mut v, "title", desktop.text.setup_player_failed_title(pal.lang), pal)
+        draw_banner(mut v, "failed", desktop.text.setup_player_failed_body(pal.lang, problem), pal)
         draw_problem_detail(problem, pal, mut v)
         draw_key_steps(state, pal, mut v)
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            design.button(mut v, "retry", desktop.text.setup_try_again(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
-            design.button(mut v, "save_key", desktop.text.setup_player_key_save(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
-            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
+            design.button(mut v, "retry", desktop.text.setup_try_again(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetryPlayer))
+            design.button(mut v, "save_key", desktop.text.setup_player_key_save(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Setup(Msg.SubmitKey))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
         })
     })
 }
@@ -1325,7 +1325,7 @@ priv fn draw_problem_detail(problem: music.Problem, pal: design.Palette, mut v: 
         .RateLimited { .. } | .QuotaExhausted { .. } | .SessionExpired => ""
     }
     if detail.len() > 0u64 {
-        draw_small(mut v, "detail", desktop.text.setup_player_failed_detail(detail), pal)
+        draw_small(mut v, "detail", desktop.text.setup_player_failed_detail(pal.lang, detail), pal)
     }
 }
 
@@ -1333,7 +1333,7 @@ priv fn draw_player_notice(state: State, pal: design.Palette, mut v: ui.View<des
     match state.player_notice {
         .Some(problem) => {
             if !(state.player is .Failed { .. }) {
-                draw_banner(mut v, "player_notice", desktop.text.problem_line(problem), pal)
+                draw_banner(mut v, "player_notice", desktop.text.problem_line(pal.lang, problem), pal)
             }
         }
         .None => {}
@@ -1345,9 +1345,9 @@ priv fn draw_pairing(state: State, pal: design.Palette, mut v: ui.View<desktop.M
         .NeedsPairing { .. } => draw_pairing_card(state, pal, mut v),
         .Starting => {
             draw_card(mut v, "pairing_card", pal, |mut v| {
-                draw_title(mut v, "title", desktop.text.setup_pairing_title(), pal)
-                draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(), pal)
-                draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(), pal)
+                draw_title(mut v, "title", desktop.text.setup_pairing_title(pal.lang), pal)
+                draw_subtitle(mut v, "starting", desktop.text.setup_player_starting(pal.lang), pal)
+                draw_body(mut v, "starting_body", desktop.text.setup_player_starting_body(pal.lang), pal)
             })
         }
         _ => draw_player(state, pal, mut v),
@@ -1359,25 +1359,25 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
         .NeedsPairing { device_name } => device_name.clone()
         _ => music.product.NAME.clone()
     }
-    let pick = desktop.text.setup_pairing_step_pick(device_name)
+    let pick = desktop.text.setup_pairing_step_pick(pal.lang, device_name)
     draw_card(mut v, "pairing_card", pal, |mut v| {
-        draw_title(mut v, "title", desktop.text.setup_pairing_title(), pal)
-        draw_body(mut v, "why", desktop.text.setup_pairing_why(), pal)
+        draw_title(mut v, "title", desktop.text.setup_pairing_title(pal.lang), pal)
+        draw_body(mut v, "why", desktop.text.setup_pairing_why(pal.lang), pal)
         if state.pairing_phone {
-            draw_body(mut v, "step_open", desktop.text.setup_pairing_phone_open(), pal)
-            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_phone_devices(), .Devices, pal)
+            draw_body(mut v, "step_open", desktop.text.setup_pairing_phone_open(pal.lang), pal)
+            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_phone_devices(pal.lang), .Devices, pal)
         } else {
-            draw_step_action(mut v, "step_open", desktop.text.setup_pairing_pc_open(), "open_spotify", desktop.text.setup_pairing_open_spotify(), .Primary, pal, desktop.Msg.Setup(Msg.OpenSpotify))
+            draw_step_action(mut v, "step_open", desktop.text.setup_pairing_pc_open(pal.lang), "open_spotify", desktop.text.setup_pairing_open_spotify(pal.lang), .Primary, pal, desktop.Msg.Setup(Msg.OpenSpotify))
             draw_spotify_problem(state, pal, mut v)
-            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_pc_devices(), .Devices, pal)
+            draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_pc_devices(pal.lang), .Devices, pal)
         }
         draw_body(mut v, "step_pick", pick, pal)
-        draw_small(mut v, "waiting", if state.pairing_phone { desktop.text.setup_pairing_phone_note() } else { desktop.text.setup_pairing_waiting() }, pal)
+        draw_small(mut v, "waiting", if state.pairing_phone { desktop.text.setup_pairing_phone_note(pal.lang) } else { desktop.text.setup_pairing_waiting(pal.lang) }, pal)
         draw_player_notice(state, pal, mut v)
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-            let label = if state.pairing_phone { desktop.text.setup_pairing_use_pc() } else { desktop.text.setup_pairing_use_phone() }
+            let label = if state.pairing_phone { desktop.text.setup_pairing_use_pc(pal.lang) } else { desktop.text.setup_pairing_use_phone(pal.lang) }
             design.button(mut v, "switch", label, design.ButtonSpec {}, pal, desktop.Msg.Setup(Msg.PairWithPhone(!state.pairing_phone)))
-            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
+            design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
         })
     })
 }
@@ -1386,8 +1386,8 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
 priv fn draw_spotify_problem(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     match state.spotify_problem {
         .None => {}
-        .Some(.NotFound { .. }) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_no_spotify(), pal)
-        .Some(_) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_open_failed(), pal)
+        .Some(.NotFound { .. }) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_no_spotify(pal.lang), pal)
+        .Some(_) => draw_field_error(mut v, "spotify_problem", desktop.text.setup_pairing_open_failed(pal.lang), pal)
     }
 }
 
@@ -1406,25 +1406,25 @@ priv fn draw_done(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>
     draw_card(mut v, "done_card", pal, |mut v| {
         match state.save_error {
             .Some(_) => {
-                draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
-                draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
-                draw_banner(mut v, "save_failed", desktop.text.setup_save_failed(), pal)
+                draw_title(mut v, "title", desktop.text.setup_done_title(pal.lang), pal)
+                draw_body(mut v, "body", desktop.text.setup_done_body(pal.lang), pal)
+                draw_banner(mut v, "save_failed", desktop.text.setup_save_failed(pal.lang), pal)
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                    design.button(mut v, "retry_save", desktop.text.setup_save_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetrySave))
-                    design.button(mut v, "open_anyway", desktop.text.setup_open_library_anyway(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
+                    design.button(mut v, "retry_save", desktop.text.setup_save_retry(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.RetrySave))
+                    design.button(mut v, "open_anyway", desktop.text.setup_open_library_anyway(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
                 })
             }
             .None => {
                 if state.navigating {
-                    draw_title(mut v, "title", desktop.text.setup_done_title(), pal)
-                    draw_body(mut v, "body", desktop.text.setup_done_body(), pal)
-                    draw_small(mut v, "saving", desktop.text.setup_saving(), pal)
+                    draw_title(mut v, "title", desktop.text.setup_done_title(pal.lang), pal)
+                    draw_body(mut v, "body", desktop.text.setup_done_body(pal.lang), pal)
+                    draw_small(mut v, "saving", desktop.text.setup_saving(pal.lang), pal)
                 } else {
-                    draw_title(mut v, "title", desktop.text.setup_done_ready_title(), pal)
-                    draw_body(mut v, "body", desktop.text.setup_done_ready_body(), pal)
+                    draw_title(mut v, "title", desktop.text.setup_done_ready_title(pal.lang), pal)
+                    draw_body(mut v, "body", desktop.text.setup_done_ready_body(pal.lang), pal)
                     v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
-                        design.button(mut v, "open_library", desktop.text.setup_open_library(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
-                        design.button(mut v, "again", desktop.text.setup_again(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.SetUpAgain))
+                        design.button(mut v, "open_library", desktop.text.setup_open_library(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Setup(Msg.OpenLibrary))
+                        design.button(mut v, "again", desktop.text.setup_again(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.SetUpAgain))
                     })
                 }
             }
