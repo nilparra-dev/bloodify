@@ -29,7 +29,7 @@ The first screen simulates and draws its blood on the visitor's graphics card, w
 
 `scene.js` runs it. `blood.js` and `sim.wgsl` move the blood, `entrance.js` lights the tube and pours, `song.js` finds the kicks, `sound.js` plays everything, and `draw.wgsl`, `post.wgsl` and `stain.wgsl` make the picture.
 
-Before showing anything it times a few frames with the speaker full. Above 26 ms a frame, the visitor sees the film. So do phones, windows narrower than 1025 pixels, people who ask for less motion, browsers without WebGPU and Intel graphics inside the processor. It also changes to the film if it falls under 24 frames a second later on.
+Before showing anything it times a few frames with the speaker full. Above 26 ms a frame, the visitor sees the film. So do phones, windows narrower than 1025 pixels, browsers without WebGPU and Intel graphics inside the processor. It also changes to the film if it falls under 24 frames a second later on. For someone who asks for less motion, the room stays dark and still until they turn on the light.
 
 Chrome on Windows gives a page the graphics card that saves power, so a laptop with two cards shows the film. To see the live scene on one, start Chrome with `--force_high_performance_gpu`.
 

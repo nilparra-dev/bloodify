@@ -4,7 +4,6 @@
 //
 // `data-scene` on <html> tells style.css which of the two to show: "trial", "live" or "film".
 const roomy = matchMedia("(min-width: 1025px) and (pointer: fine)")
-const calm = matchMedia("(prefers-reduced-motion: reduce)")
 
 export default {
   mounted(video, ctx) {
@@ -28,14 +27,15 @@ export default {
       ctx.scene = await open(document.getElementById("scene"), (event, data) => {
         if (ctx.gone) return
         if (event === "gone") return film()
-        if (event === "dark") page.dataset.scene = "live"
         ctx.push(event, String(data))
       })
       if (ctx.gone) return ctx.scene?.close()
       if (!ctx.scene) return film()
+      page.dataset.scene = "live"
+      ctx.push("dark", "") // only now, because the answer is an order for the scene
       roomy.addEventListener("change", () => ctx.scene?.close(), { once: true })
     }
-    if (navigator.gpu && roomy.matches && !calm.matches) {
+    if (navigator.gpu && roomy.matches) {
       live().catch((error) => {
         console.warn("The live scene did not start, so here is the film:", error)
         film()

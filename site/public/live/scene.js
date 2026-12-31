@@ -284,7 +284,9 @@ async function trial(device, blood, picture, camera) {
 
 /**
  * Opens the scene on `canvas`, or answers null when this computer cannot show it well.
- * `tell(event, data)` reports `dark`, `lit`, `length`, `time`, `kick` and `gone`.
+ * Someone who asked for less motion gets no shaking or swaying, and hero.blood keeps the room dark
+ * and still until they turn on the light.
+ * `tell(event, data)` reports `lit`, `length`, `time`, `kick` and `gone`.
  */
 export async function open(canvas, tell) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })
@@ -292,6 +294,7 @@ export async function open(canvas, tell) {
   // Intel's graphics inside the processor never pass the trial, so nobody waits for it. Its cards (hpg) may.
   if (adapter.info?.vendor === "intel" && !adapter.info.architecture.includes("hpg")) return null
   const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
+  const calm = matchMedia("(prefers-reduced-motion: reduce)")
   const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
   const code = (name) => fetch(new URL(`${name}.wgsl`, import.meta.url)).then((r) => r.text())
   const [sim, ...drawing] = await Promise.all(["sim", "draw", "post", "stain"].map(code))
@@ -300,7 +303,9 @@ export async function open(canvas, tell) {
   const camera = new Camera(canvas, (at) => {
     if (at && !entrance && Math.hypot(...at) < 0.72) blood.hit(0.35, [[...at, 5.4, 0.11]])
   })
-  if ((await trial(device, blood, picture, camera)) > TOO_SLOW) {
+  const cost = await trial(device, blood, picture, camera)
+  if (cost > TOO_SLOW) {
+    console.info(`A frame takes ${Math.round(cost)} ms here, so this is the film.`)
     device.destroy()
     return null
   }
@@ -431,13 +436,14 @@ export async function open(canvas, tell) {
       if (entrance) enter(dt)
       else if (started) follow()
       else if (song) begin(at)
-    } else camera.shake = 0
+    }
+    if (!running || calm.matches) camera.shake = 0
     if (!seen || picture.still > 400) {
       if (!seen) checked = now
       camera.move(dt, false, false)
       if (!seen || camera.look().eye.every((v, i) => Math.abs(v - picture.before.eye[i]) < 1e-5)) return
     }
-    camera.move(dt, Boolean(entrance), running && started)
+    camera.move(dt, Boolean(entrance), running && started && !calm.matches)
     pace(now)
     if (closed) return
     const encoder = device.createCommandEncoder()
@@ -450,7 +456,6 @@ export async function open(canvas, tell) {
     device.queue.submit([encoder.finish()])
   }
   requestAnimationFrame(frame)
-  tell("dark", "")
 
   return {
     close,
