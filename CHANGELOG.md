@@ -10,7 +10,7 @@
 - Bloodify rests when nothing happens. Open without music it uses close to no processor time, down from about 2% of one core, and wakes about 90 times a second instead of 370, most of them from Soloist.
 - The window opens with its content in about 75 ms instead of 105, because the graphics card gets ready at the same time as everything else.
 - Minimized or in the tray, Bloodify lets go of the graphics card. With Soloist it then holds about 13 MB of memory while music plays, and no graphics memory.
-- Soloist runs without a hidden Windows console, which is one process and about 10 MB of reserved memory less.
+- Soloist runs without a hidden Windows console, which is one process and about 8 MB of reserved memory less.
 - Lists of thousands of songs no longer hitch as more songs arrive.
 - Songs that Spotify sends as their music video no longer delay Home on every start, because the cover found for them is remembered.
 - Pages load sooner: Home is usually complete in about a third of a second instead of nearly a full one, because requests to Spotify keep their connection and run at the same time.
