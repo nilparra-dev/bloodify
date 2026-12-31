@@ -13,6 +13,14 @@ OpenMono    /fonts/OpenMono-OFL.txt
 Anton       /fonts/Anton-OFL.txt
 Inter       /fonts/Inter-LICENSE.txt
 
+Sounds of the first screen, from freesound.org, released into the public domain (CC0 1.0):
+Industrial light switch, by V0iDin6              https://freesound.org/s/829850/
+Neon Tube Light Flickering, by bolkmar           https://freesound.org/s/500693/
+Fluorescent Lightbulb Hum, by ftpalad            https://freesound.org/s/119910/
+Blood_Drips_Tomato, by melissapons               https://freesound.org/s/178156/
+splashes splats, by Reitanna                     https://freesound.org/s/215342/
+Liquid Pouring No Ice, by ericlichtenberg        https://freesound.org/s/432350/
+
 The artists, albums, songs and playlists on this page are invented.
 Spotify is a trademark of Spotify AB. Bloodify is not made or endorsed by Spotify or by the
 makers of Blood.

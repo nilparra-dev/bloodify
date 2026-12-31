@@ -91,7 +91,7 @@ a.stamp:active { top: 1px; }
 
 /* Hero */
 .hero { position: relative; padding: clamp(56px, 7vw, 100px) 0 calc(var(--band) * .5); }
-.hero > :not(.ink-field, .film, .corner) { position: relative; z-index: 2; }
+.hero > :not(.ink-field, .film, .corner, #scene, .switch) { position: relative; z-index: 2; }
 .corner { position: absolute; top: 20px; right: 0; z-index: 41; display: flex; align-items: center; gap: 14px; color: #7a7a7a; }
 .corner > span { width: 1px; height: 12px; background: #262626; }
 .corner :is(a, button) { padding: 4px; margin: -4px; display: inline-flex; transition: color .16s; }
@@ -112,6 +112,18 @@ a.stamp:active { top: 1px; }
   display: block; width: 100%; height: auto; aspect-ratio: 4 / 3;
   mask-image: linear-gradient(90deg, transparent, #000 9% 91%, transparent), linear-gradient(transparent, #000 5% 90%, transparent); mask-composite: intersect;
 }
+
+/* film.js says which one shows: the live scene, or the film where the graphics card cannot carry it.
+   Meanwhile the screen stays dark. The scene fills the first screen, behind the words. */
+.film, #scene { transition: opacity 1.2s ease-out; }
+[data-scene=trial] .film, [data-scene=live] .film { opacity: 0; transition: none; }
+#scene { position: absolute; z-index: 1; top: 0; left: 50%; width: 100vw; height: 100%; translate: -50%; opacity: 0; pointer-events: none; touch-action: pan-y; mask-image: linear-gradient(#000 82%, transparent); }
+[data-scene=live] #scene { opacity: 1; pointer-events: auto; cursor: grab; }
+[data-scene=live] #scene:active { cursor: grabbing; }
+[data-scene=live] #ink { opacity: 0; }
+.switch { position: absolute; z-index: 2; top: 68%; left: calc(50% + min(100vw, 1500px) * .2); translate: -50%; padding: .6em 1.2em; color: #b5b5b5; transition: color .3s; animation: wake 1.6s 1s both; }
+.switch:hover { color: var(--red-lit); }
+@keyframes wake { from { opacity: 0; } }
 
 .intro { width: min(560px, 47%); margin-top: clamp(64px, 6.4vw, 92px); display: grid; gap: 1.4em; }
 .lead { text-wrap: pretty; }

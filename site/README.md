@@ -15,12 +15,23 @@ This builds `site\dist` and serves it at <http://localhost:4173>. `dist` is plai
 | `app/motion.blood`, `app/ink.blood` | Springs, the tab spotlight and the ink water, from blood-lang.org |
 | `app/demo.blood` | The demo library of `packages/music/demo.blood`, with the same names and covers |
 | `style.css` | Colours, type and layout. The tokens at the top are those of blood-lang.org |
-| `public/` | Files copied as they are: fonts, pictures, the film and `film.js` |
+| `public/` | Files copied as they are: fonts, pictures, the song, the film and `film.js` |
+| `public/live/` | The live scene of the first screen, for WebGPU |
 | `film/` | The programs that make the film, its song and the two glasses |
 
-`public/film.js` is the only JavaScript of ours. blood-web has no command for a video, so this hook passes play, pause, mute and seek to it and reports its time.
+The only JavaScript of ours is `public/film.js` and the live scene. blood-web has no command for a video or for WebGPU, so `film.js` is a hook that passes play, pause, mute, seek and light to whichever of the two is showing and reports its time.
 
 The numbers on the page are those of pull requests 7, 11 and 13, measured with `scripts\compare.ps1` and `scripts\measure.ps1`. When they change, change `app/chart.blood`, the first screen in `app/hero.blood`, the two sections in `builder/main.blood` and the glasses in `film/render.py`.
+
+## The live scene
+
+The first screen simulates and draws its blood on the visitor's graphics card, with the kicks it hears in `public/media/song.mp3`. Another song needs no other change.
+
+`scene.js` runs it. `blood.js` and `sim.wgsl` move the blood, `entrance.js` lights the tube and pours, `song.js` finds the kicks, `sound.js` plays everything, and `draw.wgsl`, `post.wgsl` and `stain.wgsl` make the picture.
+
+Before showing anything it times a few frames with the speaker full. Above 26 ms a frame, the visitor sees the film. So do phones, windows narrower than 1025 pixels, people who ask for less motion, browsers without WebGPU and Intel graphics inside the processor. It also changes to the film if it falls under 24 frames a second later on.
+
+Chrome on Windows gives a page the graphics card that saves power, so a laptop with two cards shows the film. To see the live scene on one, start Chrome with `--use-webgpu-power-preference=force-high-performance --force_high_performance_gpu`.
 
 ## The film
 
