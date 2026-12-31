@@ -431,6 +431,31 @@ uint64_t wh_desktop_place_window(uint64_t window, int64_t x, int64_t y, int64_t 
     return SetWindowPos(hwnd, NULL, (int)x, (int)y, (int)width + frame_w, (int)height + frame_h, keep) ? 1u : 0u;
 }
 
+// The rectangle waiting for the window to open. Used only on the thread that opens it.
+static HHOOK g_open_hook = NULL;
+static int64_t g_open_rect[4];
+
+static LRESULT CALLBACK open_hook_proc(int code, WPARAM wp, LPARAM lp) {
+    const CWPSTRUCT *m = (const CWPSTRUCT *)lp;
+    if (code == HC_ACTION && m->message == WM_SHOWWINDOW && m->wParam != 0u && g_open_hook != NULL &&
+        GetWindow(m->hwnd, GW_OWNER) == NULL && (GetWindowLongPtrW(m->hwnd, GWL_STYLE) & WS_THICKFRAME) != 0) {
+        (void)UnhookWindowsHookEx(g_open_hook);
+        g_open_hook = NULL;
+        (void)wh_desktop_place_window((uint64_t)(uintptr_t)m->hwnd, g_open_rect[0], g_open_rect[1], g_open_rect[2], g_open_rect[3]);
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+/// Places the next resizable window this thread opens, just before it is seen. The toolkit always
+/// opens it in the middle of the screen, so moving it afterwards shows a jump.
+void wh_desktop_place_on_open(int64_t x, int64_t y, int64_t width, int64_t height) {
+    g_open_rect[0] = x;
+    g_open_rect[1] = y;
+    g_open_rect[2] = width;
+    g_open_rect[3] = height;
+    if (g_open_hook == NULL) g_open_hook = SetWindowsHookExW(WH_CALLWNDPROC, open_hook_proc, NULL, GetCurrentThreadId());
+}
+
 static BOOL CALLBACK app_window_cb(HWND hwnd, LPARAM lp) {
     if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) return TRUE;

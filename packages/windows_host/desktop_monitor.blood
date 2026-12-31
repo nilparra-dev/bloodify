@@ -67,6 +67,12 @@ pub fn place_window(handle: u64, rect: WindowRect) -> bool needs { NativeSys } {
     NativeSys.wh_desktop_place_window(handle, rect.x.to_i64(), rect.y.to_i64(), rect.width.to_i64(), rect.height.to_i64()) != 0u64
 }
 
+/// Gives `rect` to the window this thread opens next, before it is seen. Call it from the thread that
+/// opens the window, with the same content size the window asks for.
+pub fn place_on_open(rect: WindowRect) needs { NativeSys } {
+    NativeSys.wh_desktop_place_on_open(rect.x.to_i64(), rect.y.to_i64(), rect.width.to_i64(), rect.height.to_i64())
+}
+
 /// True while the window behind `handle` is minimized or hidden.
 pub fn is_out_of_sight(handle: u64) -> bool needs { NativeSys } {
     NativeSys.wh_desktop_window_out_of_sight(handle) != 0u32
