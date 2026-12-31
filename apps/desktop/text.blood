@@ -7,11 +7,6 @@ pub fn window_title() -> str {
     music.product.NAME.clone()
 }
 
-/// Former stderr message for builds without live services; live mode now starts the app.
-pub fn need_demo() -> str {
-    "Bloodify: live services are not connected yet. Run with --demo to open the demo library."
-}
-
 // Navigation and sidebar
 
 pub fn nav_home() -> str { "Home" }
@@ -35,19 +30,12 @@ pub fn playlists_failed() -> str { "Playlists could not be loaded" }
 pub fn home_empty_title() -> str { "Nothing played yet" }
 pub fn home_empty_body() -> str { "Songs you play show up here." }
 
-// Library
-
-pub fn library_empty_title() -> str { "Your library is empty" }
-pub fn library_empty_body() -> str { "Playlists, albums and artists you save are listed here." }
-
 // Collection (playlists, albums, liked songs)
 
-pub fn collection_loading() -> str { "Loading songs…" }
 pub fn collection_empty_title() -> str { "This playlist is empty" }
 pub fn collection_empty_body() -> str { "Songs added to it appear here." }
 pub fn collection_unavailable_title() -> str { "Songs are not available" }
 pub fn collection_unavailable_body() -> str { "Spotify does not share the songs of this playlist." }
-pub fn collection_failed_title() -> str { "This playlist could not be loaded" }
 
 /// "1 song" or "10,000 songs".
 pub fn song_count(n: u64) -> str {
@@ -79,12 +67,6 @@ pub fn problem_line(p: music.Problem) -> str {
     }
 }
 
-// Artist
-
-pub fn artist_title() -> str { "Artist" }
-pub fn artist_empty_title() -> str { "Nothing here yet" }
-pub fn artist_empty_body() -> str { "Albums and singles by this artist are listed here." }
-
 // Search
 
 pub fn search_empty_title() -> str { "Search your music" }
@@ -98,14 +80,11 @@ pub fn player_pause() -> str { "Pause" }
 pub fn player_prev() -> str { "Previous" }
 pub fn player_next() -> str { "Next" }
 pub fn player_queue() -> str { "Queue" }
-pub fn player_queue_hide() -> str { "Hide queue" }
 pub fn player_unknown_artist() -> str { "Unknown artist" }
 
 pub fn player_mute() -> str { "Mute" }
 pub fn player_unmute() -> str { "Turn sound back on" }
 pub fn player_collapse() -> str { "Close the now playing screen" }
-pub fn player_go_album() -> str { "Open the album" }
-pub fn player_go_artist() -> str { "Open the artist" }
 pub fn player_playing_from(name: str) -> str { "Playing from ${name}" }
 pub fn play_list(name: str) -> str { "Play ${name}" }
 pub fn pause_list(name: str) -> str { "Pause ${name}" }
@@ -148,20 +127,10 @@ pub fn queue_empty_body() -> str { "Songs you add to the queue show up here." }
 // Command palette
 
 pub fn close() -> str { "Close" }
-pub fn palette_placeholder() -> str { "Search and commands" }
-pub fn palette_empty_title() -> str { "Type to search and run commands" }
-pub fn palette_empty_body() -> str { "Press Esc to close." }
-
-// Setup
-
-pub fn setup_empty_title() -> str { "Connect Spotify and turn on playback" }
-pub fn setup_empty_body() -> str { "Sign in, add your Soloist key and choose this device." }
 
 // Settings
 
 pub fn settings_title() -> str { "Settings" }
-pub fn settings_empty_title() -> str { "Nothing to change yet" }
-pub fn settings_empty_body() -> str { "Theme, account and player settings live here." }
 
 pub fn settings_updates() -> str { "Updates" }
 pub fn action_check_updates() -> str { "Check for updates" }
@@ -224,12 +193,10 @@ pub fn settings_quality_detail(setup: music.PlayerSetup, q: music.AudioQuality) 
 pub fn settings_client_id() -> str { "Client ID" }
 pub fn settings_client_id_hint() -> str { "The 32-character code from your Spotify developer dashboard." }
 pub fn settings_client_id_invalid() -> str { "That is not a client ID. It has 32 characters: numbers and the letters a to f." }
-pub fn settings_client_id_saved() -> str { "Client ID saved." }
 pub fn settings_cache() -> str { "Storage" }
 pub fn settings_cache_artwork() -> str { "Artwork cache" }
 pub fn settings_about() -> str { "About" }
 pub fn settings_saved() -> str { "Saved." }
-pub fn settings_loading() -> str { "Loading settings…" }
 pub fn settings_load_failed() -> str { "Settings could not be loaded." }
 pub fn settings_start_with_windows() -> str { "Start with Windows" }
 pub fn settings_close_to_tray() -> str { "Close to tray" }
@@ -237,7 +204,6 @@ pub fn settings_clear_cache() -> str { "Clear cache" }
 pub fn settings_clearing() -> str { "Clearing…" }
 pub fn settings_cache_loading() -> str { "Reading cache size…" }
 pub fn settings_cache_cleared() -> str { "Cache cleared." }
-pub fn settings_cache_failed() -> str { "Cache size could not be read." }
 pub fn settings_cache_usage(bytes: u64, limit: u64) -> str {
     "Using ${rounded_mb(bytes)} MB of ${rounded_mb(limit)} MB."
 }
@@ -348,7 +314,6 @@ pub fn queue_up_next() -> str { "Next up" }
 // Search text
 
 pub fn search_query_label() -> str { "Search songs, albums, artists and playlists" }
-pub fn search_loading() -> str { "Searching…" }
 pub fn search_failed_title() -> str { "Search could not be loaded" }
 pub fn search_retry() -> str { "Try again" }
 pub fn search_no_results_title(query: str) -> str { "No results for \"${query}\"" }
@@ -362,8 +327,6 @@ pub fn search_load_more_albums() -> str { "Load more albums" }
 pub fn search_load_more_artists() -> str { "Load more artists" }
 pub fn search_load_more_playlists() -> str { "Load more playlists" }
 pub fn search_loading_more() -> str { "Loading more…" }
-pub fn search_kind_artist() -> str { "Artist" }
-pub fn search_kind_playlist() -> str { "Playlist" }
 
 // Palette text
 
@@ -442,7 +405,6 @@ pub fn setup_account_error_other_shared() -> str { "Spotify could not finish sig
 
 pub fn setup_player_title() -> str { "Turn on playback" }
 pub fn setup_player_intro() -> str { "Playback runs through Soloist, Spotify's player for this app. It needs Spotify Premium and your own free API key." }
-pub fn setup_player_preparing() -> str { "Preparing Soloist…" }
 pub fn setup_player_downloading() -> str { "Downloading Soloist…" }
 pub fn setup_player_downloading_unknown() -> str { "The download size is not known yet." }
 pub fn setup_player_download_percent(pct: u64) -> str { "${pct}% downloaded" }
@@ -501,7 +463,6 @@ pub fn setup_pairing_use_pc() -> str { "Use this PC instead" }
 pub fn setup_pairing_no_spotify() -> str { "Spotify is not installed on this PC. Your phone works too." }
 pub fn setup_pairing_open_failed() -> str { "Spotify could not be opened. Open it yourself from the Start menu." }
 pub fn setup_pairing_not_now() -> str { "Not now" }
-pub fn setup_pairing_not_now_hint() -> str { "You can finish this later from Set Up Playback in the sidebar." }
 
 pub fn setup_done_title() -> str { "You're ready to play" }
 pub fn setup_done_body() -> str { "Spotify is connected and this device is paired. Pick a song in your library to start." }
@@ -568,11 +529,6 @@ pub fn library_meta_followers(n: u64) -> str {
     if n == 0u64 { "Artist" } else if n == 1u64 { "1 follower" } else { "${music.format_count(n)} followers" }
 }
 
-/// Row subtitle of a liked song: its album, or its artist when no album is known.
-pub fn library_meta_track(album: str, artist: str) -> str {
-    if album.is_empty() { artist.clone() } else { album.clone() }
-}
-
 // Collection text
 
 pub fn collection_play() -> str { "Play" }
@@ -637,7 +593,6 @@ pub fn collection_undo() -> str { "Undo" }
 pub fn collection_dismiss() -> str { "Dismiss" }
 pub fn collection_picker_title() -> str { "Add to playlist" }
 pub fn collection_picker_empty() -> str { "No playlists you own yet. Create one from Your Library." }
-pub fn collection_queue_failed(problem: str) -> str { problem.clone() }
 
 // Artist text
 
