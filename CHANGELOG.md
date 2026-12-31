@@ -13,6 +13,7 @@
 - Lists of thousands of songs no longer hitch as more songs arrive.
 - Songs that Spotify sends as their music video no longer delay Home on every start, because the cover found for them is remembered.
 - Pages load sooner: Home is usually complete in about a third of a second instead of nearly a full one, because requests to Spotify keep their connection and run at the same time.
+- `Bloodify.exe` is about 29% smaller.
 - Bloodify uses less memory: text no longer goes through ClearType, covers are kept at the size they are drawn, and what only the start needed goes back to Windows after ten seconds.
 
 ### Fixed
