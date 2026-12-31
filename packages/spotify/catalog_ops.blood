@@ -88,7 +88,15 @@ priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> Job
     match result {
         .Ok(value) => {
             if cacheable { read_cache_put(ctx.state, cache_key, value.clone()) }
-            if job.clears_cache() { read_cache_clear(ctx.state) }
+            if job.clears_cache() {
+                read_cache_clear(ctx.state)
+                match job {
+                    .SetTrackSaved { uri, saved } => presence_cache_put(ctx.state, uri, saved)
+                    .SetAlbumSaved { uri, saved } => presence_cache_put(ctx.state, uri, saved)
+                    .SetArtistFollowed { uri, followed } => presence_cache_put(ctx.state, uri, followed)
+                    _ => ()
+                }
+            }
             .Value(value)
         }
         .Err(.Problem(p)) => .Problem(p)
@@ -616,23 +624,35 @@ priv fn job_follow_artist(mut ctx: WorkerCtx, ticket: u64, uri: music.Uri, follo
 
 priv fn job_library_contains(mut ctx: WorkerCtx, ticket: u64, uris: Vec<music.Uri>) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
     let presence: Vec<music.LibraryPresence> = []
-    let supported: Vec<u64> = []
+    let missing: Vec<u64> = []
     for i in 0..uris.len() {
         let uri = uris[i].clone()
-        presence.push(music.LibraryPresence { uri: uri.clone(), present: false })
+        let known = false
         match uri.kind() {
-            .Playlist => ()
-            .Track | .Album | .Artist => supported.push(i)
+            .Playlist => presence.push(music.LibraryPresence { uri: uri.clone(), present: false })
+            .Track | .Album | .Artist => {
+                match presence_cache_get(ctx.state, uri) {
+                    .Some(present) => {
+                        presence.push(music.LibraryPresence { uri: uri.clone(), present })
+                        known = true
+                    }
+                    .None => ()
+                }
+                if !known {
+                    presence.push(music.LibraryPresence { uri: uri.clone(), present: false })
+                    missing.push(i)
+                }
+            }
         }
     }
     let start = 0u64
-    while start < supported.len() {
-        let end = if start + 40u64 < supported.len() { start + 40u64 } else { supported.len() }
+    while start < missing.len() {
+        let end = if start + 40u64 < missing.len() { start + 40u64 } else { missing.len() }
         let joined = ""
         let j = start
         while j < end {
             if j > start { joined.push(",") }
-            joined.push(uris[supported[j]].text())
+            joined.push(uris[missing[j]].text())
             j += 1u64
         }
         let url = add_query(api_base("/me/library/contains"), "uris", joined)
@@ -642,9 +662,10 @@ priv fn job_library_contains(mut ctx: WorkerCtx, ticket: u64, uris: Vec<music.Ur
             .Err(p) => fail CallErr.Problem(p)
         }
         for k in 0..(end - start) {
-            if k < flags.len() && flags[k] {
-                presence[supported[start + k]].present = true
-            }
+            let ix = missing[start + k]
+            let present = k < flags.len() && flags[k]
+            presence[ix].present = present
+            presence_cache_put(ctx.state, uris[ix].clone(), present)
         }
         start = end
     }
