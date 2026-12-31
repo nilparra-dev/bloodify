@@ -3,9 +3,12 @@
 # included. It closes and reopens the program, so save your work first.
 #   scripts\measure.ps1 -App Bloodify
 #   scripts\measure.ps1 -App Spotify
+#   scripts\measure.ps1 -Scroll
 # -Play measures with music instead, and times play and pause until the speakers follow. It resumes
 # whatever the program played last, so other sound on the PC spoils it. It stops if
 # %LOCALAPPDATA%\Bloodify\rate-gate holds a future Spotify quota deadline.
+# -Scroll measures what a moving list costs, in Home and in a playlist and at two window sizes. It
+# opens Bloodify with --demo, which never asks Spotify for anything, so it also runs during a wait.
 
 param(
     [ValidateSet("Bloodify", "Spotify")][string]$App = "Bloodify",
@@ -15,12 +18,18 @@ param(
     [int]$SettleSeconds = 12,
     [int]$SampleSeconds = 10,
     [switch]$Play,
+    [switch]$Scroll,
     [string]$Label = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if ($Scroll) {
+    if ($App -ne "Bloodify" -or $Play) { throw "-Scroll only measures the Bloodify demo" }
+    $AppArgs = @("--demo")
+}
 function Stop-IfQuotaWait {
+    if ($Scroll) { return }
     $path = Join-Path $env:LOCALAPPDATA "Bloodify\rate-gate"
     if (-not (Test-Path -LiteralPath $path)) { return }
     $until = 0L
@@ -76,6 +85,26 @@ public static class PerfWin {
             meter = (IMeter)found;
         }
         float peak; meter.GetPeakValue(out peak); return peak;
+    }
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int g, uint flags);
+    public static void Resize(IntPtr h, int w, int g) { SetWindowPos(h, IntPtr.Zero, 0, 0, w, g, 0x14); }
+    [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+    public static double Cycles(IntPtr process) { ulong c; QueryProcessCycleTime(process, out c); return c; }
+    static IntPtr At(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+    public static void Click(IntPtr h, int x, int y) {
+        PostMessageW(h, 0x200, IntPtr.Zero, At(x, y)); System.Threading.Thread.Sleep(60);
+        PostMessageW(h, 0x201, (IntPtr)1, At(x, y)); System.Threading.Thread.Sleep(60);
+        PostMessageW(h, 0x202, IntPtr.Zero, At(x, y)); System.Threading.Thread.Sleep(60);
+        PostMessageW(h, 0x200, IntPtr.Zero, At(700, 4));
+    }
+    // Turns the wheel over the page, `turns` times twenty notches down and twenty up.
+    public static void Wheel(IntPtr h, int turns) {
+        RECT r; GetWindowRect(h, out r);
+        for (int i = 0; i < turns * 40; i++) {
+            PostMessageW(h, 0x20A, (IntPtr)((i % 40 < 20 ? -120 : 120) << 16), At(r.L + 800, r.T + 450));
+            System.Threading.Thread.Sleep(25);
+        }
     }
     // The first visible window of a process that is large enough to be its main one.
     public static IntPtr MainWindow(uint pid) {
@@ -206,6 +235,44 @@ function Measure-Playback {
     Start-Sleep -Milliseconds 800
     "{0}: first sound {1} ms after play; then pause {2} ms, play {3} ms" -f $Label, $firstMs, ($pauses -join "/"), ($plays -join "/")
     $rows | Format-Table -AutoSize | Out-String -Width 200
+}
+
+# Processor use while the wheel turns, as a share of one core. It counts cycles: Windows charges its
+# processor time by the clock tick, which is as long as a frame and gives a different answer each run.
+function Measure-Scroll([string]$page) {
+    $coreHz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed * 1e6
+    foreach ($size in @(@(1400, 900), @(1920, 1102))) {
+        [PerfWin]::Resize($run.Window, $size[0], $size[1])
+        Start-Sleep -Milliseconds 700
+        [PerfWin]::Wheel($run.Window, 1)
+        Start-Sleep -Milliseconds 700
+        $shares = foreach ($i in 1..3) {
+            $before = [PerfWin]::Cycles($run.Process.Handle)
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            [PerfWin]::Wheel($run.Window, 2)
+            Start-Sleep -Milliseconds 300
+            ([PerfWin]::Cycles($run.Process.Handle) - $before) / ($clock.Elapsed.TotalSeconds * $coreHz) * 100
+            Start-Sleep -Milliseconds 500
+        }
+        $shares = @($shares | Sort-Object)
+        [pscustomobject]@{ Page = $page; Window = "$($size[0])x$($size[1])"; CpuPercentOfCore = [math]::Round($shares[1], 1); Lowest = [math]::Round($shares[0], 1); Highest = [math]::Round($shares[2], 1) }
+    }
+}
+
+if ($Scroll) {
+    Stop-App
+    $run = Start-App
+    try {
+        Start-Sleep -Seconds 2
+        $rows = @(Measure-Scroll "Home")
+        [PerfWin]::Resize($run.Window, 1400, 900)
+        Start-Sleep -Milliseconds 500
+        [PerfWin]::Click($run.Window, 130, 420)
+        Start-Sleep -Seconds 1
+        $rows += Measure-Scroll "Playlist"
+    } finally { Stop-App }
+    $rows | Format-Table -AutoSize | Out-String -Width 200
+    return
 }
 
 $times = @()

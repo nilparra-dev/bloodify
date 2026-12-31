@@ -23,6 +23,7 @@ scripts\check.cmd        # types, linter and tests. Run it before every commit
 scripts\build.cmd        # builds build\Bloodify.exe
 scripts\dev.cmd          # builds, runs and saves the output in build\dev.log
 scripts\measure.ps1      # start time, memory and processor use
+scripts\measure.ps1 -Scroll  # processor use of a moving list, in the demo
 scripts\compare.ps1      # the same, beside other Spotify clients
 ```
 
