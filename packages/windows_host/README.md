@@ -21,7 +21,7 @@ The live system services: `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`,
 
 ## Processes
 
-- Programs run without a console window, inside a Windows job. Only those started with pipes get a hidden console. If Bloodify closes or crashes, Windows closes them too.
+- Programs run with a hidden console, inside a Windows job. Without one, a program that starts another would make Windows show a console for it. If Bloodify closes or crashes, Windows closes them too.
 - `stop` asks first and ends the process after 1.5 seconds. `kill` ends it at once.
 - Output waits when nobody reads it, so it can't fill the memory.
 
