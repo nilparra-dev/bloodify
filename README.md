@@ -12,9 +12,15 @@ Bloodify is not made or endorsed by Spotify or by the makers of Blood.
 - Spotify Premium.
 - A free Spotify developer app and a Soloist API key, both your own. Soloist is Spotify's official player without a window, and Bloodify uses it to play music. The app guides you through creating both.
 
-There is no published release yet, so you build it yourself.
+## Install
 
-## Build and install
+Download the installer from the [latest release](https://github.com/nilparra-dev/bloodify/releases/latest) and open it. It installs for your user, without administrator rights, and Bloodify keeps itself up to date.
+
+The installer is not signed, so Windows SmartScreen may warn you. The release page says how to check that GitHub built your download from this code.
+
+[Using Bloodify](docs/using-bloodify.md) covers the setup, the shortcuts and what each part does.
+
+## Build it yourself
 
 You need Clang 16 or newer with `lld-link`, Visual Studio 2022 with the C++ desktop workload and a Windows SDK. The installer also needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The scripts download Blood 0.0.26.
 
@@ -31,9 +37,7 @@ To install it for your user, without administrator rights:
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-The installer is saved in `build\installer`. It is not signed, so Windows SmartScreen may warn you.
-
-[Using Bloodify](docs/using-bloodify.md) covers the setup, the shortcuts and what each part does.
+The installer is saved in `build\installer`.
 
 ## Limits
 
