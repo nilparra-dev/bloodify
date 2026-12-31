@@ -12,6 +12,7 @@ scripts\build.cmd        # builds build\Bloodify.exe and prints its path
 scripts\dev.cmd          # builds, runs with --debug --timings and keeps the output in build\dev.log (owner only)
 scripts\compare.ps1      # Bloodify beside Spotify, spotifast and psst; stops while rate-gate waits (owner only)
 scripts\measure.ps1      # start time, memory, processor use and wake-ups; stops while rate-gate waits (owner only)
+scripts\measure.ps1 -Scroll  # processor use of a moving list in the demo; asks Spotify for nothing (owner only)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
