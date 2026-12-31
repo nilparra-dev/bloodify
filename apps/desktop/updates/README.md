@@ -14,6 +14,8 @@ Checks this repository's GitHub Releases once a day and installs a new version t
 
 A file that fails a check is never saved as pending. A network failure is tried again at the next daily check.
 
+A version that was put back is remembered in `updates.json`. The daily check does not install it again, but **Check for updates** does. Later versions install as usual.
+
 The probe's exit code proves nothing, because an old copy also exits with 0. Only a `healthy.json` with the new version counts.
 
 ## Manifest

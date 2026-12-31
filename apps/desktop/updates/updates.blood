@@ -53,6 +53,7 @@ pub struct State {
     pub notes_open: bool
     /// True after an update until the user answers the banner that tells them.
     pub announce: bool
+    skipped_version: str,
     booted: bool,
     step: Step,
     settled: u64,
@@ -88,6 +89,7 @@ priv fn new_state_impl() -> State {
         notes: ""
         notes_open: false
         announce: false
+        skipped_version: ""
         booted: false
         step: .None
         settled: 0u64
@@ -173,6 +175,8 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
         .Tick => tick(mut state, ctx, mut cmds),
         .CheckNow => {
             if !ctx.live || !(state.step is .None) || state.staged is .Some(_) { return desktop.shell.Outcome.none() }
+            // Asking for it is also the way to try a version that did not start once more.
+            state.skipped_version = ""
             start_check(mut state, ctx, now_ms())
         }
         .ToggleNotes => {
@@ -213,6 +217,7 @@ priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
     state.last_checked_ms = saved.last_checked_ms
     state.notes_version = saved.notes_version
     state.notes = saved.notes
+    state.skipped_version = saved.skipped_version
 
     // A staged marker from an earlier run is still valid only while the installer matches its size.
     match read_pending(paths) {
@@ -251,6 +256,8 @@ priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
                 }
                 "rolled_back" => {
                     state.phase = .RolledBack { version: result.version.clone() }
+                    state.skipped_version = result.version.clone()
+                    persist(paths, state, "rolled_back", result.detail, "")
                 }
                 _ => {
                     state.phase = .Failed { detail: result.detail.clone() }
@@ -286,6 +293,7 @@ priv fn persist(paths: UpdatePaths, state: State, status: str, detail: str, avai
         }
         notes_version: state.notes_version.clone()
         notes: state.notes.clone()
+        skipped_version: state.skipped_version.clone()
     }
     let _ = write_state_file(paths.state_file, saved)
 }
@@ -500,6 +508,11 @@ priv fn handle_signature(mut state: State, result: Result<music.HttpResponse, mu
         state.phase = .UpToDate
         let detail = "release ${manifest.version} is not newer than ${state.current_version}"
         persist(paths, state, "up_to_date", detail, "")
+        return 0u64
+    }
+    if manifest.version == state.skipped_version {
+        state.phase = .RolledBack { version: manifest.version.clone() }
+        persist(paths, state, "rolled_back", "this version did not start before", "")
         return 0u64
     }
     if manifest.min_version.len() > 0u64 {
