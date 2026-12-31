@@ -38,7 +38,7 @@ Bloodify's demo, processor use while the wheel turns, in % of one core. The othe
 
 | | 1400x900 | 1920x1102 |
 |---|---|---|
-| Home | 16 | 17 |
+| Home | 29 | 29 |
 | Playlist | 33 | 35 |
 
 ## Size
