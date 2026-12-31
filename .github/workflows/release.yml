@@ -1,3 +1,4 @@
+# Builds and signs a release and leaves it as a draft. Runs on a version tag or by hand.
 name: Release
 
 on:
@@ -19,7 +20,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
