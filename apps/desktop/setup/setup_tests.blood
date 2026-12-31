@@ -276,10 +276,10 @@ test "a failed install asks for no key and a failed start takes a new one" {
 
 /// Lowest edge of a step's card in the page area of the shortest window drawn without scrolling,
 /// measured with text a little larger than Inter so the result errs on the tall side.
-priv fn overflow(state: desktop.setup.State, card: str) -> f32 {
+priv fn overflow_in(lang: music.Language, state: desktop.setup.State, card: str) -> f32 {
     let win_h = desktop.setup.STATIC_MIN_H
     let page_h = win_h - design.TITLEBAR_H - design.PLAYER_BAR_H - design.BORDER_W * 2.0
-    let pal = design.dark()
+    let pal = design.Palette { lang, ..design.dark() }
     let screen = desktop.shell.Screen { win_w: design.WINDOW_MIN_W, win_h }
     let scene = ui.Scene.open<desktop.Msg>(256u64, 640.0, page_h)
     let shell = ui.FakeShell {}
@@ -287,6 +287,13 @@ priv fn overflow(state: desktop.setup.State, card: str) -> f32 {
     let id = ui.key("setup").child("setup_scroll").child("setup_center").child("setup_column").child(card)
     let .Some(rect) = scene.rect_of(id) else { return 10_000.0 }
     rect.y + rect.h - page_h
+}
+
+/// The worse of the two languages.
+priv fn overflow(state: desktop.setup.State, card: str) -> f32 {
+    let english = overflow_in(.English, state, card)
+    let spanish = overflow_in(.Spanish, state, card)
+    if spanish > english { spanish } else { english }
 }
 
 test "every step fits the window without scrolling" {
@@ -317,6 +324,8 @@ test "every step fits the window without scrolling" {
     pairing.spotify_problem = .Some(.NotFound { detail: "" })
     assert overflow(pairing, "pairing_card") <= 0.0
     pairing.pairing_phone = true
+    assert overflow(pairing, "pairing_card") <= 0.0
+    pairing.player_notice = .None
     assert overflow(pairing, "pairing_card") <= 0.0
 }
 

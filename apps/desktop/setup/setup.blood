@@ -1372,7 +1372,9 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
             draw_step_icon(mut v, "step_devices", desktop.text.setup_pairing_pc_devices(pal.lang), .Devices, pal)
         }
         draw_body(mut v, "step_pick", pick, pal)
-        draw_small(mut v, "waiting", if state.pairing_phone { desktop.text.setup_pairing_phone_note(pal.lang) } else { desktop.text.setup_pairing_waiting(pal.lang) }, pal)
+        draw_small(mut v, "waiting", desktop.text.setup_pairing_waiting(pal.lang), pal)
+        // A problem with the player comes first, and there is not room for both.
+        if state.pairing_phone && state.player_notice is .None { draw_phone_help(pal, mut v) }
         draw_player_notice(state, pal, mut v)
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3, align: .Center }, |mut v| {
             let label = if state.pairing_phone { desktop.text.setup_pairing_use_pc(pal.lang) } else { desktop.text.setup_pairing_use_phone(pal.lang) }
@@ -1380,6 +1382,16 @@ priv fn draw_pairing_card(state: State, pal: design.Palette, mut v: ui.View<desk
             design.button(mut v, "not_now", desktop.text.setup_pairing_not_now(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Setup(Msg.NotNow))
         })
     })
+}
+
+/// What keeps a phone from listing the player. Nothing here can be seen from the PC: the phone hides
+/// the network from Spotify, or a network or a firewall keeps the two apart.
+priv fn draw_phone_help(pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    v.col("phone_help", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_1 }) { mut v =>
+        draw_small(mut v, "title", desktop.text.setup_pairing_phone_help(pal.lang), pal)
+        draw_small(mut v, "iphone", desktop.text.setup_pairing_phone_iphone(pal.lang), pal)
+        draw_small(mut v, "windows", desktop.text.setup_pairing_phone_windows(pal.lang), pal)
+    }
 }
 
 /// Shown under "Open Spotify" when the app is missing or did not start.

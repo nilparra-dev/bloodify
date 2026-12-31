@@ -20,7 +20,7 @@ The result is `build\installer\Bloodify-<version>-setup.exe`. The script builds 
 
 ## Uninstall
 
-Uninstalling removes the app, its startup entry, Soloist, the caches and the log. It asks before deleting the settings and the Spotify sign-in, and keeps them by default. A silent uninstall keeps them too, unless you pass `/REMOVEDATA=1`:
+Uninstalling removes the app, its startup entry, the Soloist program, the caches and the log. It asks before deleting the settings, the Spotify sign-in and the player setup (the Soloist key and its approval), and keeps them by default. A silent uninstall keeps them too, unless you pass `/REMOVEDATA=1`:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Bloodify\unins000.exe" /VERYSILENT /REMOVEDATA=1
