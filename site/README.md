@@ -25,13 +25,13 @@ The numbers on the page are those of pull requests 7, 11 and 13, measured with `
 
 ## The live scene
 
-The first screen simulates and draws its blood on the visitor's graphics card, with the kicks it hears in `public/media/song.mp3`. Another song needs no other change.
+The first screen simulates and draws its blood on the visitor's graphics card, with the kicks it hears in `public/media/song.mp3`. Another song needs no other change. That one is by Nil Parra and is not under the MIT licence.
 
 `scene.js` runs it. `blood.js` and `sim.wgsl` move the blood, `entrance.js` lights the tube and pours, `song.js` finds the kicks, `sound.js` plays everything, and `draw.wgsl`, `post.wgsl` and `stain.wgsl` make the picture.
 
 Before showing anything it times a few frames with the speaker full. Above 26 ms a frame, the visitor sees the film. So do phones, windows narrower than 1025 pixels, people who ask for less motion, browsers without WebGPU and Intel graphics inside the processor. It also changes to the film if it falls under 24 frames a second later on.
 
-Chrome on Windows gives a page the graphics card that saves power, so a laptop with two cards shows the film. To see the live scene on one, start Chrome with `--use-webgpu-power-preference=force-high-performance --force_high_performance_gpu`.
+Chrome on Windows gives a page the graphics card that saves power, so a laptop with two cards shows the film. To see the live scene on one, start Chrome with `--force_high_performance_gpu`.
 
 ## The film
 
