@@ -225,9 +225,7 @@ uint64_t wh_http_copy_body(uint64_t req_id, uint8_t *out, uint64_t cap) {
     return copied;
 }
 
-// ---------------------------------------------------------------------------
 // Request helpers
-// ---------------------------------------------------------------------------
 
 typedef struct WhReqHeader {
     const char *name;
@@ -368,9 +366,7 @@ static bool http_resolve_redirect(const char *base, const char *loc, size_t loc_
     return http_url_bytes_valid(out, (size_t)n);
 }
 
-// ---------------------------------------------------------------------------
 // WinHTTP exchange
-// ---------------------------------------------------------------------------
 
 static uint32_t http_outcome_for(const WhHttpSlot *s) {
     AcquireSRWLockExclusive(&g_http_lock);

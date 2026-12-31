@@ -1,10 +1,11 @@
 #Requires -Version 5.1
 # Measures start time, memory, processor use and wake-ups of Bloodify or Spotify, child processes
-# included. It closes and reopens the program, so only the owner runs it or allows it.
+# included. It closes and reopens the program, so save your work first.
 #   scripts\measure.ps1 -App Bloodify
 #   scripts\measure.ps1 -App Spotify
 # -Play measures with music instead, and times play and pause until the speakers follow. It resumes
-# whatever the program played last, so other sound on the PC spoils it.
+# whatever the program played last, so other sound on the PC spoils it. It stops if
+# %LOCALAPPDATA%\Bloodify\rate-gate holds a future Spotify quota deadline.
 
 param(
     [ValidateSet("Bloodify", "Spotify")][string]$App = "Bloodify",
@@ -19,6 +20,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+function Stop-IfQuotaWait {
+    $path = Join-Path $env:LOCALAPPDATA "Bloodify\rate-gate"
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $until = 0L
+    $raw = Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue
+    if ($null -eq $raw) { return }
+    if (-not [long]::TryParse($raw.Trim(), [ref]$until)) { return }
+    if ($until -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) { return }
+    $at = [DateTimeOffset]::FromUnixTimeMilliseconds($until).ToLocalTime().ToString("HH:mm")
+    Write-Host "Spotify quota wait is active until $at; stopping so the measurement does not spend more requests."
+    foreach ($name in @("Bloodify", "spotifast", "Psst", "soloist")) {
+        Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    exit 2
+}
+Stop-IfQuotaWait
 if (-not $Exe) {
     $Exe = if ($App -eq "Spotify") { Join-Path $env:APPDATA "Spotify\Spotify.exe" } else { Join-Path $root "build\Bloodify.exe" }
 }
@@ -194,12 +211,15 @@ function Measure-Playback {
 $times = @()
 $run = $null
 for ($i = 0; $i -lt $Starts; $i++) {
+    Stop-IfQuotaWait
     Stop-App
     $run = Start-App
     $times += $run.Ms
+    Stop-IfQuotaWait
     if ($i -lt $Starts - 1) { Start-Sleep -Milliseconds 1500 }
 }
 Start-Sleep -Seconds $SettleSeconds
+Stop-IfQuotaWait
 if ($Play) {
     try { Measure-Playback } finally { Stop-App }
     return

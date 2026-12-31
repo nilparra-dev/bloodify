@@ -42,9 +42,7 @@ priv struct HttpPool {
     worker_count: u64,
 }
 
-// ---------------------------------------------------------------------------
 // Request validation and response conversion
-// ---------------------------------------------------------------------------
 
 priv fn http_method_allowed(method: str) -> bool {
     match method {
@@ -233,9 +231,7 @@ priv fn execute_http(request: music.RequestId, payload: HttpPayload) -> Option<R
     }))
 }
 
-// ---------------------------------------------------------------------------
 // Worker pool
-// ---------------------------------------------------------------------------
 
 priv fn run_http_job(move job: HttpJob) needs { NativeSys } {
     let HttpJob { request, sink, payload, immediate } = move job

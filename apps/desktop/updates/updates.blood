@@ -2,7 +2,7 @@
 /// the built-in public key whose installer comes from this repository over https, stage the
 /// installer, and hand installation to the detached helper on restart or at the next launch.
 /// This file is a chrome feature: the shell gives it the shell owner and calls `on` on every
-/// pump tick, and the README documents the small wiring snippet.
+/// pump tick, and `take_settled` tells it which requests ended.
 namespace desktop.updates
 
 /// What the updater is doing, as one state enum for drawing.
@@ -97,6 +97,7 @@ priv fn problem_detail(problem: music.Problem) -> str {
     match problem {
         .Offline { .. } => "network is unavailable"
         .RateLimited { .. } => "GitHub rate limit reached"
+        .QuotaExhausted { .. } => "request quota reached"
         .NotFound { .. } => "not found"
         .NotAllowed { .. } => "not allowed"
         .SessionExpired => "request expired"

@@ -96,7 +96,7 @@ priv fn remove_at(mut list: Vec<music.OwnerId>, at: u64) {
 /// Drains every service queue once and routes each answer to whoever owns it. Returns true when
 /// a service filled its batch and another pump turn should follow.
 pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let more = false
 
     let catalog_events = music.Catalog.poll(PUMP_BATCH)
@@ -145,41 +145,41 @@ pub fn poll_services(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) -> bool
 
 /// Updates the shell's notice model, player setup and session flags from every answer, tagged
 /// or not, before the answer is routed. Successful tagged answers clear the offline notice.
-pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
+pub fn observe_answer(mut app: App, answer: ServiceAnswer) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     app.diagnostics.answer(answer, app.player_setup, app.session)
     match answer {
         .Catalog(ev) => match ev {
-            .Playlists { outcome, .. } => observe_outcome(mut app, outcome)
-            .LikedSongs { outcome, .. } => observe_outcome(mut app, outcome)
-            .SavedAlbums { outcome, .. } => observe_outcome(mut app, outcome)
-            .FollowedArtists { outcome, .. } => observe_outcome(mut app, outcome)
-            .RecentlyPlayed { outcome, .. } => observe_outcome(mut app, outcome)
-            .TopTracks { outcome, .. } => observe_outcome(mut app, outcome)
-            .TopArtists { outcome, .. } => observe_outcome(mut app, outcome)
-            .Playlist { outcome, .. } => observe_outcome(mut app, outcome)
-            .PlaylistTracks { outcome, .. } => observe_outcome(mut app, outcome)
-            .Album { outcome, .. } => observe_outcome(mut app, outcome)
-            .AlbumTracks { outcome, .. } => observe_outcome(mut app, outcome)
-            .Artist { outcome, .. } => observe_outcome(mut app, outcome)
-            .ArtistAlbums { outcome, .. } => observe_outcome(mut app, outcome)
-            .Search { outcome, .. } => observe_outcome(mut app, outcome)
-            .TrackSaved { outcome, .. } => observe_outcome(mut app, outcome)
-            .AlbumSaved { outcome, .. } => observe_outcome(mut app, outcome)
-            .ArtistFollowed { outcome, .. } => observe_outcome(mut app, outcome)
-            .LibraryContains { outcome, .. } => observe_outcome(mut app, outcome)
-            .PlaylistCreated { outcome, .. } => observe_outcome(mut app, outcome)
-            .PlaylistChanged { outcome, .. } => observe_outcome(mut app, outcome)
+            .Playlists { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .LikedSongs { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .SavedAlbums { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .FollowedArtists { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .RecentlyPlayed { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .TopTracks { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .TopArtists { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .Playlist { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .PlaylistTracks { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .Album { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .AlbumTracks { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .Artist { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .ArtistAlbums { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .Search { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .TrackSaved { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .AlbumSaved { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .ArtistFollowed { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .LibraryContains { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .PlaylistCreated { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .PlaylistChanged { outcome, .. } => observe_spotify_outcome(mut app, outcome)
             // The player bar plays the song another way when this fails.
             .PlaybackStarted { .. } => {}
-            .Devices { outcome, .. } => observe_outcome(mut app, outcome)
-            .PlaybackMoved { outcome, .. } => observe_outcome(mut app, outcome)
+            .Devices { outcome, .. } => observe_spotify_outcome(mut app, outcome)
+            .PlaybackMoved { outcome, .. } => observe_spotify_outcome(mut app, outcome)
         }
         .Account(ev) => match ev.outcome {
             .Ok(session) => {
                 app.notices.session(session)
                 app.notices.succeeded()
             }
-            .Err(problem) => app.notice_problem(problem)
+            .Err(problem) => app.notice_problem(problem, true)
         }
         .Player(ev) => match ev {
             .Setup { setup } => {
@@ -215,10 +215,17 @@ pub fn observe_answer(mut app: App, answer: ServiceAnswer) {
     }
 }
 
-priv fn observe_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) {
+priv fn observe_spotify_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     match outcome {
         .Ok(_) => app.notices.succeeded()
-        .Err(problem) => app.notice_problem(problem)
+        .Err(problem) => app.notice_problem(problem, true)
+    }
+}
+
+priv fn observe_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    match outcome {
+        .Ok(_) => app.notices.succeeded()
+        .Err(problem) => app.notice_problem(problem, false)
     }
 }
 
@@ -226,12 +233,16 @@ priv fn observe_outcome<T>(mut app: App, outcome: Result<T, music.Problem>) {
 /// the current page owner and ownerless player snapshots reach the routed pages, and everything
 /// else is a late answer that is dropped. Only tagged answers complete tracked requests.
 priv fn route_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     observe_answer(mut app, answer)
     let page_owner = app.nav.owner
     let me = app.background.shell_owner
     let media_request = app.media.artwork_request
     if answer is .Catalog(.RecentlyPlayed { .. }) || answer is .Catalog(.TopTracks { .. }) { note_releases(mut app, mut cmds) }
+    if remember_cached_section(mut app, answer) {
+        app.memory.cache_dirty = true
+        schedule_memory(mut app, mut cmds)
+    }
     match ServiceAnswer.request(answer) {
         .Some(request) => {
             app.background.complete(request)
@@ -312,7 +323,7 @@ priv fn queue_artwork_upload(mut app: App, move answer: ServiceAnswer) {
 }
 
 priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match move answer {
         .Catalog(ev) => {
             let refreshed: Option<Vec<music.Playlist>> = match ev.clone() {
@@ -333,6 +344,15 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                         recent_lists: app.cached_base.recent_lists.clone()
                         last_played: app.cached_base.last_played.clone()
                         song_releases: app.cached_base.song_releases.clone()
+                        recent_plays: app.cached_base.recent_plays.clone()
+                        top_tracks: app.cached_base.top_tracks.clone()
+                        top_artists: app.cached_base.top_artists.clone()
+                        recent_at_ms: app.cached_base.recent_at_ms
+                        top_tracks_at_ms: app.cached_base.top_tracks_at_ms
+                        top_artists_at_ms: app.cached_base.top_artists_at_ms
+                        playlists_at_ms: wall_clock_ms()
+                        saved_albums_at_ms: app.cached_base.saved_albums_at_ms
+                        followed_artists_at_ms: app.cached_base.followed_artists_at_ms
                         saved_at_ms: 0u64
                         version: music.CACHE_VERSION
                     }
@@ -355,6 +375,20 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                 restore_playback(app, mut cmds)
                 app.windows_dark = music.Desktop.system_prefers_dark()
                 apply_startup_preferences(mut app)
+                if app.live {
+                    let saved = storage.load_rate_gate()
+                    let now = wall_clock_ms()
+                    if saved > now {
+                        app.notices.rate_limited_until_ms = saved
+                        app.notices.rate_limit_quota = true
+                        music.Catalog.restore_gate(saved)
+                        let label = clock_label(saved)
+                        app.rate_limit_label = label.clone()
+                        app.diagnostics.add(.Warn, "Spotify request gate restored until ${label}")
+                    } else if saved > 0u64 {
+                        storage.clear_rate_gate()
+                    }
+                }
                 if !app.session_requested {
                     app.session_requested = true
                     let cid = app.preferences.client_id.clone()
@@ -369,21 +403,26 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
             }
         }
         .LibraryCache(ev) => match ev {
-            .Loaded { outcome, .. } => match outcome {
-                .Ok(cached) => match cached {
-                    .Some(cache) => {
-                        // A stale snapshot comes without its library; the sidebar waits for the real one.
-                        if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
-                        request_sidebar_covers(mut app, mut cmds)
-                        app.cached_base = cache.clone()
-                        music.Catalog.remember_releases(cache.song_releases.clone())
-                        app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
-                        cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
-                        cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))
+            .Loaded { outcome, .. } => {
+                app.cache_loaded = true
+                match outcome {
+                    .Ok(cached) => match cached {
+                        .Some(cache) => {
+                            // A stale snapshot comes without its library; the sidebar waits for the real one.
+                            if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
+                            request_sidebar_covers(mut app, mut cmds)
+                            app.cached_base = cache.clone()
+                            music.Catalog.remember_releases(cache.song_releases.clone())
+                            app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
+                            cmds.send(desktop.Msg.Home(desktop.home.Msg.Restore(cache.clone())))
+                            cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
+                            cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))
+                        }
+                        .None => {}
                     }
-                    .None => {}
+                    .Err(_) => {}
                 }
-                .Err(_) => {}
+                if app.session.is_active() { refresh_sidebar_playlists(mut app, mut cmds) }
             }
             _ => {}
         }
@@ -400,6 +439,33 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
             _ => {}
         }
         _ => {}
+    }
+}
+
+/// Keeps Home's first pages in the snapshot so the next run can draw them without asking Spotify.
+priv fn remember_cached_section(mut app: App, answer: ServiceAnswer) -> bool needs { std.sys.Clock } {
+    if !app.session.is_active() { return false }
+    let now = wall_clock_ms()
+    match answer {
+        .Catalog(ev) => match ev {
+            .RecentlyPlayed { outcome: .Ok(page), .. } => {
+                app.cached_base.recent_plays = page.items.clone()
+                app.cached_base.recent_at_ms = now
+                true
+            }
+            .TopTracks { outcome: .Ok(page), .. } => {
+                app.cached_base.top_tracks = page.items.clone()
+                app.cached_base.top_tracks_at_ms = now
+                true
+            }
+            .TopArtists { outcome: .Ok(page), .. } => {
+                app.cached_base.top_artists = page.items.clone()
+                app.cached_base.top_artists_at_ms = now
+                true
+            }
+            _ => false
+        }
+        _ => false
     }
 }
 
