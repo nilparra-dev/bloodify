@@ -6,6 +6,9 @@ namespace desktop.updates
 /// Largest state, marker and result files accepted.
 pub const SMALL_FILE_MAX_BYTES: u64 = 4096u64
 
+/// Largest `updates.json`, which also holds the release notes with their JSON escapes.
+pub const STATE_FILE_MAX_BYTES: u64 = 16u64 * 1024u64
+
 /// Shortest and longest accepted updater detail text.
 priv const DETAIL_MAX_BYTES: u64 = 240u64
 
@@ -65,6 +68,9 @@ pub struct SavedState {
     pub available_version: str = ""
     pub detail: str = ""
     pub staged_version: str = ""
+    /// The version `notes` describes: the staged one, or the one it became once installed.
+    pub notes_version: str = ""
+    pub notes: str = ""
 }
 
 /// Pending update marker stored in `updates\pending.json`.
@@ -116,6 +122,8 @@ priv fn sanitize_saved(s: SavedState) -> SavedState {
         available_version: bounded_text(s.available_version, 32u64)
         detail: bounded_text(s.detail, DETAIL_MAX_BYTES)
         staged_version: bounded_text(s.staged_version, 32u64)
+        notes_version: bounded_text(s.notes_version, 32u64)
+        notes: bounded_text(s.notes, MAX_NOTES_BYTES)
     }
 }
 
@@ -258,7 +266,7 @@ priv fn remove_file(path: str) -> Result<(), music.Problem> needs { std.sys.Fs }
 
 /// Reads `updates.json`. A missing, damaged or oversized file yields empty defaults.
 priv fn read_state_file(path: str) -> SavedState needs { std.sys.Fs } {
-    let text = match read_small_text(path, SMALL_FILE_MAX_BYTES) {
+    let text = match read_small_text(path, STATE_FILE_MAX_BYTES) {
         .Some(t) => t
         .None => return SavedState {}
     }
@@ -274,7 +282,7 @@ priv fn read_state_file(path: str) -> SavedState needs { std.sys.Fs } {
 priv fn write_state_file(path: str, saved: SavedState) -> Result<(), music.Problem> needs { std.sys.Fs } {
     let clean = sanitize_saved(saved)
     let text = std.json.encode(clean)
-    write_text_atomic(path, text, SMALL_FILE_MAX_BYTES)
+    write_text_atomic(path, text, STATE_FILE_MAX_BYTES)
 }
 
 /// Reads and validates `pending.json` against the staging folder. Identity, digest and path shape

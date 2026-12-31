@@ -359,6 +359,16 @@ test "settings toggles save preferences and refresh the shell" {
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
         let nodes = scene.node_count()
         assert nodes > 30u64 && nodes < 1400u64
+
+        app.updates.notes = "### Fixed\n\n- One change."
+        app.updates.notes_version = music.product.VERSION.clone()
+        app.updates.announce = true
+        assert desktop.shell.current_notice(app) == .Some(desktop.shell.NoticeKind.Updated)
+        deliver(mut app, desktop.Msg.Updates(desktop.updates.Msg.ShowNotes))
+        assert desktop.shell.current_notice(app) is .None
+        scene.invalidate()
+        let _ = scene.step_with(app, mut shell, ui.OutlineText {}, { s, mut v => desktop.shell.draw(ui.app.MAIN, s, mut v) })
+        assert scene.node_count() > nodes
     }
 }
 

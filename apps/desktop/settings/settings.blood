@@ -55,6 +55,8 @@ pub enum Msg {
     OpenSetup
     RetryPlayer
     ClearCache
+    /// Open the page with every published version in the browser.
+    OpenReleases
 }
 
 pub fn State.new() -> State {
@@ -79,8 +81,8 @@ pub fn State.new() -> State {
     }
 }
 
-/// Draws the page inside the content panel.
-pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
+/// Draws the page inside the content panel. `live` is false in the demo, which never updates.
+pub fn draw(state: State, updates: desktop.updates.State, live: bool, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
     let _ = screen
     let title_style = desktop.shell.title_style(mut v, pal)
     v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -121,6 +123,7 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                         pad: ui.Insets { left: design.PAGE_EDGE, top: design.PAGE_TOP, right: design.PAGE_EDGE, bottom: design.PAGE_EDGE }
                     }) { mut v =>
                         draw_flash(state, pal, mut v)
+                        draw_updates(updates, live, pal, mut v)
                         draw_appearance(state, pal, mut v)
                         draw_playback(state, pal, mut v)
                         draw_account(state, pal, mut v)
@@ -153,6 +156,43 @@ priv fn section(mut v: ui.View<desktop.Msg>, key: str, label: str, pal: design.P
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
         design.section_label(mut v, "heading", label, design.CARD_PAD_X, pal)
         design.card(mut v, "card", pal, rows)
+    }
+}
+
+priv fn draw_updates(updates: desktop.updates.State, live: bool, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let detail = if live { desktop.text.updates_line(updates.phase) } else { desktop.text.updates_demo() }
+    let busy = updates.phase is .Checking | .Downloading { .. } | .Applying
+    section(mut v, "updates", desktop.text.settings_updates(), pal, |mut v| {
+        design.card_row(mut v, "update", design.CardRowSpec { title: desktop.text.settings_version(), detail: detail.clone() }, pal, |mut v| {
+            if updates.staged is .Some(_) {
+                design.button(mut v, "update_now", desktop.text.action_restart_update(), design.ButtonSpec { kind: .Primary, disabled: busy }, pal, desktop.Msg.Updates(desktop.updates.Msg.ApplyNow))
+            } else {
+                design.button(mut v, "check_now", desktop.text.action_check_updates(), design.ButtonSpec { kind: .Secondary, disabled: busy || !live }, pal, desktop.Msg.Updates(desktop.updates.Msg.CheckNow))
+            }
+        })
+        design.divider(mut v, "line", pal)
+        let notes = updates.has_notes()
+        let title = if notes { desktop.text.updates_notes_title(updates.notes_version) } else { desktop.text.updates_history() }
+        design.card_row(mut v, "notes", design.CardRowSpec { title }, pal, |mut v| {
+            design.button(mut v, "all_versions", desktop.text.action_all_versions(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Settings(Msg.OpenReleases))
+            if notes {
+                let label = if updates.notes_open { desktop.text.action_hide() } else { desktop.text.action_show() }
+                design.button(mut v, "toggle_notes", label, design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Updates(desktop.updates.Msg.ToggleNotes))
+            }
+        })
+        if notes && updates.notes_open { draw_notes(updates.notes, pal, mut v) }
+    })
+}
+
+priv fn draw_notes(notes: str, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
+    let heading_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
+    let line_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
+    v.col("notes_text", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, pad: ui.Insets { left: design.CARD_PAD_X, top: 0.0, right: design.CARD_PAD_X, bottom: design.SPACE_4 } }) { mut v =>
+        let lines = desktop.updates.note_lines(notes)
+        for i in 0..lines.len() {
+            let line = lines[i]
+            v.text_box("line_${i}", line.text, .Fill, .Hug, if line.heading { heading_st } else { line_st })
+        }
     }
 }
 
@@ -362,6 +402,12 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
         .RetryPlayer => {
             let _ = music.Player.retry(ctx.owner)
             desktop.shell.Outcome.requested(1u64)
+        }
+        .OpenReleases => {
+            if music.Desktop.open_url(desktop.updates.releases_page_url()) is .Err(problem) {
+                state.flash = .Error { problem }
+            }
+            desktop.shell.Outcome.none()
         }
         .ClearCache => {
             if state.clearing { return desktop.shell.Outcome.none() }

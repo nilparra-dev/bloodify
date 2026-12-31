@@ -43,7 +43,11 @@ Closing the window keeps the music playing from the icon beside the clock. Turn 
 
 ## Updates
 
-An installed copy looks for a new version once a day. It checks the signature before accepting it and installs it the next time you open the app. If the new version does not start, the previous one comes back.
+An installed copy looks for a new version once a day and downloads it. It checks the signature before accepting it and installs it the next time you open the app. After an update, a banner takes you to what changed.
+
+To update sooner, open Settings and choose **Check for updates**, then **Restart and update** when it is ready. Pause the music first, because the app closes for a moment.
+
+If the new version does not start, the previous one comes back.
 
 ## Known limits
 
