@@ -143,31 +143,54 @@ priv fn set_session_state(state: std.sync.Shared<std.sync.Mutex<CoreState>>, mov
     })
 }
 
-priv fn set_gate(state: std.sync.Shared<std.sync.Mutex<CoreState>>, retry_ms: u64) needs { std.sys.Clock } {
-    let now = now_mono_ms()
+/// Closes the request gate until `now + retry_ms` on the wall clock, so a request without a
+/// live worker cannot reopen it. The longest deadline wins; only a later deadline replaces the
+/// quota flag.
+priv fn set_gate(state: std.sync.Shared<std.sync.Mutex<CoreState>>, retry_ms: u64, quota: bool) needs { std.sys.Clock } {
+    let now = now_wall_ms()
     let until = now.saturating_add(retry_ms)
     std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
-        if until > st.gate_until_ms { st.gate_until_ms = until }
+        if until > st.gate_until_ms {
+            st.gate_until_ms = until
+            st.gate_quota = quota
+        }
     })
+}
+
+/// Restores a gate saved before the last exit. A deadline in the past does nothing.
+priv fn restore_request_gate(state: std.sync.Shared<std.sync.Mutex<CoreState>>, until_wall_ms: u64, quota: bool) {
+    if until_wall_ms == 0u64 { return }
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        if until_wall_ms > st.gate_until_ms {
+            st.gate_until_ms = until_wall_ms
+            st.gate_quota = quota
+        }
+    })
+}
+
+/// Closes the gate for a 429 or quota failure, keeping whether it came from the quota.
+priv fn hold_gate(state: std.sync.Shared<std.sync.Mutex<CoreState>>, p: music.Problem) needs { std.sys.Clock } {
+    match p {
+        .RateLimited { retry_after_ms } => set_gate(state, retry_after_ms, false)
+        .QuotaExhausted { retry_after_ms } => set_gate(state, retry_after_ms, true)
+        _ => ()
+    }
 }
 
 /// Milliseconds until the rate-limit gate opens, or 0 when it is open.
 priv fn gate_wait_ms(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> u64 needs { std.sys.Clock } {
-    let now = now_mono_ms()
+    let now = now_wall_ms()
     std.sync.Shared.with_mutex<CoreState, u64>(state, |mut st: CoreState| -> u64 {
         if st.gate_until_ms > now { st.gate_until_ms - now } else { 0u64 }
     })
 }
 
-/// Waits for the rate-limit gate before starting another background request.
-priv fn wait_for_gate(mut ctx: WorkerCtx, ticket: u64) -> bool needs { std.sys.Clock } {
-    loop {
-        if is_shutdown(ctx.state) || !state_pending_active(ctx.state, ticket) { return false }
-        let wait_ms = gate_wait_ms(ctx.state)
-        if wait_ms == 0u64 { return true }
-        let slice = if wait_ms > 25u64 { 25u64 } else { wait_ms }
-        sleep_ms(slice)
-    }
+/// The failure a request gets while the gate is closed, or `.None` when it is open.
+priv fn gate_problem(state: std.sync.Shared<std.sync.Mutex<CoreState>>) -> Option<music.Problem> needs { std.sys.Clock } {
+    let wait = gate_wait_ms(state)
+    if wait == 0u64 { return .None }
+    let quota = std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool { st.gate_quota })
+    if quota { .Some(music.Problem.QuotaExhausted { retry_after_ms: wait }) } else { .Some(music.Problem.RateLimited { retry_after_ms: wait }) }
 }
 
 priv fn token_fresh(t: StoredTokens, now_ms: u64) -> bool {
@@ -216,10 +239,7 @@ priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
         .Response(resp) => resp
         .Problem(p) => {
             let mapped = transport_problem(p)
-            match mapped {
-                .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
-                _ => ()
-            }
+            hold_gate(ctx.state, mapped)
             return .Problem(mapped)
         }
         .Cancelled => return .Cancelled
@@ -245,9 +265,9 @@ priv fn refresh_tokens(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
         }
     }
     if response.status == 429u16 {
-        let wait_ms = retry_after_ms(response.headers.clone(), now_wall_ms())
-        set_gate(ctx.state, wait_ms)
-        return .Problem(music.Problem.RateLimited { retry_after_ms: wait_ms })
+        let mapped = status_problem(429u16, response.headers.clone(), now_wall_ms(), response.body.view_of())
+        hold_gate(ctx.state, mapped)
+        return .Problem(mapped)
     }
     if response.status == 400u16 && is_invalid_grant(response.body.view_of()) {
         return expire_session(mut ctx, ticket)
@@ -344,10 +364,7 @@ priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: s
             .Response(resp) => resp
             .Problem(p) => {
                 let mapped = transport_problem(p)
-                match mapped {
-                    .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
-                    _ => ()
-                }
+                hold_gate(ctx.state, mapped)
                 return .Problem(mapped)
             }
             .Cancelled => return .Cancelled
@@ -363,10 +380,10 @@ priv fn api_send(mut ctx: WorkerCtx, ticket: u64, method: str, url: str, body: s
                 .Cancelled => return .Cancelled
             }
         }
-        let mapped = status_problem(response.status, response.headers.clone(), now_wall_ms())
+        let mapped = status_problem(response.status, response.headers.clone(), now_wall_ms(), response.body.view_of())
         match mapped {
-            .RateLimited { retry_after_ms } => {
-                set_gate(ctx.state, retry_after_ms)
+            .RateLimited { .. } | .QuotaExhausted { .. } => {
+                hold_gate(ctx.state, mapped)
                 return .Problem(mapped)
             }
             _ => return .Problem(mapped)

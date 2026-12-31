@@ -253,6 +253,18 @@ test "notices rise from failures, clear on recovery and pick the next step" {
         assert !app.notices.player_stopped
         assert desktop.shell.current_notice(app) is .None
 
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        desktop.shell.observe_answer(mut app, desktop.shell.ServiceAnswer.Catalog(.RecentlyPlayed {
+            request: music.new_request(owner)
+            outcome: .Err(.QuotaExhausted { retry_after_ms: 3_600_000u64 })
+        }))
+        assert app.notices.rate_limited_until_ms == 1_700_003_600_000u64
+        assert app.rate_limit_label.len() == 5u64
+        assert desktop.shell.current_notice(app) == .Some(.RateLimited)
+        app.notices.clear_rate_limit()
+        app.rate_limit_label = ""
+        assert desktop.shell.current_notice(app) is .None
+
         app.session = .NeedsClientId
         app.preferences.setup_done = false
         assert desktop.shell.current_notice(app) == .Some(.SetupRequired)

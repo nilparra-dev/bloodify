@@ -84,6 +84,7 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - Soloist is not bundled. The app downloads Spotify's official Windows build from Spotify, checks its Authenticode signature, and keeps it in `%LOCALAPPDATA%\Bloodify`. Soloist builds expire 90 days after their build date. The app prepares a fresh build during the last 14 days and asks you to download one if a build expires.
 - Not supported: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
 - Spotify shares up to 80 queue items, and other apps cannot reorder or remove them.
+- Spotify's Personal app quota limits total Web API requests per developer account and is not published. When it is used up, Bloodify pauses requests until the time Spotify gives, shows that time in a banner, and keeps it across restarts.
 - Playing from Liked Songs queues up to 100 songs, because Spotify has no address for that list.
 - Liked songs are kept in memory only and are not saved in the library cache.
 - Soloist install progress is indeterminate because the download does not report a total size.
@@ -125,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 
 `scripts\dev.cmd` builds the app, runs it with `--debug --timings` and keeps what it prints, crash messages included, in `build\dev.log`. Add `--demo` for the demo library.
 
-The live app writes failures with their reason, sign-in and player setup steps and page names to `%LOCALAPPDATA%\Bloodify\bloodify.log`, up to 256 KiB. It never writes songs, playlists, searches, accounts, tokens or keys. `--debug` adds successful answers and prints the log; use `scripts\dev.cmd` to see it, because the program opens no console window. When the previous run crashed or was ended by force, the next one says so in its first line.
+The live app writes failures with their reason, sign-in and player setup steps and page names to `%LOCALAPPDATA%\Bloodify\bloodify.log`, up to 256 KiB. It never writes songs, playlists, searches, accounts, tokens or keys. A quota wait or long rate limit is logged with whether Spotify called it quota or rate limit and the local time requests resume. `--debug` adds successful answers and prints the log; use `scripts\dev.cmd` to see it, because the program opens no console window. When the previous run crashed or was ended by force, the next one says so in its first line.
 
 Tests are headless and run with `blood test --engine native` from `scripts\check.cmd`. The 128 tests cover token and state rules, parsing of Spotify responses and Soloist messages, storage and cache recovery, native Windows helpers, the updater's manifest and rollback rules, and the interface on demo data. They use no real network, clock, process or account.
 

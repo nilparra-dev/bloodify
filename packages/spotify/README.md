@@ -58,8 +58,8 @@ This means the background pump must keep running while a request is outstanding 
 - Access tokens refresh 60 seconds before expiry. A `401` refreshes once and retries once.
 - A rotated refresh token from a token response replaces the stored one. Network errors, `429` and `5xx` keep the tokens. `invalid_grant` deletes them and reports `Problem.SessionExpired`.
 - A failed refresh fails every other queued catalog request with the same problem rather than retrying once per request.
-- `403` maps to `Problem.NotAllowed`, `404` to `NotFound`, `429` to `RateLimited { retry_after_ms }`, and transport, TLS and timeout failures to `Offline`. Other statuses become `Unexpected` with the status only.
-- `Retry-After` accepts delay-seconds and an IMF-fixdate HTTP-date. A `429` sets a gate until the wait expires; queued and new background requests wait for the gate before starting.
+- `403` maps to `Problem.NotAllowed`, `404` to `NotFound`, `429` with `"reason": "QUOTA_EXCEEDED"` to `QuotaExhausted { retry_after_ms }`, any other `429` to `RateLimited { retry_after_ms }`, and transport, TLS and timeout failures to `Offline`. Other statuses become `Unexpected` with the status only.
+- `Retry-After` accepts delay-seconds and an IMF-fixdate HTTP-date. A `429` closes a wall-clock gate until the wait expires and remembers whether a quota caused it. Jobs submitted while the gate is closed answer at once with the remaining wait as `QuotaExhausted` or `RateLimited` and send no request; `Catalog.restore_gate` restores a saved deadline after a restart.
 
 ## Web API coverage
 
@@ -81,4 +81,4 @@ Parsers treat responses as untrusted: missing and null fields fall back to defau
 
 ## Tests
 
-`spotify_tests.blood` has eleven native tests, among them one where several reads meet an expired token together: PKCE helpers and the authorize URL, token response parsing and rotation shape, defensive catalog parsing including local tracks and page caps, HTTP and transport problem mapping including both `Retry-After` forms, duplicate joins and cancellation with queued-answer dropping and the gate, and two live-layer tests over a scripted fake `Http` layer covering session restore/sign-out, duplicate page joining, proactive refresh, `403` mapping and `401` refresh-and-retry with a rotated refresh token. They use `std.sys.Clock.Fixed`, the in-memory Music layers and no network or sleeps.
+`spotify_tests.blood` has native tests, among them one where several reads meet an expired token together: PKCE helpers and the authorize URL, token response parsing and rotation shape, defensive catalog parsing including local tracks and page caps, HTTP and transport problem mapping including both `Retry-After` forms and `QUOTA_EXCEEDED`, duplicate joins and cancellation with queued-answer dropping and the gate, and live-layer tests over a scripted fake `Http` layer covering session restore/sign-out, duplicate page joining, proactive refresh, `403` mapping, `401` refresh-and-retry with a rotated refresh token and a quota gate that fails later reads without another request. They use `std.sys.Clock.Fixed`, the in-memory Music layers and no network or sleeps.

@@ -82,12 +82,12 @@ priv fn run_catalog_job(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> Job
 }
 
 priv fn run_catalog_job_inner(mut ctx: WorkerCtx, ticket: u64, job: CatalogJob) -> CatalogValue needs { std.sys.Clock, music.Wake } fails { CallErr } {
-    if job is .StartPlayback { .. } {
-        // A rate limit can last hours. The caller has another way to play the song, so tell it now.
-        let wait_ms = gate_wait_ms(ctx.state)
-        if wait_ms > 0u64 { fail CallErr.Problem(music.Problem.RateLimited { retry_after_ms: wait_ms }) }
+    // A quota gate can last hours. Answer at once so pages show why they are empty instead of
+    // keeping their requests waiting until the gate opens.
+    match gate_problem(ctx.state) {
+        .Some(problem) => fail CallErr.Problem(problem)
+        .None => ()
     }
-    if !wait_for_gate(mut ctx, ticket) { fail CallErr.Cancelled }
     ensure_tokens(mut ctx, ticket)?
     match job {
         .Playlists { cursor } => job_playlists(mut ctx, ticket, cursor)?

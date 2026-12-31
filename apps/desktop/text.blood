@@ -62,11 +62,16 @@ priv fn rate_limited_sentence() -> str {
     "Spotify asked to wait a moment. Wait a little, then try again."
 }
 
+priv fn quota_sentence() -> str {
+    "Spotify's request limit for this app is used up. Wait until it recovers, then try again."
+}
+
 /// A sentence for a failure, with a next step.
 pub fn problem_line(p: music.Problem) -> str {
     match p {
         .Offline { .. } => offline_sentence()
         .RateLimited { .. } => rate_limited_sentence()
+        .QuotaExhausted { .. } => quota_sentence()
         .NotAllowed { .. } => "This account is not on the app's allow list. Use the account that owns the app or ask its owner to add you."
         .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
         .NotFound { .. } => "Spotify does not have this item. Go back and pick another."
@@ -261,6 +266,13 @@ pub fn player_setup_line(setup: music.PlayerSetup) -> str {
 pub fn notice_offline() -> str { offline_sentence() }
 pub fn notice_session_expired() -> str { "Your Spotify session expired. Sign in again." }
 pub fn notice_player_stopped() -> str { "Playback stopped. Try again or open Setup." }
+pub fn notice_rate_limited(until: str) -> str {
+    if until.len() > 0u64 {
+        "Spotify's request limit for this app is used up. It should work again around ${until}. Try again then."
+    } else {
+        "Spotify's request limit for this app is used up. Try again later."
+    }
+}
 pub fn notice_setup_required() -> str { "Finish setting up Spotify and playback." }
 pub fn notice_signed_out() -> str { "You are signed out. Sign in from Set Up Playback." }
 pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
@@ -429,6 +441,7 @@ pub fn setup_player_install_failed_body(p: music.Problem) -> str {
     match p {
         .Offline { .. } => offline_sentence()
         .RateLimited { .. } => rate_limited_sentence()
+        .QuotaExhausted { .. } => quota_sentence()
         _ => "Your account is connected and you do not need a key yet. Try again to download Soloist."
     }
 }
@@ -438,6 +451,7 @@ pub fn setup_player_failed_body(p: music.Problem) -> str {
     match p {
         .Offline { .. } => offline_sentence()
         .RateLimited { .. } => rate_limited_sentence()
+        .QuotaExhausted { .. } => quota_sentence()
         .NotAllowed { .. } => "Spotify refused the request. Check that your account has Premium, then try again."
         .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
         .NotFound { .. } => "Soloist is not installed. Try again to download it."
