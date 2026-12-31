@@ -12,7 +12,7 @@ pub fn need_demo() -> str {
     "Bloodify: live services are not connected yet. Run with --demo to open the demo library."
 }
 
-// --- Navigation and sidebar ---
+// Navigation and sidebar
 
 pub fn nav_home() -> str { "Home" }
 pub fn nav_search() -> str { "Search" }
@@ -30,17 +30,17 @@ pub fn playlists_loading() -> str { "Loading playlists…" }
 pub fn playlists_empty() -> str { "No playlists yet" }
 pub fn playlists_failed() -> str { "Playlists could not be loaded" }
 
-// --- Home ---
+// Home
 
 pub fn home_empty_title() -> str { "Nothing played yet" }
 pub fn home_empty_body() -> str { "Songs you play show up here." }
 
-// --- Library ---
+// Library
 
 pub fn library_empty_title() -> str { "Your library is empty" }
 pub fn library_empty_body() -> str { "Playlists, albums and artists you save are listed here." }
 
-// --- Collection (playlists, albums, liked songs) ---
+// Collection (playlists, albums, liked songs)
 
 pub fn collection_loading() -> str { "Loading songs…" }
 pub fn collection_empty_title() -> str { "This playlist is empty" }
@@ -72,25 +72,25 @@ pub fn problem_line(p: music.Problem) -> str {
         .Offline { .. } => offline_sentence()
         .RateLimited { .. } => rate_limited_sentence()
         .QuotaExhausted { .. } => quota_sentence()
-        .NotAllowed { .. } => "This account is not on the app's allow list. Use the account that owns the app or ask its owner to add you."
+        .NotAllowed { .. } => "This account can't use this Spotify app. Sign in with the account that created it, or ask its owner to add you."
         .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
         .NotFound { .. } => "Spotify does not have this item. Go back and pick another."
         .Unexpected { .. } => "Something went wrong. Try again."
     }
 }
 
-// --- Artist ---
+// Artist
 
 pub fn artist_title() -> str { "Artist" }
 pub fn artist_empty_title() -> str { "Nothing here yet" }
 pub fn artist_empty_body() -> str { "Albums and singles by this artist are listed here." }
 
-// --- Search ---
+// Search
 
 pub fn search_empty_title() -> str { "Search your music" }
 pub fn search_empty_body() -> str { "Find songs, albums, artists and playlists." }
 
-// --- Player bar ---
+// Player bar
 
 pub fn player_nothing() -> str { "Nothing playing" }
 pub fn player_play() -> str { "Play" }
@@ -110,20 +110,20 @@ pub fn player_playing_from(name: str) -> str { "Playing from ${name}" }
 pub fn play_list(name: str) -> str { "Play ${name}" }
 pub fn pause_list(name: str) -> str { "Pause ${name}" }
 
-// --- Cover viewer ---
+// Cover viewer
 
 pub fn viewer_open() -> str { "Open the cover" }
 pub fn viewer_close() -> str { "Close the cover" }
 pub fn viewer_cover(title: str) -> str { "Cover of ${title}" }
 
-// --- Sidebar ---
+// Sidebar
 
 pub fn sidebar_playlist_detail(owner: str) -> str {
     let name = owner.trim()
     if name.is_empty() { "Playlist" } else { "Playlist · ${name}" }
 }
 
-// --- Tray ---
+// Tray
 
 pub fn tray_open() -> str { "Open" }
 pub fn tray_quit() -> str { "Quit" }
@@ -139,25 +139,25 @@ pub fn tray_now_playing(title: str, artist: str) -> str {
     else { "${title} — ${artist}" }
 }
 
-// --- Queue panel ---
+// Queue panel
 
 pub fn queue_title() -> str { "Queue" }
 pub fn queue_empty_title() -> str { "The queue is empty" }
 pub fn queue_empty_body() -> str { "Songs you add to the queue show up here." }
 
-// --- Command palette ---
+// Command palette
 
 pub fn close() -> str { "Close" }
 pub fn palette_placeholder() -> str { "Search and commands" }
 pub fn palette_empty_title() -> str { "Type to search and run commands" }
 pub fn palette_empty_body() -> str { "Press Esc to close." }
 
-// --- Setup ---
+// Setup
 
 pub fn setup_empty_title() -> str { "Connect Spotify and turn on playback" }
 pub fn setup_empty_body() -> str { "Sign in, add your Soloist key and choose this device." }
 
-// --- Settings ---
+// Settings
 
 pub fn settings_title() -> str { "Settings" }
 pub fn settings_empty_title() -> str { "Nothing to change yet" }
@@ -196,8 +196,8 @@ pub fn settings_quality_detail(setup: music.PlayerSetup, q: music.AudioQuality) 
     }
 }
 pub fn settings_client_id() -> str { "Client ID" }
-pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
-pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID. Check the value and try again." }
+pub fn settings_client_id_hint() -> str { "The 32-character code from your Spotify developer dashboard." }
+pub fn settings_client_id_invalid() -> str { "That is not a client ID. It has 32 characters: numbers and the letters a to f." }
 pub fn settings_client_id_saved() -> str { "Client ID saved." }
 pub fn settings_cache() -> str { "Storage" }
 pub fn settings_cache_artwork() -> str { "Artwork cache" }
@@ -256,12 +256,12 @@ pub fn player_setup_line(setup: music.PlayerSetup) -> str {
         .NeedsPairing { device_name } => "Pick ${device_name} in the Spotify app to pair."
         .Starting => "Starting Soloist…"
         .Ready => "Soloist is ready."
-        .BuildExpired => "Your Soloist build expired. Download a fresh one."
+        .BuildExpired => "Your Soloist version expired. Download a new one."
         .Failed { problem } => "Playback stopped: ${problem_line(problem)}"
     }
 }
 
-// --- App-wide notices ---
+// App-wide notices
 
 pub fn notice_offline() -> str { offline_sentence() }
 pub fn notice_session_expired() -> str { "Your Spotify session expired. Sign in again." }
@@ -277,7 +277,7 @@ pub fn notice_setup_required() -> str { "Finish setting up Spotify and playback.
 pub fn notice_signed_out() -> str { "You are signed out. Sign in from Set Up Playback." }
 pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
 
-// --- Home additions ---
+// Home additions
 
 pub fn home_recent_title() -> str { "Recently played" }
 pub fn home_playlists_title() -> str { "Your playlists" }
@@ -289,7 +289,7 @@ pub fn home_playlists_empty_title() -> str { "No playlists yet" }
 pub fn home_playlists_empty_body() -> str { "Playlists you create or follow show up here." }
 pub fn offline_title() -> str { "You're offline" }
 
-// --- player text ---
+// Player text
 
 pub fn player_artwork() -> str { "Album artwork" }
 pub fn player_save() -> str { "Save to Liked Songs" }
@@ -306,19 +306,19 @@ pub fn player_setup_downloading() -> str { "Downloading playback…" }
 pub fn player_setup_needs_key() -> str { "Add your Soloist API key to turn on playback." }
 pub fn player_setup_needs_pairing() -> str { "Choose this device in the Spotify app to finish pairing." }
 pub fn player_setup_starting() -> str { "Starting playback…" }
-pub fn player_setup_build_expired() -> str { "The playback build expired. Download a new one in Set Up Playback." }
+pub fn player_setup_build_expired() -> str { "Your Soloist version expired. Download a new one in Set Up Playback." }
 pub fn player_devices() -> str { "Choose where to play" }
 pub fn player_devices_loading() -> str { "Looking for devices…" }
 pub fn player_devices_none() -> str { "No devices are online" }
 pub fn player_device_named(device: str) -> str { "Playing on ${device}" }
 
-// --- queue text ---
+// Queue text
 
 pub fn queue_now_playing() -> str { "Now playing" }
 pub fn queue_previous() -> str { "Previous" }
 pub fn queue_up_next() -> str { "Next up" }
 
-// --- search text ---
+// Search text
 
 pub fn search_query_label() -> str { "Search songs, albums, artists and playlists" }
 pub fn search_loading() -> str { "Searching…" }
@@ -338,7 +338,7 @@ pub fn search_loading_more() -> str { "Loading more…" }
 pub fn search_kind_artist() -> str { "Artist" }
 pub fn search_kind_playlist() -> str { "Playlist" }
 
-// --- palette text ---
+// Palette text
 
 pub fn palette_field_label() -> str { "Search your library and Spotify, or run a command" }
 pub fn palette_no_results_title() -> str { "Nothing matches" }
@@ -361,7 +361,7 @@ pub fn palette_cmd_settings() -> str { "Open settings" }
 pub fn palette_cmd_setup() -> str { "Set up playback" }
 pub fn palette_cmd_sign_out() -> str { "Sign out" }
 
-// --- setup text ---
+// Setup text
 
 pub fn setup_loading() -> str { "Checking your setup…" }
 pub fn setup_load_failed_title() -> str { "Setup could not be loaded" }
@@ -393,9 +393,9 @@ pub fn setup_account_shared_link() -> str { "Someone shared a client ID with me"
 pub fn setup_account_sign_in() -> str { "Sign in with Spotify" }
 pub fn setup_account_shared_title() -> str { "Use a shared client ID" }
 pub fn setup_account_shared_intro() -> str { "Someone added your Spotify account to their Spotify app and gave you a client ID. Paste the client ID they sent you, then sign in with your own Spotify account." }
-pub fn setup_account_own_registration() -> str { "Create my own registration" }
+pub fn setup_account_own_registration() -> str { "Create my own Spotify app" }
 pub fn setup_account_client_missing() -> str { "Paste your client ID to continue." }
-pub fn setup_account_client_format() -> str { "A client ID is 32 hexadecimal characters (0-9, a-f). Check the value and paste it again." }
+pub fn setup_account_client_format() -> str { "A client ID has 32 characters: numbers and the letters a to f. Check it and paste it again." }
 pub fn setup_account_signing_title() -> str { "Finish signing in" }
 pub fn setup_account_opening() -> str { "Opening your browser to sign in…" }
 pub fn setup_account_signing_body() -> str { "Your browser is open. Sign in to Spotify there and approve access. This step finishes by itself." }
@@ -404,8 +404,8 @@ pub fn setup_account_cancel() -> str { "Cancel sign-in" }
 pub fn setup_account_cancelled() -> str { "Sign-in was cancelled. Press Sign in with Spotify to try again." }
 pub fn setup_account_expired() -> str { "Your session expired. Sign in again to continue." }
 pub fn setup_account_open_failed() -> str { "The browser could not be opened. Press the button again, or open the address in your browser yourself." }
-pub fn setup_account_not_allowed_shared() -> str { "This Spotify account is not on the app's allow list. Ask the person who shared the app to add your account, or use your own registration." }
-pub fn setup_account_not_allowed_own() -> str { "This Spotify account is not on the app's allow list. Sign in with the account that owns the app, add this account in the dashboard, or use your own registration." }
+pub fn setup_account_not_allowed_shared() -> str { "This account can't use the shared Spotify app. Ask the person who shared it to add you, or create your own." }
+pub fn setup_account_not_allowed_own() -> str { "This account can't use this Spotify app. Sign in with the account that created it, or add this one in the dashboard." }
 pub fn setup_account_error_offline() -> str { offline_sentence() }
 pub fn setup_account_error_rate_limited() -> str { rate_limited_sentence() }
 pub fn setup_account_error_bad_client() -> str { "Spotify did not accept that client ID. Check the client ID in your dashboard, then try again." }
@@ -434,7 +434,7 @@ pub fn setup_player_key_save() -> str { "Save key and start" }
 pub fn setup_player_key_missing() -> str { "Paste your Soloist API key to continue." }
 pub fn setup_player_premium_note() -> str { "Playback needs Spotify Premium. Without Premium, Soloist stops when it tries to play." }
 pub fn setup_player_expired_title() -> str { "Soloist needs an update" }
-pub fn setup_player_expired_body() -> str { "This Soloist build is past its 90-day limit. Download the current build to keep playing." }
+pub fn setup_player_expired_body() -> str { "Soloist versions last 90 days and this one has expired. Download a new one to keep playing." }
 pub fn setup_player_update() -> str { "Download update" }
 pub fn setup_player_install_failed_title() -> str { "Soloist could not be installed" }
 pub fn setup_player_install_failed_body(p: music.Problem) -> str {
@@ -487,7 +487,7 @@ pub fn setup_save_failed() -> str { "Your progress could not be saved. Try again
 pub fn setup_save_retry() -> str { "Save and continue" }
 pub fn setup_open_library_anyway() -> str { "Open the library anyway" }
 
-// --- library text ---
+// Library text
 
 pub fn library_tab_playlists() -> str { "Playlists" }
 pub fn library_tab_albums() -> str { "Albums" }
@@ -546,7 +546,7 @@ pub fn library_meta_track(album: str, artist: str) -> str {
     if album.is_empty() { artist.clone() } else { album.clone() }
 }
 
-// --- collection text ---
+// Collection text
 
 pub fn collection_play() -> str { "Play" }
 pub fn collection_shuffle() -> str { "Shuffle" }
@@ -612,7 +612,7 @@ pub fn collection_picker_title() -> str { "Add to playlist" }
 pub fn collection_picker_empty() -> str { "No playlists you own yet. Create one from Your Library." }
 pub fn collection_queue_failed(problem: str) -> str { problem.clone() }
 
-// --- artist text ---
+// Artist text
 
 pub fn artist_follow() -> str { "Follow" }
 pub fn artist_songs_title() -> str { "Songs" }

@@ -188,9 +188,8 @@ pub struct LayerCore {
     pub thread: Mutex<Option<std.sys.Thread<()>>>
 }
 
-// ---- shared-state helpers (plain functions, safe from either thread) ----
-
 /// Appends `ev`, dropping the oldest events while the queue is at [[EVENT_LIMIT]].
+/// Like the other functions on `LayerState`, it is safe from either thread.
 pub fn layer_push(mut s: LayerState, move ev: music.PlayerEvent) {
     while s.events.len() >= EVENT_LIMIT {
         let old = s.events.pop_front()
@@ -281,8 +280,6 @@ pub fn is_cancelled(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, raw: u
 pub fn busy_problem(what: str) -> music.Problem {
     .Unexpected { detail: what.clone() }
 }
-
-// ---- host-call inbox ----
 
 pub fn release_host_call(move call: HostCall) {
     match call {
@@ -390,8 +387,6 @@ priv fn service_host_call(host: std.sync.Shared<std.sync.Mutex<HostSlot>>)
         .None => {}
     }
 }
-
-// ---- caller-thread operations ----
 
 /// Answers a playback or queue query with the cached snapshot and its tagged command, then posts
 /// `follow` so the worker refreshes it while connected.

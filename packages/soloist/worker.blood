@@ -56,8 +56,6 @@ pub fn Worker.new(move paths: Paths, move poller: Option<std.sys.Poller>) -> Wor
     }
 }
 
-// ---- small clock and filesystem helpers ----
-
 priv fn now_ms() -> u64 needs { std.sys.Clock } {
     std.sys.Clock.now() / 1_000_000u64
 }
@@ -131,8 +129,6 @@ priv fn append_bounded(mut dest: std.bytes.Bytes, data: Vec<u8>, cap: u64) {
         dest.push_bytes(view[0..n])
     }
 }
-
-// ---- publishing state to the caller ----
 
 priv fn layer_event(runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, move ev: music.PlayerEvent) {
     runtime.with_mutex { mut s => layer_push(mut s, move ev) }
@@ -214,8 +210,6 @@ priv fn flush_setup_waiters(mut w: Worker, runtime: std.sync.Shared<std.sync.Mut
     }
 }
 
-// ---- host-call round trip ----
-
 /// Posts one host call and waits for `poll` to answer it. On shutdown it clears the inbox so a
 /// pending call never starts work after the app is closing.
 pub fn host_rpc(
@@ -256,8 +250,6 @@ pub fn host_rpc(
     }
 }
 
-// ---- job rejection while a blocking step runs ----
-
 /// Handles a job that arrives while a setup step is running. Setup queries wait for the resting
 /// state; every other request is refused as busy so one worker step never overlaps another.
 pub fn absorb_job(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerState>>, job: Job, detail: str) {
@@ -296,8 +288,6 @@ pub fn drain_jobs(mut w: Worker, runtime: std.sync.Shared<std.sync.Mutex<LayerSt
         }
     }
 }
-
-// ---- short lived processes: --version and setup-api-key ----
 
 priv enum ProbeOutcome {
     Done { code: i32, output: str }
@@ -479,8 +469,6 @@ priv fn run_key_process(
         .Failed { code }
     }
 }
-
-// ---- install: download, extract, verify, swap ----
 
 @derive(Copy, Eq, Show)
 priv enum InstallOutcome {
@@ -709,8 +697,6 @@ priv fn run_install(
     }
     .Installed
 }
-
-// ---- WebSocket session ----
 
 @derive(Eq, Show)
 pub enum SessionEnd {
@@ -1358,8 +1344,6 @@ priv fn handle_ws_event(
     }
 }
 
-// ---- session bring-up and supervision ----
-
 priv fn fail_start(
     mut w: Worker,
     runtime: std.sync.Shared<std.sync.Mutex<LayerState>>,
@@ -1853,8 +1837,6 @@ priv fn find_header_end(wire: [u8]) -> u64 {
     }
     std.u64.MAX
 }
-
-// ---- worker entry and main loop ----
 
 pub fn worker_main(move args: WorkerArgs) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, music.Wake } {
     let WorkerArgs { jobs: job_ch, poller, runtime, host, paths } = move args
