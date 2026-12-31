@@ -68,10 +68,14 @@ struct UiSoft {
 
 static float   g_dec[256];
 static int32_t g_enc[4097]; // sRGB byte of (i / 4096)^2 in linear light
+#define FALL_STEPS 512
+static float   g_fall[12 * FALL_STEPS + 2]; // Shadow left at -6..6 widths from its edge
 static INIT_ONCE g_tables_once = INIT_ONCE_STATIC_INIT;
 
 static float srgb_decode(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
 static float srgb_encode(float l) { return l <= 0.0031308f ? l * 12.92f : 1.055f * powf(l, 1.0f / 2.4f) - 0.055f; }
+
+static float poly_erf(float x);
 
 static BOOL CALLBACK make_tables(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
@@ -80,6 +84,7 @@ static BOOL CALLBACK make_tables(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         float r = (float)i / 4096.0f;
         g_enc[i] = (int32_t)lroundf(fminf(srgb_encode(r * r), 1.0f) * 255.0f);
     }
+    for (int i = 0; i < 12 * FALL_STEPS + 2; i++) g_fall[i] = 0.5f * (1.0f - poly_erf((float)i / (float)FALL_STEPS - 6.0f));
     return TRUE;
 }
 
@@ -182,13 +187,16 @@ static float shadow_radius(float px, float py, V4 r, float sigma) {
     return mixf(mixf(mx(r.x, 0.0f), mx(r.y, 0.0f), tx), mixf(mx(r.w, 0.0f), mx(r.z, 0.0f), tx), ty);
 }
 
+// How far the noise moves a channel, from its colour before it was multiplied by its opacity.
+static inline float dither_step(float v) { return mn(2.27488f * powf(mx(v, 0.0031308f), 7.0f / 12.0f), 1.0f); }
+
 static V4 dither(int x, int y, V4 c) {
     float fx = (float)x + 0.5f, fy = (float)y + 0.5f, a = fx * 0.06711056f + fy * 0.00583715f;
     a -= floorf(a);
     a *= 52.9829189f;
     a -= floorf(a);
     float d = (a - 0.5f) / 255.0f, ia = 1.0f / mx(c.w, 1e-6f);
-#define DITHER(v) mx(v + d * mn(mx(2.27488f * powf(mx(v * ia, 0.0031308f), 7.0f / 12.0f), 1.0f / 12.92f), 1.0f) * c.w, 0.0f)
+#define DITHER(v) mx(v + d * dither_step(v * ia) * c.w, 0.0f)
     return (V4){ DITHER(c.x), DITHER(c.y), DITHER(c.z), c.w };
 #undef DITHER
 }
@@ -545,28 +553,139 @@ static Quad quad_open(const UiSoftFrame *f, const QuadInst *i) {
     return q;
 }
 
+// Cuts `span` to the pixels of a row that lie at least `inset` points inside a rounded rectangle.
+static void row_span(V4 rect, float radius, float inset, float py, float to_x, int span[2]) {
+    float deep = mn(py - rect.y, rect.y + rect.w - py), in = inset;
+    if (deep < inset) { span[1] = span[0]; return; }
+    if (deep < radius) {
+        float r = radius - inset, k = radius - deep;
+        if (k >= r) { span[1] = span[0]; return; }
+        in = radius - sqrtf(r * r - k * k);
+    }
+    int a = (int)ceilf((rect.x + in) * to_x - 0.5f), b = (int)floorf((rect.x + rect.z - in) * to_x - 0.5f) + 1;
+    if (span[0] < a) span[0] = a;
+    if (span[1] > b) span[1] = b;
+    if (span[1] < span[0]) span[1] = span[0];
+}
+
+// The same for a clip, which leaves every pixel alone when it is empty.
+static void clip_span(const ClipRect *clip, float py, float to_x, int span[2]) {
+    if (!clip) return;
+    V4 c = f4(&clip->rect), r = f4(&clip->radii);
+    if (c.x == 0.0f && c.y == 0.0f && c.z == 0.0f && c.w == 0.0f) return;
+    float round = mx(mx(r.x, r.y), mx(r.z, r.w));
+    row_span(c, round > 0.01f ? round : 0.0f, round > 0.01f ? 1.0f : 0.0f, py, to_x, span);
+}
+
+// The noise of `dither` for eight pixels of a row, from -0.5 to 0.5.
+static inline __m256 noise8(__m256 x, float y) {
+    __m256 a = _mm256_fmadd_ps(x, _mm256_set1_ps(0.06711056f), _mm256_set1_ps(y * 0.00583715f));
+    a = _mm256_mul_ps(_mm256_sub_ps(a, _mm256_floor_ps(a)), _mm256_set1_ps(52.9829189f));
+    return _mm256_sub_ps(_mm256_sub_ps(a, _mm256_floor_ps(a)), _mm256_set1_ps(0.5f));
+}
+
+// Lays eight pixels, or the first `n`, over a row. The planes are padded, so reading past it is fine.
+static inline void put8(Tile *t, int at, int n, __m256 r, __m256 g, __m256 b, __m256 alpha) {
+    const __m256 lane = _mm256_setr_ps(0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f), zero = _mm256_setzero_ps();
+    const __m256i in = _mm256_castps_si256(_mm256_cmp_ps(lane, _mm256_set1_ps((float)n), _CMP_LT_OQ));
+    const __m256 keep = _mm256_sub_ps(_mm256_set1_ps(1.0f), alpha);
+    _mm256_maskstore_ps(&t->r[at], in, _mm256_fmadd_ps(_mm256_loadu_ps(&t->r[at]), keep, _mm256_max_ps(r, zero)));
+    _mm256_maskstore_ps(&t->g[at], in, _mm256_fmadd_ps(_mm256_loadu_ps(&t->g[at]), keep, _mm256_max_ps(g, zero)));
+    _mm256_maskstore_ps(&t->b[at], in, _mm256_fmadd_ps(_mm256_loadu_ps(&t->b[at]), keep, _mm256_max_ps(b, zero)));
+}
+
+static inline __m256 pixels8(int x) {
+    return _mm256_add_ps(_mm256_set1_ps((float)x + 0.5f), _mm256_setr_ps(0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f));
+}
+
+// One colour with noise over part of a row: what a vertical gradient is.
+static void put_noise(Tile *t, int at, int a, int b, int y, V4 c) {
+    if (c.w <= 0.0005f) return;
+    const float ia = 1.0f / mx(c.w, 1e-6f), unit = c.w / 255.0f;
+    const __m256 r = _mm256_set1_ps(c.x), g = _mm256_set1_ps(c.y), l = _mm256_set1_ps(c.z), alpha = _mm256_set1_ps(c.w);
+    const __m256 sr = _mm256_set1_ps(dither_step(c.x * ia) * unit), sg = _mm256_set1_ps(dither_step(c.y * ia) * unit), sl = _mm256_set1_ps(dither_step(c.z * ia) * unit);
+    for (int x = a; x < b; x += 8) {
+        __m256 d = noise8(pixels8(x), (float)y + 0.5f);
+        put8(t, at + x, b - x, _mm256_fmadd_ps(d, sr, r), _mm256_fmadd_ps(d, sg, g), _mm256_fmadd_ps(d, sl, l), alpha);
+    }
+}
+
+static inline __m256 fall8(__m256 widths) {
+    const __m256 top = _mm256_set1_ps(12.0f * FALL_STEPS);
+    __m256 at = _mm256_mul_ps(_mm256_add_ps(widths, _mm256_set1_ps(6.0f)), _mm256_set1_ps((float)FALL_STEPS));
+    at = _mm256_min_ps(_mm256_max_ps(at, _mm256_setzero_ps()), top);
+    __m256 fl = _mm256_floor_ps(at);
+    __m256i i = _mm256_cvtps_epi32(fl);
+    __m256 lo = _mm256_i32gather_ps(g_fall, i, 4), hi = _mm256_i32gather_ps(g_fall + 1, i, 4);
+    return _mm256_fmadd_ps(_mm256_sub_ps(hi, lo), _mm256_sub_ps(at, fl), lo);
+}
+
+// shadow_box over part of a row outside a rectangle whose corners are all alike.
+static void put_shadow(const UiSoft *s, Tile *t, const Quad *q, int at, int a, int b, int y, float py) {
+    const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f), half = _mm256_set1_ps(0.5f), sign = _mm256_set1_ps(-0.0f);
+    const float sigma = mx(q->shadow.x * 0.5f, 0.5f), inv = 1.0f / (1.41421356f * sigma), rad = mn(q->max_rad, mn(q->hx, q->hy));
+    const float ays = fabsf(py - q->cy - q->shadow.y) - (q->hy - rad), step = dither_step(0.0f) / 255.0f;
+    const __m256 ay = _mm256_set1_ps(ays), oy = _mm256_max_ps(ay, zero), slope = _mm256_set1_ps(0.5f / sigma), to_width = _mm256_set1_ps(inv);
+    const __m256 delta = _mm256_set1_ps(3.0f * sigma * sigma / (2.0f * mx(rad, 1e-3f)));
+    for (int x = a; x < b; x += 8) {
+        __m256 xs = pixels8(x), px = _mm256_sub_ps(_mm256_mul_ps(xs, _mm256_set1_ps(s->to_pt_x)), _mm256_set1_ps(q->cx));
+        __m256 ax = _mm256_sub_ps(_mm256_andnot_ps(sign, px), _mm256_set1_ps(q->hx - rad)), ox = _mm256_max_ps(ax, zero);
+        __m256 d = _mm256_sqrt_ps(_mm256_fmadd_ps(ox, ox, _mm256_mul_ps(oy, oy)));
+        d = _mm256_sub_ps(_mm256_add_ps(d, _mm256_min_ps(_mm256_max_ps(ax, ay), zero)), _mm256_set1_ps(rad));
+        __m256 base = fall8(_mm256_mul_ps(d, to_width)), arc = fall8(_mm256_mul_ps(_mm256_add_ps(d, delta), to_width));
+        // Weight of the corner: whole past both edges, fading along the longer way in.
+        __m256 along = _mm256_blendv_ps(ay, ax, _mm256_cmp_ps(ay, zero, _CMP_GT_OQ));
+        __m256 w = _mm256_min_ps(_mm256_max_ps(_mm256_fmadd_ps(along, slope, half), zero), one);
+        w = _mm256_blendv_ps(w, one, _mm256_and_ps(_mm256_cmp_ps(ax, zero, _CMP_GT_OQ), _mm256_cmp_ps(ay, zero, _CMP_GT_OQ)));
+        w = _mm256_and_ps(w, _mm256_or_ps(_mm256_cmp_ps(ax, zero, _CMP_GT_OQ), _mm256_cmp_ps(ay, zero, _CMP_GT_OQ)));
+        __m256 mixed = _mm256_fmadd_ps(_mm256_mul_ps(_mm256_sub_ps(arc, base), _mm256_set1_ps(0.3333333f)), w, base);
+        __m256 alpha = _mm256_mul_ps(_mm256_min_ps(_mm256_max_ps(mixed, zero), one), _mm256_set1_ps(q->shadow.w));
+        alpha = _mm256_and_ps(alpha, _mm256_cmp_ps(alpha, _mm256_set1_ps(0.0005f), _CMP_GT_OQ));
+        __m256 lift = _mm256_mul_ps(_mm256_mul_ps(noise8(xs, (float)y + 0.5f), _mm256_set1_ps(step)), alpha);
+        put8(t, at + x, b - x, lift, lift, lift, alpha);
+    }
+}
+
 static void draw_quad(const UiSoft *s, Tile *t, const Op *op, int tx, int ty, int x0, int y0, int x1, int y1) {
     const UiSoftFrame *f = s->frame;
-    Quad q = quad_open(f, &f->quads[op->index]);
-    // A plain rectangle is one colour away from its edge: only the edge needs the pixel function.
-    const int32_t *in = op->in, *wide = op->wide;
+    const Quad q = quad_open(f, &f->quads[op->index]);
+    // Inside its edge a plain rectangle is one colour, and a vertical gradient is one per row. Outside
+    // it there is only shadow. The pixel function is left for the edge and for the other kinds.
+    const float to_x = 1.0f / s->to_pt_x, border = q.border.x > 0.01f ? q.border.x : 0.0f;
+    const bool fades = q.kind == 5u && q.shadow.x > 0.5f, even = q.r4.x == q.r4.y && q.r4.x == q.r4.z && q.r4.x == q.r4.w;
+    const float radius = q.max_rad > 0.01f ? mn(q.max_rad, mn(q.hx, q.hy)) : 0.0f, inset = radius > 0.0f || border > 0.0f ? border + 1.0f : 0.0f;
+    const bool shadow = q.kind == 0u && q.shadow.x > 0.01f && q.shadow.w > 0.001f && radius > 0.0f && even;
+    const int left = (int)floorf((q.rect.x - 1.0f) * to_x), right = (int)ceilf((q.rect.x + q.rect.z + 1.0f) * to_x);
     for (int y = y0; y < y1; y++) {
         float py = ((float)y + 0.5f) * s->to_pt_y;
-        int a = x1, b = x1;
-        if (y >= wide[1] && y < wide[3]) { a = wide[0]; b = wide[2]; }
-        else if (y >= in[1] && y < in[3]) { a = in[0]; b = in[2]; }
-        a = a < x0 ? x0 : (a > x1 ? x1 : a);
-        b = b > x1 ? x1 : b;
-        if (b <= a) a = b = x1;
-        int row = (y - ty) * TILE - tx;
-        for (int x = x0; x < a; x++) {
-            V4 c = quad_px(&q, x, y, ((float)x + 0.5f) * s->to_pt_x, py);
-            if (c.w > 0.0f || c.x > 0.0f) put(t, row + x, c);
+        int row = (y - ty) * TILE - tx, open[2] = { x0, x1 };
+        clip_span(q.clip, py, to_x, open);
+        int in[2] = { open[0], open[0] };
+        if (q.kind == 0u || fades) {
+            in[1] = open[1];
+            row_span(q.rect, radius, inset, py, to_x, in);
         }
-        if (b > a && q.fill.w > 0.0005f) put_run(t, row + a, b - a, q.fill);
-        for (int x = b; x < x1; x++) {
+        const bool beside = py < q.rect.y - 1.0f || py > q.rect.y + q.rect.w + 1.0f;
+        for (int x = x0; x < x1;) {
+            if (x == in[0] && in[1] > in[0]) {
+                if (fades) {
+                    float k = sat((py - q.rect.y) / mx(q.rect.w, 1.0f));
+                    put_noise(t, row, x, in[1], y, (V4){ mixf(q.fill.x, q.ink.x, k), mixf(q.fill.y, q.ink.y, k), mixf(q.fill.z, q.ink.z, k), mixf(q.fill.w, q.ink.w, k) });
+                } else if (q.fill.w > 0.0005f) {
+                    put_run(t, row + x, in[1] - x, q.fill);
+                }
+                x = in[1];
+                continue;
+            }
+            if (shadow && x >= open[0] && x < open[1] && (beside || x < left || x >= right)) {
+                int end = !beside && x < left && left < open[1] ? left : open[1];
+                put_shadow(s, t, &q, row, x, end, y, py);
+                x = end;
+                continue;
+            }
             V4 c = quad_px(&q, x, y, ((float)x + 0.5f) * s->to_pt_x, py);
             if (c.w > 0.0f || c.x > 0.0f) put(t, row + x, c);
+            x++;
         }
     }
 }
@@ -579,12 +698,6 @@ static void draw_image(const UiSoft *s, Tile *t, const Op *op, int tx, int ty, i
     V4 rect = f4(&m->rect), uv = f4(&m->uv), tint = h4(&m->tint);
     const ClipRect *clip = (m->flags & 32u) != 0u ? &f->clips[m->flags >> 16u] : NULL;
     float aa = 0.5f / mx(f->scale, 1.0f), w = (float)im->w, h = (float)im->h;
-    int full[4] = { x0, y0, x1, y1 };
-    if (clip) {
-        V4 cr = f4(&clip->rect), rr = f4(&clip->radii);
-        float r = mx(mx(rr.x, rr.y), mx(rr.z, rr.w));
-        if (cr.x != 0.0f || cr.y != 0.0f || cr.z != 0.0f || cr.w != 0.0f) inner_box(cr, r > 0.01f ? r + 1.0f : 0.0f, 1.0f / s->to_pt_x, 1.0f / s->to_pt_y, full);
-    }
     const __m256 lane = _mm256_setr_ps(0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f), onef = _mm256_set1_ps(1.0f);
     // Texture column of a pixel centre: u = x * du + u_at.
     float du = s->to_pt_x * (uv.z - uv.x) / rect.z * w, u_at = ((0.5f * s->to_pt_x - rect.x) / rect.z * (uv.z - uv.x) + uv.x) * w - 0.5f;
@@ -596,7 +709,8 @@ static void draw_image(const UiSoft *s, Tile *t, const Op *op, int tx, int ty, i
         v0 = v0 < 0 ? 0 : (v0 >= (int)im->h ? (int)im->h - 1 : v0);
         v1 = v1 < 0 ? 0 : (v1 >= (int)im->h ? (int)im->h - 1 : v1);
         const int *r0 = (const int *)(const void *)(im->rgba + (size_t)v0 * im->w * 4u), *r1 = (const int *)(const void *)(im->rgba + (size_t)v1 * im->w * 4u);
-        bool row_full = y >= full[1] && y < full[3];
+        int full[2] = { x0, x1 };
+        clip_span(clip, py, 1.0f / s->to_pt_x, full);
         int row = (y - ty) * TILE - tx;
         const __m256 dn = _mm256_set1_ps(down), up = _mm256_set1_ps(1.0f - down);
         for (int x = x0; x < x1; x += 8) {
@@ -615,7 +729,7 @@ static void draw_image(const UiSoft *s, Tile *t, const Op *op, int tx, int ty, i
 #define LIN_16(q) _mm256_i32gather_ps(g_dec, _mm256_and_si256(_mm256_srli_epi32(q, 16), byte), 4)
 #define ALPHA(q) _mm256_cvtepi32_ps(_mm256_srli_epi32(q, 24))
             __m256 al = _mm256_mul_ps(SUM4(ALPHA), _mm256_set1_ps(1.0f / 255.0f)), cc = onef;
-            if (clip && !(row_full && x >= full[0] && x + n <= full[2])) {
+            if (clip && !(x >= full[0] && x + n <= full[1])) {
                 _Alignas(32) float cv[8] = { 0 };
                 for (int i = 0; i < n; i++) cv[i] = clip_coverage(clip, ((float)(x + i) + 0.5f) * s->to_pt_x, py, aa);
                 cc = _mm256_load_ps(cv);
