@@ -32,8 +32,9 @@ straight RGBA8 and resizes with Lanczos3 in pure Blood.
 | File | Format and rules |
 |---|---|
 | `settings.json` | JSON object. Missing fields take `Preferences.defaults()` values; numeric fields decode wide and pass through `Preferences.sanitized`; the client ID is cleared if longer than 128 bytes or not printable ASCII. A missing file gives defaults. A damaged or oversized file (over 64 KiB) is renamed to `settings.json.bad` (one bounded backup) and replaced with a defaults file. |
-| `library.cache` | Versioned JSON snapshot, `CACHE_VERSION` (`1`) and `saved_at_ms` stamped by the layer. Stores playlists, saved albums, followed artists, the lists played last and the last song; `CachedLibrary` has no liked songs. Maximum 8 MiB. A snapshot older than `LIBRARY_CACHE_MAX_AGE_MS` (24 h) reads back with only the played lists and the last song. A damaged or unknown-version file is discarded and reads as `.None` |
+| `library.cache` | Versioned JSON snapshot, `CACHE_VERSION` (`2`) and `saved_at_ms` stamped by the layer. Stores playlists, saved albums, followed artists, the lists played last, the last song, Home's recent plays, top tracks and top artists, and when each section was fetched; `CachedLibrary` has no liked songs. Maximum 8 MiB. A snapshot older than `LIBRARY_CACHE_MAX_AGE_MS` (24 h) reads back with only the played lists, the last song and the remembered releases. A damaged or unknown-version file is discarded and reads as `.None` |
 | `artwork\*.art` | One decoded RGBA8 bitmap per URL and requested size, written with the key, width, height, pixels and an FNV-1a checksum. `LoadDisk` validates the magic, version, key, lengths and checksum; a corrupt file is removed and the request transparently re-downloads it. |
+| `rate-gate` | Wall-clock milliseconds until a long Spotify rate limit or quota wait ends, at most 64 bytes. Missing or damaged content reads as `0`. It survives sign-out because the Personal app quota belongs to the client ID. |
 | `bloodify.log` | Diagnostic log, at most `LOG_LIMIT_BYTES` (256 KiB). |
 | Soloist folders, credentials | Not touched by storage. Credentials belong to `Secrets`; Soloist data belongs to `packages/soloist`. |
 
@@ -88,8 +89,8 @@ is written first and renamed over the target, so a crash cannot leave a half-wri
 - `%LOCALAPPDATA%\Bloodify\artwork` and everything in it (cached `.art` files and stale temporary
   files)
 
-It leaves `settings.json`, `settings.json.bad`, `bloodify.log`, Soloist's folders and Windows
-Credential Manager entries alone. The desktop calls it after `Account.sign_out` answers
+It leaves `settings.json`, `settings.json.bad`, `rate-gate`, `bloodify.log`, Soloist's folders and
+Windows Credential Manager entries alone. The desktop calls it after `Account.sign_out` answers
 `SignedOut` (or before switching accounts). Because the live `ArtworkStore` also holds decoded
 artwork in memory, the same sign-out path also sends `ArtworkStore.clear_cache` and
 `LibraryCache.clear` so the in-memory copies are dropped and the worker deletes cached files

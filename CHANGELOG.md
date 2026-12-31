@@ -4,12 +4,13 @@
 
 ### Changed
 
+- Home draws its last recent plays, top songs, top artists and playlists from the disk snapshot without asking Spotify, and each section refreshes only when its own time is up. Answers from Spotify also stay in memory for five minutes, so returning to a playlist, album, artist, search or Home does not request the same page again. The log records the requests made and cache hits at exit.
+- Your Library asks Spotify only for the tab you open, 50 rows at a time. Song rows check their heart only when they come on screen, and Bloodify remembers each check for the rest of the session, so scrolling a long playlist no longer sends a request for every loaded song.
 - Clicking the small cover in the player bar opens a card above the bottom-left corner with a larger cover, the song, the artist, the album and where it plays from instead of taking over the window. Drag the cover up for the full now playing screen.
 - Settings, the cover preview card and the now playing screen show the stream quality Soloist reports, such as Lossless · 24-bit, and point to the device's quality setting in the Spotify app when the tier is lower. The pairing step mentions choosing Lossless or Very high.
 - Covers are decoded for the screen that shows them, up to 192 px in rows, 512 px in cards and headers and 1024 px for the large cover. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 8 MiB.
 - Bloodify rests when nothing happens. Open without music it uses close to no processor time, down from about 2% of one core, and wakes about 90 times a second instead of 370, most of them from Soloist.
-- The window opens with its content in about 75 ms instead of 105, because the graphics card gets ready at the same time as everything else.
-- Minimized or in the tray, Bloodify lets go of the graphics card. With Soloist it then holds about 13 MB of memory while music plays, and no graphics memory.
+- The window opens with its content in about 45 ms in the demo, down from about 105, and in about 60 ms with an account. A large cover cache no longer slows the start. Bloodify now draws it with the processor and only where something changes, so it needs no graphics driver or graphics memory. Scrolling uses more processor time than before, from a third of one core to two thirds in a window that fills a 1920 px screen, only while the list moves.
 - Soloist runs without a hidden Windows console, which is one process and about 8 MB of reserved memory less.
 - Lists of thousands of songs no longer hitch as more songs arrive.
 - Songs that Spotify sends as their music video no longer delay Home on every start, because the cover found for them is remembered.
@@ -20,6 +21,7 @@
 
 - Closing Bloodify while it is minimized no longer makes it forget where the window was.
 - Opening Bloodify from the Start menu or the Explorer no longer shows a black console window beside it, and the app window appears sooner.
+- When Spotify's Personal app quota is used up, Bloodify now says when requests will work again instead of leaving pages loading. The wait survives a restart, the log names the quota separately from a short rate limit, and pages fail at once instead of waiting hours.
 
 ## [0.1.0] - 2026-12-30
 

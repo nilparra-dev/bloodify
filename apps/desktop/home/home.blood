@@ -33,6 +33,11 @@ const SPLIT_MIN_W: f32 = 720.0
 /// Playlists requested per load.
 pub const PLAYLISTS_LIMIT: u64 = 50u64
 
+/// How long a Home section stays fresh before another visit fetches it again.
+pub const RECENT_TTL_MS: u64 = 30u64 * 60u64 * 1000u64
+pub const TOP_TTL_MS: u64 = 6u64 * 60u64 * 60u64 * 1000u64
+pub const PLAYLISTS_TTL_MS: u64 = 24u64 * 60u64 * 60u64 * 1000u64
+
 /// Pixel size asked from the artwork store for recent song rows and playlist cards.
 const RECENT_ART_PX: u64 = music.ARTWORK_ROW_PX
 const PLAYLIST_ART_PX: u64 = music.ARTWORK_CARD_PX
@@ -150,6 +155,11 @@ pub struct State {
     known: Vec<music.Playlist>
     /// Lists played before, from this session and earlier ones, most recent first.
     remembered: Vec<music.RecentList>
+    /// Wall-clock milliseconds when each section was last fetched from Spotify.
+    recent_at_ms: u64
+    top_tracks_at_ms: u64
+    top_artists_at_ms: u64
+    playlists_at_ms: u64
     /// `remembered` changed and the shell has not been told yet.
     remembered_changed: bool
     /// Every section has settled once, so later visits keep it on screen while it refreshes.
@@ -164,6 +174,8 @@ pub struct State {
 pub enum Msg {
     Page(desktop.shell.PageMsg)
     Reload
+    /// The snapshot loaded from disk before any network answer.
+    Restore(music.CachedLibrary)
     /// The lists remembered from earlier runs.
     Remembered(Vec<music.RecentList>)
     PlayRecent(u64)
@@ -196,6 +208,10 @@ pub fn State.new() -> State {
         known: []
         unnamed: []
         remembered: []
+        recent_at_ms: 0u64
+        top_tracks_at_ms: 0u64
+        top_artists_at_ms: 0u64
+        playlists_at_ms: 0u64
         remembered_changed: false
         settled: false
         covers: CoverMemory {}
@@ -522,7 +538,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
-    needs { music.Catalog, music.ArtworkStore } {
+    needs { music.Catalog, music.ArtworkStore, std.sys.Clock } {
     let outcome = on_impl(mut state, move msg, ctx, mut cmds)
     if is_settled(state) { state.settled = true }
     if state.remembered_changed {
@@ -533,14 +549,14 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
 }
 
 priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome
-    needs { music.Catalog, music.ArtworkStore } {
+    needs { music.Catalog, music.ArtworkStore, std.sys.Clock } {
     match msg {
         .Page(page) => match page {
             .Entered { owner, route } => match route {
                 .Home => {
                     state.active = true
                     state.owner = owner
-                    return start_load(mut state, owner)
+                    return start_load(mut state, owner, false)
                 }
                 _ => {
                     state.active = false
@@ -576,7 +592,11 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
         .Reload => {
             if !state.active { return desktop.shell.Outcome.none() }
             state.owner = ctx.owner
-            start_load(mut state, ctx.owner)
+            start_load(mut state, ctx.owner, true)
+        }
+        .Restore(cache) => {
+            if state.settled || state.recent_status is .Ready || state.playlists_status is .Ready { return desktop.shell.Outcome.none() }
+            return desktop.shell.Outcome.requested(restore_from_cache(mut state, cache, ctx.owner))
         }
         .Remembered(lists) => {
             state.remembered = lists
@@ -646,30 +666,114 @@ priv fn play_songs(items: Vec<RecentItem>, index: u64, mut cmds: ui.Cmds<desktop
     cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayOrPause { start: music.PlayStart.Songs { uris }, track }))
 }
 
-priv fn start_load(mut state: State, owner: music.OwnerId) -> desktop.shell.Outcome needs { music.Catalog } {
-    state.owner = owner
-    // What an earlier visit loaded stays on screen until its replacement arrives.
-    if !(state.recent_status is .Ready) { state.recent_status = .Loading }
-    if !(state.playlists_status is .Ready) { state.playlists_status = .Loading }
-    state.recent_pending = true
-    state.playlists_pending = true
-    state.top_pending = true
-    state.artists_pending = true
-    state.lookups.clear()
-    let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: RECENT_LIMIT })
-    let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: PLAYLISTS_LIMIT })
-    let _ = music.Catalog.top_tracks(owner, music.PageCursor { offset: 0u64, limit: SONGS_SHOWN })
-    let _ = music.Catalog.top_artists(owner, music.PageCursor { offset: 0u64, limit: ARTISTS_LIMIT })
-    desktop.shell.Outcome.requested(4u64)
+/// True when `stamp` is missing or older than `ttl` at `now_ms`.
+priv fn stale(stamp: u64, ttl: u64, now_ms: u64) -> bool {
+    stamp == 0u64 || now_ms.saturating_sub(stamp) >= ttl
 }
 
-priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome needs { music.Catalog, music.ArtworkStore } {
+/// Starts only the Home requests whose cached section is stale, unless `force` refreshes all.
+priv fn start_load(mut state: State, owner: music.OwnerId, force: bool) -> desktop.shell.Outcome needs { music.Catalog, music.ArtworkStore, std.sys.Clock } {
+    state.owner = owner
+    state.lookups.clear()
+    let now = desktop.shell.wall_clock_ms()
+    let count = 0u64
+    // What an earlier visit or the disk cache loaded stays on screen until its replacement arrives.
+    if force || stale(state.recent_at_ms, RECENT_TTL_MS, now) {
+        if !(state.recent_status is .Ready) { state.recent_status = .Loading }
+        state.recent_pending = true
+        let _ = music.Catalog.recently_played(owner, music.PageCursor { offset: 0u64, limit: RECENT_LIMIT })
+        count += 1u64
+    }
+    if force || stale(state.top_tracks_at_ms, TOP_TTL_MS, now) {
+        state.top_pending = true
+        let _ = music.Catalog.top_tracks(owner, music.PageCursor { offset: 0u64, limit: SONGS_SHOWN })
+        count += 1u64
+    }
+    if force || stale(state.top_artists_at_ms, TOP_TTL_MS, now) {
+        state.artists_pending = true
+        let _ = music.Catalog.top_artists(owner, music.PageCursor { offset: 0u64, limit: ARTISTS_LIMIT })
+        count += 1u64
+    }
+    if force || stale(state.playlists_at_ms, PLAYLISTS_TTL_MS, now) {
+        if !(state.playlists_status is .Ready) { state.playlists_status = .Loading }
+        state.playlists_pending = true
+        let _ = music.Catalog.playlists(owner, music.PageCursor { offset: 0u64, limit: PLAYLISTS_LIMIT })
+        count += 1u64
+    }
+    if count == 0u64 && state.tiles.is_empty() { count += settle_lists(mut state) }
+    desktop.shell.Outcome.requested(count)
+}
+
+/// Fills Home from the disk snapshot without a request. Returns the artwork and lookup requests
+/// the drawn rows need.
+priv fn restore_from_cache(mut state: State, cache: music.CachedLibrary, owner: music.OwnerId) -> u64 needs { music.Catalog, music.ArtworkStore } {
+    state.owner = owner
+    state.remembered = cache.recent_lists.clone()
+    let requests = 0u64
+    if cache.recent_at_ms > 0u64 {
+        state.plays = cache.recent_plays.clone()
+        let items: Vec<RecentItem> = []
+        for play in state.plays {
+            if items.len() >= SONGS_SHOWN { break }
+            if is_listed(items.view_of(), play.track) { continue }
+            push_song(mut items, state.covers, owner, play.track.clone(), mut requests)
+        }
+        state.recent = items
+        state.recent_status = if state.recent.is_empty() { .Empty } else { .Ready }
+        state.recent_at_ms = cache.recent_at_ms
+    }
+    if cache.top_tracks_at_ms > 0u64 {
+        let items: Vec<RecentItem> = []
+        for track in cache.top_tracks {
+            if items.len() < SONGS_SHOWN { push_song(mut items, state.covers, owner, track, mut requests) }
+        }
+        state.top = items
+        state.top_tracks_at_ms = cache.top_tracks_at_ms
+    }
+    if cache.top_artists_at_ms > 0u64 {
+        let items: Vec<ArtistItem> = []
+        for artist in cache.top_artists {
+            if items.len() < ARTISTS_LIMIT {
+                let cover = request_cover(state.covers, owner, artist.artwork, PLAYLIST_ART_PX, mut requests)
+                items.push(ArtistItem { artist: artist.clone(), request: cover.request, image: cover.image })
+            }
+        }
+        state.artists = items
+        state.top_artists_at_ms = cache.top_artists_at_ms
+    }
+    let playlists_ready = cache.playlists_at_ms > 0u64
+    if playlists_ready {
+        let items: Vec<PlaylistItem> = []
+        for playlist in cache.playlists {
+            if items.len() >= PLAYLISTS_LIMIT { break }
+            let cover = request_cover(state.covers, owner, playlist.artwork, PLAYLIST_ART_PX, mut requests)
+            let label = if playlist.owner_name.len() > 0u64 { "${playlist.name}, ${playlist.owner_name}" } else { playlist.name.clone() }
+            items.push(PlaylistItem { playlist: playlist.clone(), request: cover.request, image: cover.image, label })
+        }
+        state.playlists = items
+        state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
+        state.playlists_at_ms = cache.playlists_at_ms
+    }
+    if cache.recent_at_ms > 0u64 || cache.top_tracks_at_ms > 0u64 || cache.top_artists_at_ms > 0u64 || playlists_ready {
+        state.settled = true
+    }
+    if state.recent_at_ms > 0u64 && state.playlists_at_ms > 0u64 {
+        requests += settle_lists(mut state)
+    } else if !state.remembered.is_empty() && state.tiles.is_empty() {
+        requests += show_remembered(mut state)
+    }
+    requests
+}
+
+priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.Outcome needs { music.Catalog, music.ArtworkStore, std.sys.Clock } {
+    let now = desktop.shell.wall_clock_ms()
     match ev {
         .RecentlyPlayed { outcome, .. } => {
             if !state.recent_pending { return desktop.shell.Outcome.none() }
             state.recent_pending = false
             match outcome {
                 .Ok(page) => {
+                    state.recent_at_ms = now
                     let items: Vec<RecentItem> = []
                     let requests: u64 = 0u64
                     for play in page.items {
@@ -693,6 +797,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
             state.playlists_pending = false
             match outcome {
                 .Ok(page) => {
+                    state.playlists_at_ms = now
                     let items: Vec<PlaylistItem> = []
                     let requests: u64 = 0u64
                     for playlist in move page.items {
@@ -731,6 +836,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
             state.top_pending = false
             let requests: u64 = 0u64
             if outcome is .Ok(page) {
+                state.top_tracks_at_ms = now
                 let items: Vec<RecentItem> = []
                 for track in page.items {
                     if items.len() < SONGS_SHOWN { push_song(mut items, state.covers, state.owner, track, mut requests) }
@@ -744,6 +850,7 @@ priv fn receive(mut state: State, move ev: music.CatalogEvent) -> desktop.shell.
             state.artists_pending = false
             let requests: u64 = 0u64
             if outcome is .Ok(page) {
+                state.top_artists_at_ms = now
                 let items: Vec<ArtistItem> = []
                 for artist in page.items {
                     let cover = request_cover(state.covers, state.owner, artist.artwork, PLAYLIST_ART_PX, mut requests)
@@ -782,6 +889,14 @@ priv fn find_playlist(state: State, uri: music.Uri) -> Option<music.Playlist> {
     .None
 }
 
+/// True when the list is one remembered from an earlier visit, so its name and cover are known.
+priv fn remembered_has(state: State, uri: music.Uri) -> bool {
+    for list in state.remembered {
+        if list.uri is .Some(found) && found == uri { return true }
+    }
+    false
+}
+
 /// Runs once the recent plays and the library have settled. Spotify sends only the address of a
 /// played list, so the ones missing from the library are looked up before the shortcuts are built.
 priv fn settle_lists(mut state: State) -> u64 needs { music.Catalog, music.ArtworkStore } {
@@ -792,7 +907,7 @@ priv fn settle_lists(mut state: State) -> u64 needs { music.Catalog, music.Artwo
         if play.from is .Context(uri) {
             if in_uris(seen.view_of(), uri) { continue }
             seen.push(uri.clone())
-            if uri.kind() == .Playlist && find_playlist(state, uri) is .None && !in_uris(state.unnamed.view_of(), uri) {
+            if uri.kind() == .Playlist && find_playlist(state, uri) is .None && !remembered_has(state, uri) && !in_uris(state.unnamed.view_of(), uri) {
                 state.lookups.push(Lookup { request: music.Catalog.playlist(state.owner, uri), uri: uri.clone() })
             }
         }

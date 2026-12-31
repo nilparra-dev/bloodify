@@ -28,10 +28,13 @@ pub struct App {
     pub pages_entered: bool
     pub session_requested: bool
     pub refreshed_account: str
+    pub cache_loaded: bool
     pub cached_base: music.CachedLibrary
     pub memory: MemorySync
     pub player_setup: music.PlayerSetup
     pub notices: Notices
+    /// Local `HH:MM` shown in the long rate-limit banner, built when the gate is saved or restored.
+    pub rate_limit_label: str
     pub live: bool
     pub windows_dark: bool
     /// The uploaded logo and the window scale it was made for.
@@ -97,10 +100,12 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         pages_entered: false
         session_requested: false
         refreshed_account: ""
+        cache_loaded: false
         cached_base: music.CachedLibrary {}
         memory: MemorySync {}
         player_setup: .NotInstalled
         notices: Notices.new()
+        rate_limit_label: ""
         live
         windows_dark
         logo: .None
@@ -196,6 +201,7 @@ pub fn current_notice(s: App) -> Option<NoticeKind> {
     if s.notices.session_expired || s.session is .Expired { return .Some(.SessionExpired) }
     if s.notices.offline { return .Some(.Offline) }
     if s.notices.player_stopped { return .Some(.PlayerStopped) }
+    if s.notices.rate_limited_until_ms > 0u64 { return .Some(.RateLimited) }
     match s.session {
         .Active { .. } => .None,
         .SigningIn { .. } => if s.live { .Some(.SigningIn) } else { .None },
@@ -207,15 +213,32 @@ pub fn current_notice(s: App) -> Option<NoticeKind> {
     }
 }
 
-/// Records a service failure on the notice model.
-pub fn App.notice_problem(mut app: App, p: music.Problem) {
+/// Records a service failure on the notice model. A long gate from Spotify's services is saved
+/// to disk when `persist_gate` is true; Soloist and local services never close the Spotify gate.
+pub fn App.notice_problem(mut app: App, p: music.Problem, persist_gate: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if p is .SessionExpired {
         if app.session.is_active() || app.session is .Expired {
             app.notices.session_expired = true
         }
         return
     }
-    app.notices.problem(p)
+    let before = app.notices.rate_limited_until_ms
+    let now = wall_clock_ms()
+    app.notices.problem(p, now)
+    if persist_gate && app.live && app.notices.rate_limited_until_ms > before {
+        let until = app.notices.rate_limited_until_ms
+        storage.save_rate_gate(until)
+        let label = clock_label(until)
+        app.rate_limit_label = label.clone()
+        let kind = if app.notices.rate_limit_quota { "Spotify quota exhausted" } else { "Spotify rate limit" }
+        app.diagnostics.add(.Warn, "${kind}; requests pause until ${label}")
+    }
+}
+
+/// Wall-clock milliseconds since the Unix epoch, clamped to zero.
+pub fn wall_clock_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
 }
 
 /// Declares the window, its change callback, quit handling and the pump timer. The timer is
@@ -313,7 +336,7 @@ priv fn finish(mut s: App, owner: music.OwnerId, out: Outcome, mut cmds: ui.Cmds
 }
 
 priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match m {
         .Go(route) => {
             if s.nav.go(move route) { enter_route(mut s, mut cmds) }
@@ -654,9 +677,18 @@ pub fn sync_integration(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn retry_notice(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let notice = current_notice(s)
     match move notice {
+        .Some(.RateLimited) => {
+            let until = s.notices.rate_limited_until_ms
+            if until == 0u64 || wall_clock_ms() >= until {
+                s.notices.clear_rate_limit()
+                s.rate_limit_label = ""
+                storage.clear_rate_gate()
+                enter_route(mut s, mut cmds)
+            }
+        }
         .Some(.PlayerStopped) => {
             let me = s.background.shell_owner
             let _ = music.Player.retry(me)
@@ -680,25 +712,20 @@ priv fn retry_notice(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 /// Follows a new account session: enters the initial page once the account is active, refreshes
 /// the shell library for an account, and keeps the notices in step.
 pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let previous = app.session.clone()
     let was_known = app.session_known
     app.session = session.clone()
     app.session_known = true
     app.notices.session(session)
     match session {
-        .Active { account_id, .. } => {
+        .Active { .. } => {
             if !app.pages_entered {
                 notify_entered(mut app, mut cmds)
             } else if was_known && !previous.is_active() {
                 cmds.send(desktop.Msg.Home(desktop.home.Msg.Reload))
             }
-            if app.refreshed_account != account_id {
-                app.refreshed_account = account_id.clone()
-                let me = app.background.shell_owner
-                let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
-                shell_started(mut app, 1u64, mut cmds)
-            }
+            if app.cache_loaded { refresh_sidebar_playlists(mut app, mut cmds) }
         }
         .Expired => {
             app.notices.session_expired = true
@@ -718,6 +745,22 @@ pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<des
     }
 }
 
+/// Refreshes the sidebar playlists once per account unless the cached snapshot is still fresh.
+pub fn refresh_sidebar_playlists(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog, std.sys.Clock } {
+    let account_id = match app.session {
+        .Active { account_id, .. } => account_id.clone(),
+        _ => return
+    }
+    if app.refreshed_account == account_id { return }
+    app.refreshed_account = account_id.clone()
+    let now = wall_clock_ms()
+    let fresh = app.cached_base.playlists_at_ms > 0u64 && now.saturating_sub(app.cached_base.playlists_at_ms) < desktop.home.PLAYLISTS_TTL_MS
+    if fresh { return }
+    let me = app.background.shell_owner
+    let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
+    shell_started(mut app, 1u64, mut cmds)
+}
+
 /// Records `count` requests the shell started and asks for a pump in the same turn.
 pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     if count == 0u64 { return }
@@ -728,7 +771,7 @@ pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
 
 /// Retires the old page owner, cancels its requests and tells the routed pages they were left.
 pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let old_owner = s.nav.owner
     let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
@@ -756,14 +799,14 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn notify_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.pages_entered { return }
     s.pages_entered = true
     send_entered(mut s, mut cmds)
 }
 
 priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     s.diagnostics.add(.Info, "page: ${route_text(s.nav.current)}")
     let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let route = s.nav.current.clone()
@@ -778,7 +821,7 @@ priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
@@ -825,7 +868,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                         draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
                         v.col("content_margin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
-                                draw_notice(mut v, notice, pal)
+                                draw_notice(mut v, notice, s.rate_limit_label, pal)
                                 draw_page(s, pal, page_screen, mut v)
                             }
                         }
@@ -883,7 +926,7 @@ pub fn now_playing(player: desktop.player.State) -> NowPlaying {
 }
 
 /// Draws the single app-wide notice banner above the routed page.
-priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal: design.Palette) {
+priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, rate_limit_label: str, pal: design.Palette) {
     let kind = match notice {
         .Some(k) => k,
         .None => return
@@ -892,6 +935,7 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal
         .Offline => desktop.text.notice_offline()
         .SessionExpired => desktop.text.notice_session_expired()
         .PlayerStopped => desktop.text.notice_player_stopped()
+        .RateLimited => desktop.text.notice_rate_limited(rate_limit_label)
         .SetupRequired => desktop.text.notice_setup_required()
         .SignedOut => desktop.text.notice_signed_out()
         .SigningIn => desktop.text.notice_signing_in()
@@ -908,7 +952,7 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal
         v.text("notice_text", text, message_st)
         v.space()
         match kind {
-            .Offline => design.button(mut v, "notice_retry", desktop.text.action_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry)),
+            .Offline | .RateLimited => design.button(mut v, "notice_retry", desktop.text.action_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry)),
             .SessionExpired => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
             .SetupRequired => design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
             .SignedOut => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
@@ -1434,6 +1478,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     }
 
     timing.finish()
+    if live {
+        let stats = music.Catalog.stats()
+        if stats.requests > 0u64 || stats.cache_hits > 0u64 {
+            state.diagnostics.add(.Info, "Spotify requests: ${stats.requests}, cache hits: ${stats.cache_hits}")
+        }
+    }
     state.diagnostics.finish()
     flush_diagnostics(mut state.diagnostics, live)
     if state.placement.visible && observe_window(runner) is .Some(geometry) {

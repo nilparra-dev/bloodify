@@ -39,7 +39,7 @@ Installing over a running copy runs `taskkill /F /IM Bloodify.exe /T` before fil
 
 The uninstaller stops a running Bloodify first, then removes the installed files, both Start menu entries and the `Bloodify` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` when present.
 
-It always removes Soloist and the cache from `%LOCALAPPDATA%\Bloodify`: `soloist.exe`, `soloist.exe.new`, `soloist.exe.old`, `soloist.zip`, `soloist.key.saved`, `soloist\`, `soloist-cache\`, `artwork\`, `library.cache` and `bloodify.log`.
+It always removes Soloist and the cache from `%LOCALAPPDATA%\Bloodify`: `soloist.exe`, `soloist.exe.new`, `soloist.exe.old`, `soloist.zip`, `soloist.key.saved`, `soloist\`, `soloist-cache\`, `artwork\`, `library.cache`, `rate-gate` and `bloodify.log`.
 
 For settings and credentials it shows one message box asking whether to also remove settings (including backups and update state) and the `Bloodify.SpotifyTokens` credential in Windows Credential Manager. The default button is No, which keeps them for a future install. Yes removes the `%LOCALAPPDATA%\Bloodify` folder and runs `cmdkey /delete:Bloodify.SpotifyTokens`. Nothing outside those folders and that one credential target is touched.
 
