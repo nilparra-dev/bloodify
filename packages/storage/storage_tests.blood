@@ -141,6 +141,7 @@ test "settings round trip, sanitize on write and recover a damaged file with def
             window_w: 200u32
             window_placed: true
             theme: .Dark
+            language: .Spanish
             client_id: "client-123"
         }
         let _ = music.Settings.save(owner, wanted)
@@ -152,7 +153,7 @@ test "settings round trip, sanitize on write and recover a damaged file with def
                     assert outcome is .Ok(())
                     assert settings.volume == 100u8 && settings.cache_limit_mb == 64u64
                     assert settings.window_w == 880u32 && !settings.window_placed
-                    assert settings.theme is .Dark && settings.client_id == "client-123"
+                    assert settings.theme is .Dark && settings.language is .Spanish && settings.client_id == "client-123"
                 }
                 _ => assert false
             }
@@ -161,7 +162,7 @@ test "settings round trip, sanitize on write and recover a damaged file with def
         assert std.sys.Fs.exists(file)?
         let _ = music.Settings.load(owner)
         for ev in wait_settings(1u64) {
-            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.client_id == "client-123"
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.language is .Spanish && p.client_id == "client-123"
         }
 
         // A damaged file is moved to settings.json.bad and defaults replace it.

@@ -569,6 +569,8 @@ pub service Desktop {
     /// True when Windows is set to use the dark app theme. `ThemeMode.FollowWindows` reads
     /// this to choose between the dark and light palettes.
     fn system_prefers_dark() -> bool;
+    /// The Windows display language, or English when Bloodify is not translated to it.
+    fn system_language() -> Language;
     /// Checks the Authenticode signature of the file at `path` without launching it. A missing
     /// file answers `Problem.NotFound`. The status says whether the signature is valid, missing
     /// or invalid.

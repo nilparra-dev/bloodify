@@ -9,6 +9,30 @@ pub enum ThemeMode {
     FollowWindows
 }
 
+/// A language the interface is written in.
+@derive(Copy, Eq, Show)
+pub enum Language {
+    English
+    Spanish
+}
+
+/// Language choice. `FollowWindows` takes the Windows display language when Bloodify has it.
+@derive(Copy, Eq, Show)
+pub enum LanguageMode {
+    FollowWindows
+    English
+    Spanish
+}
+
+/// The language to show for a choice, given the one Windows uses.
+pub fn LanguageMode.resolve(mode: LanguageMode, windows: Language) -> Language {
+    match mode {
+        .FollowWindows => windows
+        .English => .English
+        .Spanish => .Spanish
+    }
+}
+
 /// Steps of the first-run guide, saved so closing the app loses nothing.
 @derive(Copy, Eq, Show)
 pub enum SetupStep {
@@ -24,6 +48,7 @@ pub struct Preferences {
     /// The user's Spotify client ID from a Personal app registration. Never a constant.
     pub client_id: str = ""
     pub theme: ThemeMode = .FollowWindows
+    pub language: LanguageMode = .FollowWindows
     pub start_with_windows: bool = false
     pub close_to_tray: bool = true
     /// Output volume, shuffle and repeat as the user left them, given back to the player on start.
