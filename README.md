@@ -85,7 +85,7 @@ Live mode opens the guided setup. It walks through three steps, saves your progr
 - Not supported: podcasts, audiobooks, video, lyrics, downloads or offline playback, social features, recommendations and an equalizer.
 - Spotify shares up to 80 queue items, and other apps cannot reorder or remove them.
 - Spotify's Personal app quota limits total Web API requests per developer account and is not published. When it is used up, Bloodify pauses requests until the time Spotify gives, shows that time in a banner, and keeps it across restarts.
-- Home keeps its last snapshot and redraws it on the next start without asking Spotify; stale sections refresh on their own interval. Read answers live in memory for five minutes. Liked songs still stay in memory only and are not written to the disk cache.
+- Home keeps its last snapshot and redraws it on the next start without asking Spotify; stale sections refresh on their own interval. Read answers live in memory for five minutes. Your Library loads only the open tab, and hearts are checked only for the rows on screen and reused for the session. Liked songs still stay in memory only and are not written to the disk cache.
 - Playing from Liked Songs queues up to 100 songs, because Spotify has no address for that list.
 - Liked songs are kept in memory only and are not saved in the library cache.
 - Soloist install progress is indeterminate because the download does not report a total size.

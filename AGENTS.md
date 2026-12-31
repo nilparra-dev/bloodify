@@ -10,8 +10,8 @@ The repository root is the workspace. Blood 0.0.26 is pinned in `workspace.blood
 scripts\check.cmd        # blood check, lint, fixable-lint dry run, native tests
 scripts\build.cmd        # builds build\Bloodify.exe and prints its path
 scripts\dev.cmd          # builds, runs with --debug --timings and keeps the output in build\dev.log (owner only)
-scripts\compare.ps1      # Bloodify beside Spotify, spotifast and psst (owner only)
-scripts\measure.ps1      # start time, memory, processor use and wake-ups; -App Spotify compares (owner only)
+scripts\compare.ps1      # Bloodify beside Spotify, spotifast and psst; stops while rate-gate waits (owner only)
+scripts\measure.ps1      # start time, memory, processor use and wake-ups; stops while rate-gate waits (owner only)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\toolchain.ps1
@@ -87,7 +87,8 @@ Types and services in `packages/music` are shared by every package and the tests
 - `Desktop.announce_player(pid)` announces Soloist under the computer's own name while it waits for approval, because Soloist lists at most eight addresses and phones miss a PC with more. The worker withdraws it with `stop_announcing` once signed in.
 - Failures reach the log through `App.diagnostics`: `observe_answer` queues lines and the launcher writes them after each turn in live mode. Give new `Problem` values a short `detail`, and never put a song, playlist, search or account in one.
 - Spotify `429` bodies with `"reason": "QUOTA_EXCEEDED"` are `Problem.QuotaExhausted`; other `429`s are `Problem.RateLimited`. The live `Catalog` gate is wall-clock time and answers queued and new jobs at once with the remaining wait. The shell saves waits of a minute or more, and every quota wait, in `%LOCALAPPDATA%\Bloodify\rate-gate` through `storage` and calls `Catalog.restore_gate` after `Settings.load`. Do not retry a quota wait early or hide it from the banner.
-- Successful live read answers stay in memory for `READ_CACHE_TTL_MS` (5 minutes), up to `READ_CACHE_MAX` (64) entries keyed by `catalog_key`; edits, sign-out and a new sign-in clear them. `Catalog.stats()` reports HTTP requests and cache hits, logged on live exit. Do not put per-content data in logs.
+- Successful live read answers stay in memory for `READ_CACHE_TTL_MS` (5 minutes), up to `READ_CACHE_MAX` (64) entries keyed by `catalog_key`; edits, sign-out and a new sign-in clear them. `library_contains` answers are also cached per URI up to `PRESENCE_CACHE_MAX` (4096) and saves update their entry. `Catalog.stats()` reports HTTP requests and cache hits, logged on live exit. Do not put per-content data in logs.
+- Library requests only the active tab at `PAGE_SIZE = 50`. Collection checks hearts only for visible rows in `SAVE_BATCH = 40` URIs per call, and the live layer reuses those membership answers for the run. Do not go back to scanning every loaded song or fetching all four Library tabs at once.
 - `CachedLibrary` keeps Home's recent plays, top tracks, top artists and a fetch timestamp per section beside the library lists. Home restores them through `Home.Msg.Restore`, renders cached sections at once and requests only sections past `RECENT_TTL_MS`, `TOP_TTL_MS` or `PLAYLISTS_TTL_MS` (Reload forces all). The shell records successful Home sections in `cached_base`; keep the snapshot format version in step with `CACHE_VERSION`.
 - `Desktop.set_clipboard` copies plain text to the Windows clipboard and `Desktop.set_start_with_windows` adds or removes the current user's startup entry. `Desktop.verify_authenticode(path)` checks a file's Authenticode signature without launching it and answers `Valid`, `Unsigned` or `Invalid` (`Problem.NotFound` when the file is missing).
 - `product.SOLOIST_REQUIRES_SIGNATURE` is true. Official Soloist Windows builds carry a valid Authenticode signature from Spotify AB (verified 30 December 2026), and the installer must reject any download without a valid one.

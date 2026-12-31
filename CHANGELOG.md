@@ -5,6 +5,7 @@
 ### Changed
 
 - Home draws its last recent plays, top songs, top artists and playlists from the disk snapshot without asking Spotify, and each section refreshes only when its own time is up. Answers from Spotify also stay in memory for five minutes, so returning to a playlist, album, artist, search or Home does not request the same page again. The log records the requests made and cache hits at exit.
+- Your Library asks Spotify only for the tab you open, 50 rows at a time. Song rows check their heart only when they come on screen, and Bloodify remembers each check for the rest of the session, so scrolling a long playlist no longer sends a request for every loaded song.
 - Clicking the small cover in the player bar opens a card above the bottom-left corner with a larger cover, the song, the artist, the album and where it plays from instead of taking over the window. Drag the cover up for the full now playing screen.
 - Settings, the cover preview card and the now playing screen show the stream quality Soloist reports, such as Lossless · 24-bit, and point to the device's quality setting in the Spotify app when the tier is lower. The pairing step mentions choosing Lossless or Very high.
 - Covers are decoded for the screen that shows them, up to 192 px in rows, 512 px in cards and headers and 1024 px for the large cover. Large cover requests move to the larger Spotify CDN copy (the original album or playlist upload when available) and fall back down the size chain when a copy is missing. The in-memory artwork cache holds 8 MiB.

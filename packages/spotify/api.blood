@@ -248,6 +248,35 @@ pub fn read_cache_clear(state: std.sync.Shared<std.sync.Mutex<CoreState>>) {
     std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.read_cache.clear() })
 }
 
+/// Drops the per-URI library membership answers after an account change.
+pub fn presence_cache_clear(state: std.sync.Shared<std.sync.Mutex<CoreState>>) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| { st.presence_cache.clear() })
+}
+
+/// A cached library membership answer for `uri`, or `.None` when it was not checked yet.
+pub fn presence_cache_get(state: std.sync.Shared<std.sync.Mutex<CoreState>>, uri: music.Uri) -> Option<bool> {
+    std.sync.Shared.with_mutex<CoreState, Option<bool>>(state, |mut st: CoreState| -> Option<bool> {
+        for row in st.presence_cache {
+            if row.uri == uri { return .Some(row.present) }
+        }
+        .None
+    })
+}
+
+/// Records one library membership answer, keeping the cache bounded.
+pub fn presence_cache_put(state: std.sync.Shared<std.sync.Mutex<CoreState>>, uri: music.Uri, present: bool) {
+    std.sync.Shared.with_mutex<CoreState, ()>(state, |mut st: CoreState| {
+        for i in 0..st.presence_cache.len() {
+            if st.presence_cache[i].uri == uri {
+                st.presence_cache[i].present = present
+                return
+            }
+        }
+        if st.presence_cache.len() >= PRESENCE_CACHE_MAX { let _ = st.presence_cache.try_remove(0u64) }
+        st.presence_cache.push(music.LibraryPresence { uri: uri.clone(), present })
+    })
+}
+
 priv fn token_fresh(t: StoredTokens, now_ms: u64) -> bool {
     if t.access_token.len() == 0u64 { return false }
     if t.expires_at_ms <= now_ms { return false }
@@ -272,6 +301,7 @@ priv fn expire_session(mut ctx: WorkerCtx, ticket: u64) -> TokenResult needs { s
     let empty = empty_tokens()
     store_tokens(ctx.state, move empty)
     read_cache_clear(ctx.state)
+    presence_cache_clear(ctx.state)
     set_session_state(ctx.state, music.Session.Expired)
     emit_account(ctx.state, .None, .Ok(music.Session.Expired))
     let _ = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())

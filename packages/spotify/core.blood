@@ -78,6 +78,9 @@ pub const READ_CACHE_TTL_MS: u64 = 5u64 * 60u64 * 1000u64
 /// Most read results kept in memory. Oldest entries leave first.
 pub const READ_CACHE_MAX: u64 = 64u64
 
+/// Most per-URI library membership answers kept in memory for this run.
+pub const PRESENCE_CACHE_MAX: u64 = 4096u64
+
 /// True for read jobs whose answer can be repeated from memory. Devices change too often.
 pub fn CatalogJob.is_cacheable(job: CatalogJob) -> bool {
     match job {
@@ -211,6 +214,8 @@ pub struct CoreState {
     pub song_releases: Vec<music.SongRelease>
     /// Read results kept for a few minutes inside one run.
     pub read_cache: Vec<CatalogCacheEntry>
+    /// Library membership answers by URI, so hearts do not ask twice in a run.
+    pub presence_cache: Vec<music.LibraryPresence>
     /// HTTP calls started since this run began.
     pub requests: u64
     /// Read answers served from `read_cache` instead of Spotify.
@@ -248,6 +253,7 @@ pub fn new_core_state() -> CoreState {
         recent_cache: []
         song_releases: []
         read_cache: []
+        presence_cache: []
         requests: 0u64
         cache_hits: 0u64
     }
