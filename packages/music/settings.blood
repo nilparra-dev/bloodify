@@ -105,6 +105,17 @@ pub struct CachedLibrary {
     pub last_played: Option<LastPlayed> = .None
     /// What `Catalog.known_releases` answered, because finding one takes a slow search.
     pub song_releases: Vec<SongRelease> = []
+    /// Home's sections as they last arrived from Spotify, kept so a restart can draw them at once.
+    pub recent_plays: Vec<RecentPlay> = []
+    pub top_tracks: Vec<Track> = []
+    pub top_artists: Vec<Artist> = []
+    /// Unix milliseconds when each section was fetched; 0 when it was never fetched.
+    pub recent_at_ms: u64 = 0
+    pub top_tracks_at_ms: u64 = 0
+    pub top_artists_at_ms: u64 = 0
+    pub playlists_at_ms: u64 = 0
+    pub saved_albums_at_ms: u64 = 0
+    pub followed_artists_at_ms: u64 = 0
     /// Unix milliseconds when the snapshot was written; 0 when never written.
     pub saved_at_ms: u64 = 0
     /// Cache format version. 0 means "no snapshot".
@@ -112,6 +123,6 @@ pub struct CachedLibrary {
 }
 
 /// Versions of the cache format this build understands.
-pub const CACHE_VERSION: u32 = 1
+pub const CACHE_VERSION: u32 = 2
 
 

@@ -239,6 +239,10 @@ priv fn route_answer(mut app: App, move answer: ServiceAnswer, mut cmds: ui.Cmds
     let me = app.background.shell_owner
     let media_request = app.media.artwork_request
     if answer is .Catalog(.RecentlyPlayed { .. }) || answer is .Catalog(.TopTracks { .. }) { note_releases(mut app, mut cmds) }
+    if remember_cached_section(mut app, answer) {
+        app.memory.cache_dirty = true
+        schedule_memory(mut app, mut cmds)
+    }
     match ServiceAnswer.request(answer) {
         .Some(request) => {
             app.background.complete(request)
@@ -340,6 +344,15 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
                         recent_lists: app.cached_base.recent_lists.clone()
                         last_played: app.cached_base.last_played.clone()
                         song_releases: app.cached_base.song_releases.clone()
+                        recent_plays: app.cached_base.recent_plays.clone()
+                        top_tracks: app.cached_base.top_tracks.clone()
+                        top_artists: app.cached_base.top_artists.clone()
+                        recent_at_ms: app.cached_base.recent_at_ms
+                        top_tracks_at_ms: app.cached_base.top_tracks_at_ms
+                        top_artists_at_ms: app.cached_base.top_artists_at_ms
+                        playlists_at_ms: wall_clock_ms()
+                        saved_albums_at_ms: app.cached_base.saved_albums_at_ms
+                        followed_artists_at_ms: app.cached_base.followed_artists_at_ms
                         saved_at_ms: 0u64
                         version: music.CACHE_VERSION
                     }
@@ -390,21 +403,26 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
             }
         }
         .LibraryCache(ev) => match ev {
-            .Loaded { outcome, .. } => match outcome {
-                .Ok(cached) => match cached {
-                    .Some(cache) => {
-                        // A stale snapshot comes without its library; the sidebar waits for the real one.
-                        if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
-                        request_sidebar_covers(mut app, mut cmds)
-                        app.cached_base = cache.clone()
-                        music.Catalog.remember_releases(cache.song_releases.clone())
-                        app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
-                        cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
-                        cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))
+            .Loaded { outcome, .. } => {
+                app.cache_loaded = true
+                match outcome {
+                    .Ok(cached) => match cached {
+                        .Some(cache) => {
+                            // A stale snapshot comes without its library; the sidebar waits for the real one.
+                            if !cache.playlists.is_empty() { app.sidebar.apply_cache(cache.clone()) }
+                            request_sidebar_covers(mut app, mut cmds)
+                            app.cached_base = cache.clone()
+                            music.Catalog.remember_releases(cache.song_releases.clone())
+                            app.memory.saved_position_ms = match cache.last_played { .Some(last) => last.position_ms, .None => 0u64 }
+                            cmds.send(desktop.Msg.Home(desktop.home.Msg.Restore(cache.clone())))
+                            cmds.send(desktop.Msg.Home(desktop.home.Msg.Remembered(cache.recent_lists.clone())))
+                            cmds.send(desktop.Msg.Player(desktop.player.Msg.RestoreSong(cache.last_played.clone())))
+                        }
+                        .None => {}
                     }
-                    .None => {}
+                    .Err(_) => {}
                 }
-                .Err(_) => {}
+                if app.session.is_active() { refresh_sidebar_playlists(mut app, mut cmds) }
             }
             _ => {}
         }
@@ -421,6 +439,33 @@ priv fn apply_shell_answer(mut app: App, move answer: ServiceAnswer, mut cmds: u
             _ => {}
         }
         _ => {}
+    }
+}
+
+/// Keeps Home's first pages in the snapshot so the next run can draw them without asking Spotify.
+priv fn remember_cached_section(mut app: App, answer: ServiceAnswer) -> bool needs { std.sys.Clock } {
+    if !app.session.is_active() { return false }
+    let now = wall_clock_ms()
+    match answer {
+        .Catalog(ev) => match ev {
+            .RecentlyPlayed { outcome: .Ok(page), .. } => {
+                app.cached_base.recent_plays = page.items.clone()
+                app.cached_base.recent_at_ms = now
+                true
+            }
+            .TopTracks { outcome: .Ok(page), .. } => {
+                app.cached_base.top_tracks = page.items.clone()
+                app.cached_base.top_tracks_at_ms = now
+                true
+            }
+            .TopArtists { outcome: .Ok(page), .. } => {
+                app.cached_base.top_artists = page.items.clone()
+                app.cached_base.top_artists_at_ms = now
+                true
+            }
+            _ => false
+        }
+        _ => false
     }
 }
 

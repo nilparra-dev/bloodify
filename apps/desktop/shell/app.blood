@@ -28,6 +28,7 @@ pub struct App {
     pub pages_entered: bool
     pub session_requested: bool
     pub refreshed_account: str
+    pub cache_loaded: bool
     pub cached_base: music.CachedLibrary
     pub memory: MemorySync
     pub player_setup: music.PlayerSetup
@@ -99,6 +100,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         pages_entered: false
         session_requested: false
         refreshed_account: ""
+        cache_loaded: false
         cached_base: music.CachedLibrary {}
         memory: MemorySync {}
         player_setup: .NotInstalled
@@ -710,25 +712,20 @@ priv fn retry_notice(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 /// Follows a new account session: enters the initial page once the account is active, refreshes
 /// the shell library for an account, and keeps the notices in step.
 pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let previous = app.session.clone()
     let was_known = app.session_known
     app.session = session.clone()
     app.session_known = true
     app.notices.session(session)
     match session {
-        .Active { account_id, .. } => {
+        .Active { .. } => {
             if !app.pages_entered {
                 notify_entered(mut app, mut cmds)
             } else if was_known && !previous.is_active() {
                 cmds.send(desktop.Msg.Home(desktop.home.Msg.Reload))
             }
-            if app.refreshed_account != account_id {
-                app.refreshed_account = account_id.clone()
-                let me = app.background.shell_owner
-                let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
-                shell_started(mut app, 1u64, mut cmds)
-            }
+            if app.cache_loaded { refresh_sidebar_playlists(mut app, mut cmds) }
         }
         .Expired => {
             app.notices.session_expired = true
@@ -748,6 +745,22 @@ pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<des
     }
 }
 
+/// Refreshes the sidebar playlists once per account unless the cached snapshot is still fresh.
+pub fn refresh_sidebar_playlists(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog, std.sys.Clock } {
+    let account_id = match app.session {
+        .Active { account_id, .. } => account_id.clone(),
+        _ => return
+    }
+    if app.refreshed_account == account_id { return }
+    app.refreshed_account = account_id.clone()
+    let now = wall_clock_ms()
+    let fresh = app.cached_base.playlists_at_ms > 0u64 && now.saturating_sub(app.cached_base.playlists_at_ms) < desktop.home.PLAYLISTS_TTL_MS
+    if fresh { return }
+    let me = app.background.shell_owner
+    let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
+    shell_started(mut app, 1u64, mut cmds)
+}
+
 /// Records `count` requests the shell started and asks for a pump in the same turn.
 pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     if count == 0u64 { return }
@@ -758,7 +771,7 @@ pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
 
 /// Retires the old page owner, cancels its requests and tells the routed pages they were left.
 pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let old_owner = s.nav.owner
     let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
@@ -786,14 +799,14 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn notify_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.pages_entered { return }
     s.pages_entered = true
     send_entered(mut s, mut cmds)
 }
 
 priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     s.diagnostics.add(.Info, "page: ${route_text(s.nav.current)}")
     let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
     let route = s.nav.current.clone()
@@ -808,7 +821,7 @@ priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
@@ -1465,6 +1478,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     }
 
     timing.finish()
+    if live {
+        let stats = music.Catalog.stats()
+        if stats.requests > 0u64 || stats.cache_hits > 0u64 {
+            state.diagnostics.add(.Info, "Spotify requests: ${stats.requests}, cache hits: ${stats.cache_hits}")
+        }
+    }
     state.diagnostics.finish()
     flush_diagnostics(mut state.diagnostics, live)
     if state.placement.visible && observe_window(runner) is .Some(geometry) {

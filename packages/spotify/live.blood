@@ -346,6 +346,7 @@ pub service Core {
     fn known_releases() -> Vec<music.SongRelease>;
     fn remember_releases(releases: Vec<music.SongRelease>);
     fn restore_gate(until_wall_ms: u64);
+    fn stats() -> music.CatalogStats;
     fn catalog_cancel(owner: music.OwnerId);
     fn catalog_cancel_request(id: music.RequestId);
     fn catalog_poll(max: u64) -> Vec<music.CatalogEvent>;
@@ -566,6 +567,12 @@ pub layer Core.Live: Core needs { music.Http, music.Secrets, music.Hashing, musi
         restore_request_gate(runtime.state, until_wall_ms, true)
     }
 
+    fn stats() -> music.CatalogStats {
+        std.sync.Shared.with_mutex<CoreState, music.CatalogStats>(runtime.state, |mut st: CoreState| -> music.CatalogStats {
+            music.CatalogStats { requests: st.requests, cache_hits: st.cache_hits }
+        })
+    }
+
     fn catalog_poll(max: u64) -> Vec<music.CatalogEvent> {
         pump_host_ops(runtime)
         drain_catalog(runtime, max)
@@ -613,6 +620,7 @@ pub layer Catalog.Live: music.Catalog needs { Core } {
     fn known_releases() -> Vec<music.SongRelease> { Core.known_releases() }
     fn remember_releases(releases: Vec<music.SongRelease>) { Core.remember_releases(releases) }
     fn restore_gate(until_wall_ms: u64) { Core.restore_gate(until_wall_ms) }
+    fn stats() -> music.CatalogStats { Core.stats() }
     fn cancel(owner: music.OwnerId) { Core.catalog_cancel(owner) }
     fn cancel_request(id: music.RequestId) { Core.catalog_cancel_request(id) }
     fn poll(max: u64) -> Vec<music.CatalogEvent> { Core.catalog_poll(max) }

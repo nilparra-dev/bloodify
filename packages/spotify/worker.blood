@@ -195,6 +195,7 @@ priv enum HttpCall {
 }
 
 priv fn host_http(mut ctx: WorkerCtx, ticket: u64, request: music.HttpRequest) -> HttpCall needs { std.sys.Clock, music.Wake } {
+    std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.requests += 1u64 })
     let ch = std.sync.Channel.new<HostReply>(1u64)
     let sink = ch.sink()
     if !send_host_op(mut ctx, HostOp.HttpSend { request: request.clone(), reply: sink }) {
