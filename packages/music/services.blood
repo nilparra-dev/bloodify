@@ -379,6 +379,9 @@ pub service Catalog {
     fn known_releases() -> Vec<SongRelease>;
     /// Hands back releases found in an earlier run, so they are not searched again.
     fn remember_releases(releases: Vec<SongRelease>);
+    /// Closes the request gate until `until_wall_ms` on the wall clock, restoring a saved 429
+    /// wait across restarts. A time in the past does nothing.
+    fn restore_gate(until_wall_ms: u64);
     /// Cancels every pending request of `owner`; their answers are dropped.
     fn cancel(owner: OwnerId);
     /// Cancels one pending request; its answer is dropped.

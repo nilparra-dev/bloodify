@@ -322,12 +322,26 @@ test "catalog parsing tolerates missing fields, nulls, local tracks and page cap
 }
 
 test "HTTP status mapping covers 401, 403, 404, 429, 5xx and transport failures" {
-    assert status_problem(401u16, [], 0u64) is .SessionExpired
-    assert status_problem(403u16, [], 0u64) is .NotAllowed { .. }
-    assert status_problem(404u16, [], 0u64) is .NotFound { .. }
+    let empty: [u8] = []
+    assert status_problem(401u16, [], 0u64, empty) is .SessionExpired
+    assert status_problem(403u16, [], 0u64, empty) is .NotAllowed { .. }
+    assert status_problem(404u16, [], 0u64, empty) is .NotFound { .. }
     let retry_seconds: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "3" }]
-    match status_problem(429u16, retry_seconds, 0u64) {
+    match status_problem(429u16, retry_seconds, 0u64, empty) {
         .RateLimited { retry_after_ms } => assert retry_after_ms == 3000u64
+        _ => assert false
+    }
+    let quota_body = bytes_of_str("{\"error\":{\"status\":429,\"message\":\"Too many requests\",\"reason\":\"QUOTA_EXCEEDED\"}}")
+    assert quota_exceeded(quota_body.view_of())
+    assert !quota_exceeded(bytes_of_str("{\"error\":{\"status\":429,\"message\":\"Too many requests\"}}").view_of())
+    assert !quota_exceeded(bytes_of_str("not json").view_of())
+    let quota_headers: Vec<music.HttpHeader> = [music.HttpHeader { name: "Retry-After", value: "3600" }]
+    match status_problem(429u16, quota_headers, 0u64, quota_body.view_of()) {
+        .QuotaExhausted { retry_after_ms } => assert retry_after_ms == 3_600_000u64
+        _ => assert false
+    }
+    match status_problem(429u16, [], 0u64, quota_body.view_of()) {
+        .QuotaExhausted { retry_after_ms } => assert retry_after_ms == 0u64
         _ => assert false
     }
     let retry_lower: Vec<music.HttpHeader> = [music.HttpHeader { name: "retry-after", value: "250" }]
@@ -347,17 +361,21 @@ test "HTTP status mapping covers 401, 403, 404, 429, 5xx and transport failures"
         .None => assert false
     }
     assert parse_http_date("not a date") is .None
-    match status_problem(500u16, [], 0u64) {
+    match status_problem(500u16, [], 0u64, empty) {
         .Unexpected { detail } => assert detail.contains("HTTP 500")
         _ => assert false
     }
-    match status_problem(400u16, [], 0u64) {
+    match status_problem(400u16, [], 0u64, empty) {
         .Unexpected { .. } => ()
         _ => assert false
     }
     assert transport_problem(music.Problem.Offline { detail: "dns" }) is .Offline { .. }
     match transport_problem(music.Problem.RateLimited { retry_after_ms: 42u64 }) {
         .RateLimited { retry_after_ms } => assert retry_after_ms == 42u64
+        _ => assert false
+    }
+    match transport_problem(music.Problem.QuotaExhausted { retry_after_ms: 42u64 }) {
+        .QuotaExhausted { retry_after_ms } => assert retry_after_ms == 42u64
         _ => assert false
     }
     assert transport_problem(music.Problem.SessionExpired) is .SessionExpired
@@ -428,9 +446,19 @@ test "duplicate pending requests join, cancel drops waiters and queued answers, 
     })
     assert dropped.0 == 0u64 && dropped.1 == 0u64 && dropped.2 == 0u64
     provide { std.sys.Clock.Fixed } {
-        set_gate(state, 7000u64)
+        set_gate(state, 7000u64, true)
         let until = std.sync.Shared.with_mutex<CoreState, u64>(state, |mut st: CoreState| -> u64 { st.gate_until_ms })
         assert until == 7000u64
+        assert std.sync.Shared.with_mutex<CoreState, bool>(state, |mut st: CoreState| -> bool { st.gate_quota })
+        match gate_problem(state) {
+            .Some(.QuotaExhausted { retry_after_ms }) => assert retry_after_ms == 7000u64
+            _ => assert false
+        }
+        restore_request_gate(state, 9000u64, true)
+        match gate_problem(state) {
+            .Some(.QuotaExhausted { retry_after_ms }) => assert retry_after_ms == 9000u64
+            _ => assert false
+        }
     }
     std.sync.Shared.release_mutex(move state)
 
@@ -517,6 +545,52 @@ test "live layer joins duplicate pages and loads and clears the stored session" 
             let again = test_spin_account(1u64)
             assert again.len() == 1u64
             assert again[0].outcome is .Ok(music.Session.NeedsClientId)
+        }
+        std.sync.Shared.release_mutex(move handle)
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "a quota 429 closes the gate and later reads fail at once without another request" {
+    provide { std.sys.Threads.Live, std.sys.Net.Live, std.sys.Clock.Fixed, music.memory.Hashing.Memory, music.memory.Secrets.Memory, music.memory.Desktop.Memory } {
+        let state = std.sync.Shared.new_mutex<TestHttpState>(TestHttpState {
+            replies: std.VecDeque.new<TestReply>()
+            requests: []
+        })
+        let handle = state.share()
+        provide { spotify.Live, music.Wake.None, TestHttp(handle) } {
+            let saved = StoredTokens { access_token: "access-1", refresh_token: "refresh-1", expires_at_ms: 900_000u64, account_id: "acct", display_name: "Listener", scopes: OAUTH_SCOPES.clone() }
+            assert music.Secrets.save(music.product.SPOTIFY_CREDENTIAL_TARGET.clone(), encode_stored_tokens(saved)) is .Ok(())
+            let quota_reply = TestReply {
+                status: 429u16
+                body: "{\"error\":{\"status\":429,\"message\":\"Too many requests\",\"reason\":\"QUOTA_EXCEEDED\"}}"
+                headers: [music.HttpHeader { name: "Retry-After", value: "3600" }]
+                problem: .None
+            }
+            script(state, quota_reply)
+            let owner = music.new_owner()
+            let cursor = music.PageCursor { offset: 0u64, limit: 50u64 }
+            let _ = music.Catalog.playlists(owner, cursor)
+            let first = test_spin_catalog(1u64)
+            assert first.len() == 1u64
+            match first[0] {
+                .Playlists { outcome, .. } => match outcome {
+                    .Err(.QuotaExhausted { retry_after_ms }) => assert retry_after_ms == 3_600_000u64
+                    _ => assert false
+                }
+                _ => assert false
+            }
+            let _ = music.Catalog.album(owner, music.Uri.trusted(.Album, "later"))
+            let second = test_spin_catalog(1u64)
+            assert second.len() == 1u64
+            match second[0] {
+                .Album { outcome, .. } => match outcome {
+                    .Err(.QuotaExhausted { retry_after_ms }) => assert retry_after_ms == 3_600_000u64
+                    _ => assert false
+                }
+                _ => assert false
+            }
+            assert request_count(state) == 1u64
         }
         std.sync.Shared.release_mutex(move handle)
         std.sync.Shared.release_mutex(move state)

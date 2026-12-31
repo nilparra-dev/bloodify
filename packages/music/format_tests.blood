@@ -25,6 +25,7 @@ test "formatting, client ID checks, problem mapping and page windows hold at the
     assert music.Problem.from_http(500u16, "boom", 0u64) is .Unexpected { detail } && detail == "HTTP 500: boom"
     assert music.Problem.Offline { detail: "" }.is_transient()
     assert music.Problem.RateLimited { retry_after_ms: 10u64 }.is_transient()
+    assert !music.Problem.QuotaExhausted { retry_after_ms: 10u64 }.is_transient()
     assert !music.Problem.NotFound { detail: "" }.is_transient()
     assert music.Problem.SessionExpired.needs_sign_in()
     assert !music.Problem.NotAllowed { detail: "" }.needs_sign_in()

@@ -1178,6 +1178,7 @@ priv fn account_problem_text(problem: music.Problem, path: AccountPath) -> str {
         }
         .Offline { .. } => desktop.text.setup_account_error_offline()
         .RateLimited { .. } => desktop.text.setup_account_error_rate_limited()
+        .QuotaExhausted { .. } => desktop.text.setup_account_error_rate_limited()
         .SessionExpired => desktop.text.setup_account_expired()
         .NotFound { .. } => if path is .SharedClientId {
             desktop.text.setup_account_error_bad_client_shared()
@@ -1339,7 +1340,7 @@ priv fn draw_start_failed(state: State, problem: music.Problem, pal: design.Pale
 priv fn draw_problem_detail(problem: music.Problem, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let detail = match problem {
         .Offline { detail } | .NotAllowed { detail } | .NotFound { detail } | .Unexpected { detail } => detail.clone()
-        .RateLimited { .. } | .SessionExpired => ""
+        .RateLimited { .. } | .QuotaExhausted { .. } | .SessionExpired => ""
     }
     if detail.len() > 0u64 {
         draw_small(mut v, "detail", desktop.text.setup_player_failed_detail(detail), pal)

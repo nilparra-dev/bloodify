@@ -324,6 +324,7 @@ priv fn artwork_problem_from_http(p: music.Problem) -> music.Problem {
         .Offline { detail } => .Offline { detail: detail.clone() }
         .NotFound { detail } => .NotFound { detail: detail.clone() }
         .RateLimited { .. } => .Unexpected { detail: "artwork request was rate limited" }
+        .QuotaExhausted { .. } => .Unexpected { detail: "artwork request was rate limited" }
         .NotAllowed { .. } => .Unexpected { detail: "artwork request was refused" }
         .SessionExpired => .Unexpected { detail: "artwork request failed" }
         .Unexpected { .. } => .Unexpected { detail: "artwork request failed" }

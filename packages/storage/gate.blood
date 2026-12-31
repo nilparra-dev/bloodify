@@ -1,0 +1,35 @@
+/// Wall-clock deadline of Spotify's request gate. Live mode keeps it on disk so restarting the
+/// app during an hours-long quota wait does not send requests again before the deadline.
+namespace storage
+
+/// Path of the saved rate-gate deadline inside the app data folder.
+pub fn rate_gate_path() -> str needs { std.sys.Env } {
+    std.path.join(app_data_dir(), music.product.RATE_GATE_FILE)
+}
+
+/// Wall-clock milliseconds until the gate opens, or 0 when there is no readable deadline.
+pub fn load_rate_gate() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let path = rate_gate_path()
+    match read_bounded(path, 64u64) {
+        .Data(bytes) => {
+            let raw = std.bytes.Bytes.into_str_lossy(move bytes)
+            std.num.parse_u64(raw.trim()) ?? 0u64
+        }
+        _ => 0u64
+    }
+}
+
+/// Writes the gate deadline atomically. A filesystem failure is ignored: the in-memory gate still
+/// holds for this run, and the next run simply asks Spotify again.
+pub fn save_rate_gate(until_wall_ms: u64) -> () needs { std.sys.Env, std.sys.Fs } {
+    let path = rate_gate_path()
+    let text = "${until_wall_ms}\n"
+    let bytes = std.bytes.of_str(text)
+    let _ = write_atomic(path, bytes.view_of())
+}
+
+/// Removes a saved gate after it expired or a request got past it.
+pub fn clear_rate_gate() -> () needs { std.sys.Env, std.sys.Fs } {
+    let path = rate_gate_path()
+    let _ = remove_if_present(path)
+}

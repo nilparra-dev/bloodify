@@ -19,6 +19,7 @@
 
 - Closing Bloodify while it is minimized no longer makes it forget where the window was.
 - Opening Bloodify from the Start menu or the Explorer no longer shows a black console window beside it, and the app window appears sooner.
+- When Spotify's Personal app quota is used up, Bloodify now says when requests will work again instead of leaving pages loading. The wait survives a restart, the log names the quota separately from a short rate limit, and pages fail at once instead of waiting hours.
 
 ## [0.1.0] - 2026-12-30
 

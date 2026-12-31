@@ -74,6 +74,7 @@ pub fn problem_text(p: music.Problem) -> str {
     match p {
         .Offline { detail } => "offline (${detail})"
         .RateLimited { retry_after_ms } => "rate limited, retry in ${retry_after_ms} ms"
+        .QuotaExhausted { retry_after_ms } => "quota exhausted, retry in ${retry_after_ms} ms"
         .NotAllowed { detail } => "not allowed (${detail})"
         .SessionExpired => "session expired"
         .NotFound { detail } => "not found (${detail})"

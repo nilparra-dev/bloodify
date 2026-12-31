@@ -166,7 +166,10 @@ pub struct CoreState {
     pub tokens_loaded: bool
     pub pending: Vec<Pending>
     pub active_sign_in: Option<u64>
+    /// Wall-clock milliseconds when the request gate opens, or 0 when it is open.
     pub gate_until_ms: u64
+    /// True when the open gate waits for the Personal app quota rather than a short rate limit.
+    pub gate_quota: bool
     pub shutdown: bool
     /// A worker is refreshing the tokens; the others wait for its result.
     pub refreshing: bool
@@ -200,6 +203,7 @@ pub fn new_core_state() -> CoreState {
         pending: []
         active_sign_in: .None
         gate_until_ms: 0u64
+        gate_quota: false
         shutdown: false
         refreshing: false
         following_cache: []

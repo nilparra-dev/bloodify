@@ -128,6 +128,7 @@ begin
   DeleteFile(Data + '\soloist.zip');
   DeleteFile(Data + '\soloist.key.saved');
   DeleteFile(Data + '\library.cache');
+  DeleteFile(Data + '\rate-gate');
   DeleteFile(Data + '\bloodify.log');
   DelTree(Data + '\soloist', True, True, True);
   DelTree(Data + '\soloist-cache', True, True, True);

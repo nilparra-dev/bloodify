@@ -608,6 +608,21 @@ test "clear account removes library and artwork but keeps settings and log" {
     }
 }
 
+test "rate gate round trips until cleared and survives account cleanup" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("gate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        assert storage.load_rate_gate() == 0u64
+        storage.save_rate_gate(1_700_000_000_000u64)
+        assert storage.load_rate_gate() == 1_700_000_000_000u64
+        assert storage.clear_account() is .Ok(())
+        assert storage.load_rate_gate() == 1_700_000_000_000u64
+        storage.clear_rate_gate()
+        assert storage.load_rate_gate() == 0u64
+    }
+}
+
 test "log file stays under its limit, keeps the newest lines and redacts secrets" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("log")?

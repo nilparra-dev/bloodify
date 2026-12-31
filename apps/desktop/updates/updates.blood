@@ -97,6 +97,7 @@ priv fn problem_detail(problem: music.Problem) -> str {
     match problem {
         .Offline { .. } => "network is unavailable"
         .RateLimited { .. } => "GitHub rate limit reached"
+        .QuotaExhausted { .. } => "request quota reached"
         .NotFound { .. } => "not found"
         .NotAllowed { .. } => "not allowed"
         .SessionExpired => "request expired"

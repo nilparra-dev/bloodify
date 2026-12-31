@@ -92,22 +92,56 @@ pub fn retry_after_ms(headers: Vec<music.HttpHeader>, now_wall_ms: u64) -> u64 {
     }
 }
 
-/// Maps a non-2xx API status to a `music.Problem`. 401, 403, 404 and 429 come from
-/// `Problem.from_http`; 5xx becomes `Unexpected` with the status only.
-pub fn status_problem(status: u16, headers: Vec<music.HttpHeader>, now_wall_ms: u64) -> music.Problem {
+/// True when Spotify rejected a 429 with `"reason": "QUOTA_EXCEEDED"` in the JSON body.
+/// Missing, null or damaged bodies answer false, which treats the 429 as a short rate limit.
+pub fn quota_exceeded(body: [u8]) -> bool {
+    let c = std.json.Cursor.new(body)
+    let root: Option<std.json.Cursor> = try {
+        let raw: [u8] = c.raw()?
+        let _ = raw
+        .Some(c)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    let .Some(root) = root else { return false }
+    let .Some(error) = j_key(root, "error") else { return false }
+    j_str(error, "reason") == "QUOTA_EXCEEDED"
+}
+
+/// Maps a non-2xx API status to a `music.Problem`. A 429 whose body carries
+/// `"reason": "QUOTA_EXCEEDED"` is a `QuotaExhausted`; any other 429 is a `RateLimited`.
+pub fn status_problem(status: u16, headers: Vec<music.HttpHeader>, now_wall_ms: u64, body: [u8]) -> music.Problem {
     let retry = retry_after_ms(headers, now_wall_ms)
+    if status == 429u16 && quota_exceeded(body) {
+        return music.Problem.QuotaExhausted { retry_after_ms: retry }
+    }
     music.Problem.from_http(status, "request failed", retry)
 }
 
-/// Transport failures, TLS failures and timeouts become `Offline`; 429 stays `RateLimited` so
-/// background work pauses; a rejected session stays `SessionExpired`.
+/// Transport failures, TLS failures and timeouts become `Offline`; 429 stays `RateLimited` or
+/// `QuotaExhausted` so background work pauses; a rejected session stays `SessionExpired`.
 pub fn transport_problem(p: music.Problem) -> music.Problem {
     match p {
         .RateLimited { .. } => p
+        .QuotaExhausted { .. } => p
         .Offline { .. } => p
         .SessionExpired => p
         _ => .Offline { detail: "network request failed" }
     }
+}
+
+/// Milliseconds a 429 asks the caller to wait, for a short rate limit or an exhausted quota.
+pub fn problem_wait_ms(p: music.Problem) -> Option<u64> {
+    match p {
+        .RateLimited { retry_after_ms } => .Some(retry_after_ms)
+        .QuotaExhausted { retry_after_ms } => .Some(retry_after_ms)
+        _ => .None
+    }
+}
+
+/// True when a failure is an exhausted Personal app quota rather than a short rate limit.
+pub fn problem_is_quota(p: music.Problem) -> bool {
+    p is .QuotaExhausted { .. }
 }
 
 /// True when a JSON error body carries `"error":"invalid_grant"`.
