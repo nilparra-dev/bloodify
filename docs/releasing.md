@@ -2,21 +2,19 @@
 
 A release is a GitHub Release with three files: the installer, `update.json` and its signature. Installed copies read them to update themselves.
 
-The release workflow has not been used yet, so try the first release on a clean PC before publishing it.
-
 ## Publish a version
 
 1. Merge the work and check that `scripts\check.cmd` passes on `main`.
 2. In `CHANGELOG.md`, turn `Unreleased` into the version and its date: `## [0.1.1] - 2027-01-15`. The app shows that section as "What's new", so write it for users and keep it under 4000 bytes.
 3. Change `VERSION` in `packages/music/product.blood` and `version` in `apps/desktop/package.blood` to the same number. Commit it as `release: <version>`.
-4. Tag that commit `v<version>` and push the tag. The Release workflow checks, builds and signs everything, and creates a draft.
+4. Merge it and run the **Release** workflow on `main`, from the Actions tab or with `gh workflow run release.yml`. It checks, builds and signs everything, and creates a draft. Don't push a tag: publishing creates `v<version>` on the same commit.
 5. Download the draft's installer and try it on a clean PC: setup, a song, tray, media keys, reinstall and uninstall.
 6. Upload the installer to [VirusTotal](https://www.virustotal.com). If Microsoft Defender flags it, [send it to Microsoft](https://www.microsoft.com/wdsi/filesubmission) as a false positive before publishing.
 7. Read the draft's notes, which come from the changelog, and publish it as a normal release. Keep the part that explains how to check the download.
 
 Use `0.1.1` for fixes and `0.2.0` for new features.
 
-Installed copies ignore drafts and prereleases, so use those for tests. Never move a published tag or replace a published file. If a release is wrong, publish the next patch.
+Installed copies ignore drafts and prereleases, so use those for tests. If a draft is wrong, fix it on `main`, delete the draft and run the workflow again. A published release can't be changed, so if one is wrong, publish the next patch.
 
 ## Secrets
 
