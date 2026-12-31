@@ -61,6 +61,7 @@ Package {
             "wh_desktop_clear_media",
             "wh_desktop_monitor_work_areas",
             "wh_desktop_window_geometry",
+            "wh_desktop_place_on_open",
             "wh_desktop_place_window",
             "wh_desktop_set_titlebar_controls",
             "wh_desktop_input_state",

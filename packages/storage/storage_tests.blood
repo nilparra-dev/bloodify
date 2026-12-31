@@ -165,6 +165,8 @@ test "settings round trip, sanitize on write and recover a damaged file with def
             assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.language is .Spanish && p.client_id == "client-123"
         }
 
+        assert storage.saved_preferences() is .Some(p) && p.volume == 100u8 && p.language is .Spanish
+
         // A damaged file is moved to settings.json.bad and defaults replace it.
         std.sys.Fs.write_atomic(file, std.bytes.of_str("{ damaged"))?
         let _ = music.Settings.load(owner)

@@ -264,7 +264,7 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
     let theme = if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let spec = ui.app.WindowSpec {
         kind: ui.app.WindowKind.Standard {
-            initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }
+            initial_size: ui.Size { w: s.placement.open_w, h: s.placement.open_h }
             min: .Some(ui.Size { w: design.WINDOW_MIN_W, h: design.WINDOW_MIN_H })
             close: ui.app.ClosePolicy.Ask
             visible: s.placement.visible
@@ -1227,11 +1227,28 @@ pub fn launch(live: bool) -> u8
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
 ///
+/// Reads the preferences before the window opens, so its first frame already has the user's place,
+/// size, theme and language instead of changing to them in sight.
+priv fn open_as_saved(mut state: App) needs { std.sys.Fs, std.sys.Env, windows_host.NativeSys } {
+    let .Some(prefs) = storage.saved_preferences() else { return }
+    state.preferences = prefs
+    state.sync_language()
+    if place_window(state.preferences, monitor_areas(windows_host.monitor_work_areas())) is .Some(placement) {
+        state.placement.open_w = placement.w.to_f32()
+        state.placement.open_h = placement.h.to_f32()
+        state.window_w = state.placement.open_w
+        state.window_h = state.placement.open_h
+        state.sidebar.resize(state.window_h)
+        windows_host.place_on_open(placement.pixels)
+    }
+}
+
 /// Live startup order, arranged so the cached library can reach the first frame with as little
 /// work ahead of it as possible:
 /// 1. Claim the single-instance lock and open the runner.
 /// 2. Register the bundled fonts before the first frame.
-/// 3. Build the state and submit only the two requests the first frame uses (preferences and
+/// 3. Build the state, read the preferences for the place, size, theme and language of the window, and
+///    submit only the two requests the first frame uses (preferences and
 ///    the cached library); the player snapshot queries start after the first frame.
 /// 4. Run the first turn, which declares and opens the window, draws and presents the first frame.
 /// 5. After that frame: print its timing, start the live player queries, mark the install healthy,
@@ -1263,6 +1280,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     let state_started = std.perf.now_ns()
     music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
     let state = if live { App.new_live() } else { App.new() }
+    if live { open_as_saved(mut state) }
     state.diagnostics.debug = options.debug
     state.diagnostics.start(live, if live { storage.Logger.app().last_line() } else { .None })
     flush_diagnostics(mut state.diagnostics, live)

@@ -240,6 +240,15 @@ priv fn settings_load_at(path: str, bad_path: str) -> Result<music.Preferences, 
     }
 }
 
+/// The saved preferences, read at once, for what has to be right before the window opens. `.None`
+/// when there are none or they cannot be read, which [[music.Settings]] deals with later.
+pub fn saved_preferences() -> Option<music.Preferences> needs { std.sys.Fs, std.sys.Env } {
+    match settings_read(settings_path()) {
+        .Valid(p) => .Some(p)
+        _ => .None
+    }
+}
+
 /// Sanitizes and atomically writes preferences.
 priv fn settings_save_at(path: str, prefs: music.Preferences) -> Result<(), music.Problem> needs { std.sys.Fs } {
     let sanitized = music.Preferences.sanitized(prefs)

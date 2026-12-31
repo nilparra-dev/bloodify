@@ -148,6 +148,9 @@ pub struct TraySync {
 pub struct WindowSync {
     pub visible: bool = true
     pub scale: f32 = 1.0
+    /// Size the window opens with, in points. It never changes afterwards.
+    pub open_w: f32 = WINDOW_W
+    pub open_h: f32 = WINDOW_H
     pub startup_applied: bool = false
     pub startup_entry_synced: bool = false
     pub placement_pending: bool = false
