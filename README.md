@@ -57,13 +57,6 @@ scripts\dev.cmd      # builds, runs and saves the output in build\dev.log
 - [docs/architecture.md](docs/architecture.md): how the parts fit together.
 - [docs/releasing.md](docs/releasing.md): how to publish a version.
 
-## Code signing policy
-
-Bloodify has applied for free code signing by [SignPath.io](https://about.signpath.io/), with a certificate from [SignPath Foundation](https://signpath.org/). Until it is approved, builds are not signed.
-
-- Committers, reviewers and approvers: [Nil Parra](https://github.com/nilparra-dev).
-- Only installers built from this repository by GitHub Actions are sent for signing, and each one is approved by hand.
-
 ## Licence
 
 [MIT](LICENSE). Fonts and adapted code keep their own licences, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

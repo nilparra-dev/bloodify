@@ -12,6 +12,7 @@ The result is `build\installer\Bloodify-<version>-setup.exe`. The script builds 
 
 ## What it does
 
+- Shows the folder and what it will do, and waits for **Install**. Silent installs, such as updates, skip that page.
 - Installs in `%LOCALAPPDATA%\Programs\Bloodify` and adds Start menu entries. The updater expects that folder, so change `installed_exe_path()` in `apps/desktop/updates/apply.blood` if you move it.
 - Closes Bloodify first if it is open, which stops the music.
 - Never touches `%LOCALAPPDATA%\Bloodify`, so settings and sign-in survive a reinstall.
