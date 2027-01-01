@@ -1,0 +1,7 @@
+
+# Ours, added by build.ps1 to the ones blood-web writes.
+/film/*
+  Cache-Control: public, max-age=604800
+
+https://bloodify-site.:account.workers.dev/*
+  X-Robots-Tag: noindex, nofollow

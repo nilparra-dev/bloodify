@@ -1,0 +1,13 @@
+// The website on Cloudflare Workers, as plain files: no code of ours runs there. Published by
+// .github/workflows/site.yml.
+{
+  "name": "bloodify-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  // The trial address. It goes away when the site moves to its own domain.
+  "workers_dev": true,
+  "preview_urls": false
+}
