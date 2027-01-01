@@ -43,13 +43,17 @@ test "home names playlist cards fully and marks its headings" {
 
         // The playlists start below the first screen, so their covers wait until they are near.
         let top = match scene.rect_of(desktop.home.playlists_id()) { .Some(at) => at.y, .None => -1.0 }
-        assert top > 0.0 && app.home.covers_asked == 0u64 && app.home.playlists[0].request is .None
-        assert desktop.home.covers_due(app.home, 720.0 * 2.0, 1120.0, 720.0) == 0u64
-        let due = desktop.home.covers_due(app.home, 360.0, 1120.0, 720.0)
-        assert due > 0u64 && due < app.home.playlists.len() && due % 4u64 == 0u64
-        assert desktop.home.covers_due(app.home, top - 100_000.0, 1120.0, 720.0) == app.home.playlists.len()
-        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.LoadCovers(due)))
-        assert app.home.covers_asked == due && app.home.playlists[0].request is .Some(_) && app.home.playlists[due].request is .None
+        assert top > 0.0 && scene.rect_of(desktop.home.artists_id()) is .Some(_) && app.home.playlists[0].request is .None
+        assert desktop.home.covers_near(app.home, .Some(1440.0), .Some(1440.0), 1120.0, 720.0) == desktop.home.CoverRange {}
+        let first = desktop.home.covers_near(app.home, .Some(0.0), .Some(360.0), 1120.0, 720.0)
+        assert first.artists == 4u64 && first.from == 0u64 && first.to > 0u64 && first.to < app.home.playlists.len()
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.CoversNear(first)))
+        assert app.home.playlists[0].request is .Some(_) && app.home.playlists[first.to].request is .None
+        // Far down, the first covers are let go and the last ones are asked for.
+        let last = desktop.home.covers_near(app.home, .Some(-3000.0), .Some(-2400.0), 1120.0, 720.0)
+        assert last.artists == 0u64 && last.from > 0u64 && last.to == app.home.playlists.len()
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.CoversNear(last)))
+        assert app.home.playlists[0].request is .None && app.home.playlists[0].image is .None && app.home.playlists[last.from].request is .Some(_)
     }
 }
 

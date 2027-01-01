@@ -12,7 +12,7 @@ pub const MAX_UPLOADED_IMAGES: u64 = 128
 
 /// Most pixels, in bytes, the uploaded images hold before old ones are released. The window keeps
 /// a second copy of each in memory.
-pub const MAX_UPLOADED_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+pub const MAX_UPLOADED_BYTES: u64 = 8u64 * 1024u64 * 1024u64
 
 /// Identifies one uploaded image: the artwork URL and the pixel size it was decoded at.
 @derive(Eq, Show)
