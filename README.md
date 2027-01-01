@@ -1,10 +1,20 @@
-<img src="assets/app-icon.png" alt="Bloodify logo" width="128">
+<img src="assets/logo/banner.png" alt="Bloodify, with blood running down the B">
 
 # Bloodify
 
 Bloodify is a native Windows player for Spotify Premium, written in [Blood](https://github.com/anomalyco/blood). It has your playlists, albums, liked songs and artists, with search, a queue, media keys and a command palette on `Ctrl+K`.
 
 Bloodify is not made or endorsed by Spotify or by the makers of Blood.
+
+<img src="assets/screenshot.png" alt="Bloodify's Home in the dark theme, with its demo library">
+
+| Open, without music | Bloodify 0.1.0 | Spotify 1.3.14 |
+|---|---|---|
+| Window has content | 55 ms | 1,676 ms |
+| RAM | 65 MB | 783 MB |
+| Installed size, with Soloist | 34 MB | 460 MB |
+
+[Benchmarks](docs/benchmarks.md) has the method, the numbers with music and two other clients, including where Bloodify does not win.
 
 ## What you need
 
