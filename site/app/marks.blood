@@ -11,15 +11,6 @@ pub fn stamp_link<M>(href: str, text: str, mut v: web.View<M>) {
     v.a(href) { v => v.class("stamp"); v.text(text) }
 }
 
-/// One line above a demo: what it is, then what to do with it.
-pub fn try_line<M>(what: str, act: str, mut v: web.View<M>) {
-    v.p { v =>
-        v.class("try")
-        v.text("$what ")
-        v.span { v => v.class("try-act"); v.text(act) }
-    }
-}
-
 pub fn draw_tab<M>(spot: TabSpot, ix: u32, active: u32, id: str, label: str, move msg: M, mut v: web.View<M>) {
     let _ = v.open("button")
     v.type_attr("button")

@@ -20,45 +20,35 @@ priv struct Row {
 priv struct Measure {
     label: str
     rows: Vec<Row>
-    note: str
 }
 
-/// Measured with scripts/compare.ps1 and scripts/measure.ps1 for pull requests 7, 11 and 13.
+/// The numbers of docs/benchmarks.md, for 0.1.1.
 priv fn measure(ix: u32) -> Measure {
     match ix {
         0u32 => Measure {
             label: "memory"
             rows: [
-                Row { name: "Bloodify", amount: 9.3, value: "9.3 MB", gap: "" },
-                Row { name: "psst", amount: 38.4, value: "38.4 MB", gap: "4× more" },
-                Row { name: "Spotify", amount: 704.0, value: "704 MB", gap: "75× more" },
+                Row { name: "Bloodify", amount: 52.0, value: "52 MB", gap: "" },
+                Row { name: "spotifast", amount: 86.0, value: "86 MB", gap: "1.7× more" },
+                Row { name: "psst", amount: 193.0, value: "193 MB", gap: "3.7× more" },
+                Row { name: "Spotify", amount: 783.0, value: "783 MB", gap: "15× more" },
             ]
-            note: "memory in use at rest. Bloodify hands unused pages back to Windows ten seconds after it opens, and psst was made to do the same. Spotify is measured as it runs. psst was signed out."
         }
         1u32 => Measure {
             label: "reserved"
             rows: [
-                Row { name: "Bloodify", amount: 115.8, value: "115.8 MB", gap: "" },
-                Row { name: "psst", amount: 61.9, value: "61.9 MB", gap: "2× less" },
-                Row { name: "Spotify", amount: 852.0, value: "852 MB", gap: "7× more" },
+                Row { name: "Bloodify", amount: 96.0, value: "96 MB", gap: "" },
+                Row { name: "spotifast", amount: 114.0, value: "114 MB", gap: "1.2× more" },
+                Row { name: "psst", amount: 222.0, value: "222 MB", gap: "2.3× more" },
+                Row { name: "Spotify", amount: 931.0, value: "931 MB", gap: "9.7× more" },
             ]
-            note: "memory each app has asked Windows for, in use or not. psst asks for less than Bloodify."
-        }
-        2u32 => Measure {
-            label: "processor"
-            rows: [
-                Row { name: "Bloodify", amount: 0.5, value: "0.5%", gap: "" },
-                Row { name: "Spotify", amount: 11.9, value: "11.9%", gap: "24× more" },
-            ]
-            note: "share of one core while a song plays. scrolling is the exception: Bloodify draws its window with the processor, and a list that moves in a large window takes up to two thirds of a core."
         }
         _ => Measure {
-            label: "start"
+            label: "processor"
             rows: [
-                Row { name: "Bloodify", amount: 60.0, value: "60 ms", gap: "" },
-                Row { name: "psst", amount: 63.0, value: "63 ms", gap: "" },
+                Row { name: "Bloodify", amount: 1.1, value: "1.1%", gap: "" },
+                Row { name: "Spotify", amount: 7.5, value: "7.5%", gap: "7× more" },
             ]
-            note: "from launch until the window has something in it, median of five. psst was signed out, so it opened an almost empty page. Spotify was not timed."
         }
     }
 }
@@ -86,7 +76,7 @@ pub enum ChartMsg {
 
 pub fn chart_new(_init: str) -> ChartState {
     let bars: Vec<MotSpring> = []
-    for _ in 0..3u64 { bars.push(MotSpring.new(0.0, 0.55, 0.1)) }
+    for _ in 0..4u64 { bars.push(MotSpring.new(0.0, 0.55, 0.1)) }
     ChartState {
         tab: 0u32, spot: TabSpot.new(0u32), bars, w: 0.0, h: 0.0, dpr: 1.0, narrow: false, time: 0.0,
         seen: false, reduced: false, raf_on: false, gpu_ready: false,
@@ -154,7 +144,7 @@ pub fn chart_on(mut s: ChartState, move msg: ChartMsg, ev: web.Event, mut cmds: 
     match msg {
         .Tab(tab) => chart_pick(mut s, tab, mut cmds)
         .TabKey => {
-            let .Some(tab) = tab_after(web.KeyEvent.parse(ev.value).key, s.tab, 4u32) else { return false }
+            let .Some(tab) = tab_after(web.KeyEvent.parse(ev.value).key, s.tab, 3u32) else { return false }
             cmds.prevent_default()
             cmds.focus_sel_no_scroll("#chart-tab-$tab")
             chart_pick(mut s, tab, mut cmds)
@@ -228,7 +218,7 @@ pub fn chart_draw(s: ChartState, mut v: web.View<ChartMsg>) {
             v.aria_label("Measurements")
             s.spot.list_attrs(mut v)
             v.on_keydown(.TabKey)
-            for ix in 0..4u32 {
+            for ix in 0..3u32 {
                 draw_tab(s.spot, ix, s.tab, "chart-tab-$ix", measure(ix).label, ChartMsg.Tab(ix), mut v)
             }
         }
@@ -249,8 +239,6 @@ pub fn chart_draw(s: ChartState, mut v: web.View<ChartMsg>) {
                 }
             }
         }
-        v.p { v => v.class("note"); v.text(shown.note) }
-        v.p { v => v.class("note rig"); v.text("i5-11400H, Windows 10, December 2026. child processes included. Spotify 1.3.14.") }
     }
 }
 

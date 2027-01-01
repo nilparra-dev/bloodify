@@ -5,16 +5,12 @@ namespace page
 pub enum Slot {
     Hero(web.IslandHost<HeroState, HeroMsg>)
     Chart(web.IslandHost<ChartState, ChartMsg>)
-    Drop(web.IslandHost<DropState, DropMsg>)
-    Keys(web.IslandHost<KeysState, KeysMsg>)
     Facts(web.IslandHost<FactsState, FactsMsg>)
 }
 
 priv fn open_slot(entry: str) -> Slot {
     match entry {
         "chart" => Slot.Chart(web.IslandHost.new<ChartState, ChartMsg>(chart_new("")))
-        "drop" => Slot.Drop(web.IslandHost.new<DropState, DropMsg>(drop_new("")))
-        "keys" => Slot.Keys(web.IslandHost.new<KeysState, KeysMsg>(keys_new("")))
         "facts" => Slot.Facts(web.IslandHost.new<FactsState, FactsMsg>(facts_new("")))
         _ => Slot.Hero(web.IslandHost.new<HeroState, HeroMsg>(hero_new("")))
     }
@@ -58,8 +54,6 @@ priv fn mount_slot(handle: u64, mut out: [u8]) -> u32 {
     with_slot(handle) { move slot => match move slot {
         .Hero(h) => { let n = h.mount_with(hero_init, hero_draw, mut out); (Slot.Hero(move h), n) }
         .Chart(h) => { let n = h.mount_with(chart_init, chart_draw, mut out); (Slot.Chart(move h), n) }
-        .Drop(h) => { let n = h.mount_with(drop_init, drop_draw, mut out); (Slot.Drop(move h), n) }
-        .Keys(h) => { let n = h.mount_with(keys_init, keys_draw, mut out); (Slot.Keys(move h), n) }
         .Facts(h) => { let n = h.mount_with(facts_init, facts_draw, mut out); (Slot.Facts(move h), n) }
     } }
 }
@@ -68,8 +62,6 @@ priv fn resume_slot(handle: u64, mut out: [u8]) -> u32 {
     with_slot(handle) { move slot => match move slot {
         .Hero(h) => { let n = h.resume_with(hero_init, hero_draw, mut out); (Slot.Hero(move h), n) }
         .Chart(h) => { let n = h.resume_with(chart_init, chart_draw, mut out); (Slot.Chart(move h), n) }
-        .Drop(h) => { let n = h.resume_with(drop_init, drop_draw, mut out); (Slot.Drop(move h), n) }
-        .Keys(h) => { let n = h.resume_with(keys_init, keys_draw, mut out); (Slot.Keys(move h), n) }
         .Facts(h) => { let n = h.resume_with(facts_init, facts_draw, mut out); (Slot.Facts(move h), n) }
     } }
 }
@@ -79,8 +71,6 @@ priv fn send_event(handle: u64, binding: u32, payload: [u8], mut out: [u8]) -> u
     with_slot(handle) { move slot => match move slot {
         .Hero(h) => { let n = h.dispatch(binding, value, hero_on, hero_draw, mut out); (Slot.Hero(move h), n) }
         .Chart(h) => { let n = h.dispatch(binding, value, chart_on, chart_draw, mut out); (Slot.Chart(move h), n) }
-        .Drop(h) => { let n = h.dispatch(binding, value, drop_on, drop_draw, mut out); (Slot.Drop(move h), n) }
-        .Keys(h) => { let n = h.dispatch(binding, value, keys_on, keys_draw, mut out); (Slot.Keys(move h), n) }
         .Facts(h) => { let n = h.dispatch(binding, value, facts_on, facts_draw, mut out); (Slot.Facts(move h), n) }
     } }
 }
@@ -90,8 +80,6 @@ priv fn send_notice(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out:
     with_slot(handle) { move slot => match move slot {
         .Hero(h) => { let n = notify(mut h, kind, req_id, data, hero_notify, hero_draw, mut out); (Slot.Hero(move h), n) }
         .Chart(h) => { let n = notify(mut h, kind, req_id, data, chart_notify, chart_draw, mut out); (Slot.Chart(move h), n) }
-        .Drop(h) => { let n = notify(mut h, kind, req_id, data, drop_notify, drop_draw, mut out); (Slot.Drop(move h), n) }
-        .Keys(h) => { let n = notify(mut h, kind, req_id, data, keys_notify, keys_draw, mut out); (Slot.Keys(move h), n) }
         .Facts(h) => { let n = notify(mut h, kind, req_id, data, facts_notify, facts_draw, mut out); (Slot.Facts(move h), n) }
     } }
 }
@@ -100,8 +88,6 @@ priv fn flush_slot(handle: u64, mut out: [u8]) -> u32 {
     with_slot(handle) { move slot => match move slot {
         .Hero(h) => { let n = h.flush(mut out); (Slot.Hero(move h), n) }
         .Chart(h) => { let n = h.flush(mut out); (Slot.Chart(move h), n) }
-        .Drop(h) => { let n = h.flush(mut out); (Slot.Drop(move h), n) }
-        .Keys(h) => { let n = h.flush(mut out); (Slot.Keys(move h), n) }
         .Facts(h) => { let n = h.flush(mut out); (Slot.Facts(move h), n) }
     } }
 }

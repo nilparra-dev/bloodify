@@ -31,7 +31,7 @@ const DOES_NOT: [(str, str); 5] = [
     ("offline", "downloads. every song is streamed."),
     ("people", "friends, shared sessions and recommendations."),
     ("accounts", "free ones. playback needs Spotify Premium."),
-    ("systems", "macOS and Linux."),
+    ("systems", "macOS and Linux, for now."),
 ]
 
 pub fn facts_new(_init: str) -> FactsState { FactsState { tab: 0u32, spot: TabSpot.new(0u32), reduced: false } }

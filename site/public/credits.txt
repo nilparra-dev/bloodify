@@ -1,7 +1,7 @@
 Bloodify is made by Nil Parra and released under the MIT licence.
 https://github.com/nilparra-dev/bloodify
 
-The colours, spacing, stamps, tabs, paper grain, ink water and bars of this page come from
+The colours, spacing, stamps, tabs, paper grain and bars of this page come from
 blood-lang.org, copyright (c) 2026 Anomaly, MIT licence.
 https://github.com/anomalyco/blood/tree/HEAD/site
 
@@ -12,9 +12,6 @@ Fonts, under the SIL Open Font License 1.1:
 OpenMono    /fonts/OpenMono-OFL.txt
 Anton       /fonts/Anton-OFL.txt
 Inter       /fonts/Inter-LICENSE.txt
-
-The song of the first screen, /media/song.mp3, is by Nil Parra. All rights reserved: it is not
-under the MIT licence of the rest.
 
 Sounds of the first screen, from freesound.org, released into the public domain (CC0 1.0):
 Industrial light switch, by V0iDin6              https://freesound.org/s/829850/

@@ -1,11 +1,10 @@
 /// The app's demo library, after packages/music/demo.blood: the same names, numbers and covers. Every
-/// artist, album, song and playlist is invented.
+/// artist, album, song and playlist is invented, except the song the page plays first.
 namespace page
 
 pub const SONGS: u64 = 480
-priv const ALBUMS: u64 = 72
-priv const ARTISTS: u64 = 24
-priv const PLAYLISTS: u64 = 40
+/// The song the page really plays, `public/media/song.mp3`. It takes the place of an invented one.
+pub const FIRST_SONG: u64 = 357
 
 priv const ARTIST_NAMES: [str; 24] = [
     "Núria Vallès", "Kaito Mori", "The Paper Lanterns", "Lúa Marín",
@@ -14,16 +13,6 @@ priv const ARTIST_NAMES: [str; 24] = [
     "Copper Kites", "Mireia Sol", "Glasshouse", "Tònia Ferrer",
     "Neon Monastery", "Wren & Oak", "Laia Fum", "Distant Harbor",
     "Bram Verhoeven", "Iris Calloway", "Èlia Bosch", "Junco y Sal",
-]
-
-priv const RELEASE_A: [str; 12] = [
-    "Blue", "Paper", "Harbour", "Quiet", "Slow", "Canción",
-    "Lumière", "Café", "Nórdico", "Golden", "Distant", "Velvet",
-]
-
-priv const RELEASE_B: [str; 12] = [
-    "Moons", "Harbour", "Lights", "Geometry", "Cartography", "Static",
-    "Hearts and Other Small Machines", "Hours", "Weather", "Rooftops", "Signals", "Gardens",
 ]
 
 priv const TRACK_A: [str; 24] = [
@@ -39,49 +28,6 @@ priv const TRACK_B: [str; 20] = [
     "Summer", "Mirror", "Static", "Orchard", "Lantern", "Highway", "Halo", "Fever",
 ]
 
-priv const PLAYLIST_NAMES: [str; 40] = [
-    "The Long Haul: 10,000 Songs",
-    "Café de madrugada",
-    "Núria i el mar",
-    "Été à Montréal",
-    "Canções de Lisboa",
-    "Música para leer los domingos",
-    "Øjeblikke",
-    "Sueños de verano",
-    "Songs for the Last Train Home When the City Is Finally Quiet and the Windows Are Fogged",
-    "Rain on the Window",
-    "Blue Hour",
-    "Songs to Fill Later",
-    "Kitchen Radio",
-    "Slow Mornings",
-    "Paper Moons",
-    "Night Bus Home",
-    "Sunset Drive",
-    "Deep Focus",
-    "Morning Coffee",
-    "Old Town Lights",
-    "Salt & Static",
-    "Gold on the Water",
-    "First Snow",
-    "Late Night Reading",
-    "Road Trip, Vol. 2",
-    "Acoustic Covers",
-    "Dance Floor Dust",
-    "The Quiet Between Two Songs",
-    "Songs from the Balcony",
-    "Cinta i Soroll",
-    "Winter Walks",
-    "Para Llover",
-    "Analogue Hearts",
-    "Borrowed Light",
-    "Tren de Mitjanit",
-    "Sunday Kitchen",
-    "After the Rain",
-    "Long Way Round",
-    "Lo-Fi for Old Laptops",
-    "Daily Mix 1",
-]
-
 /// Background and shape colours of the drawn covers, as sRGB bytes.
 priv const COVER_INKS: [[u8; 6]; 8] = [
     [0x1du8, 0x2bu8, 0x4fu8, 0xf2u8, 0xb1u8, 0x5cu8],
@@ -94,71 +40,21 @@ priv const COVER_INKS: [[u8; 6]; 8] = [
     [0x25u8, 0x25u8, 0x28u8, 0xd8u8, 0xd4u8, 0xccu8],
 ]
 
-@derive(Copy, Eq, Show)
-pub enum Kind {
-    Command
-    Playlist
-    Album
-    Artist
-    Song
+pub fn song_name(ix: u64) -> str {
+    if ix == FIRST_SONG { "Rickroll" } else { "${TRACK_A[ix % 24u64]} ${TRACK_B[ix / 24u64]}" }
 }
 
-/// Something the palette can find: `ix` counts inside its kind.
-@derive(Copy, Eq, Show)
-pub struct Entry {
-    pub kind: Kind
-    pub ix: u64
+pub fn song_artist(ix: u64) -> str {
+    if ix == FIRST_SONG { "UDYAT Studios" } else { ARTIST_NAMES[ix / 20u64].clone() }
 }
-
-pub fn song_name(ix: u64) -> str { "${TRACK_A[ix % 24u64]} ${TRACK_B[ix / 24u64]}" }
-pub fn song_artist(ix: u64) -> str { ARTIST_NAMES[ix / 20u64].clone() }
 
 priv fn song_album(ix: u64) -> u64 {
     let within = ix % 20u64
     ix / 20u64 * 3u64 + if within < 10u64 { 0u64 } else if within < 18u64 { 1u64 } else { 2u64 }
 }
 
-pub fn Entry.name(e: Entry) -> str {
-    match e.kind {
-        .Song => song_name(e.ix)
-        .Album => "${RELEASE_A[e.ix % 12u64]} ${RELEASE_B[e.ix / 12u64]}"
-        .Artist => ARTIST_NAMES[e.ix].clone()
-        .Playlist => PLAYLIST_NAMES[e.ix].clone()
-        .Command => ""
-    }
-}
-
-/// The artist of a song or an album.
-pub fn Entry.detail(e: Entry) -> str {
-    match e.kind {
-        .Song => song_artist(e.ix)
-        .Album => ARTIST_NAMES[e.ix / 3u64].clone()
-        _ => ""
-    }
-}
-
-/// The song that starts when the entry is played.
-pub fn Entry.song(e: Entry) -> u64 {
-    match e.kind {
-        .Song => e.ix
-        .Album => e.ix / 3u64 * 20u64 + if e.ix % 3u64 == 0u64 { 0u64 } else if e.ix % 3u64 == 1u64 { 10u64 } else { 18u64 }
-        .Artist => e.ix * 20u64
-        .Playlist => (e.ix * 53u64) % SONGS
-        .Command => 0u64
-    }
-}
-
 priv fn pad3(n: u64) -> str {
     if n < 10u64 { "00$n" } else if n < 100u64 { "0$n" } else { "$n" }
-}
-
-priv fn cover_id(e: Entry) -> str {
-    match e.kind {
-        .Song => "al${pad3(song_album(e.ix) + 1u64)}"
-        .Album => "al${pad3(e.ix + 1u64)}"
-        .Artist => "ar${pad3(e.ix + 1u64)}"
-        _ => "pl${pad3(e.ix + 1u64)}"
-    }
 }
 
 priv fn cover_hash(id: str) -> u32 {
@@ -170,9 +66,23 @@ priv fn cover_hash(id: str) -> u32 {
 
 priv fn ink_css(inks: [u8; 6], at: u64) -> str { "rgb(${inks[at]},${inks[at + 1u64]},${inks[at + 2u64]})" }
 
-/// The two-colour cover the demo gives an item, the same shapes and inks as in the app.
-pub fn draw_cover<M>(e: Entry, mut v: web.View<M>) {
-    let mixed = cover_hash(cover_id(e))
+/// The two-colour cover the demo gives a song, the same shapes and inks as in the app. The first
+/// song has a picture of its own.
+pub fn draw_cover<M>(ix: u64, mut v: web.View<M>) {
+    if ix == FIRST_SONG {
+        let _ = v.open_svg("svg")
+        v.attr("viewBox", "0 0 100 100")
+        v.class("cover")
+        v.aria_hidden()
+        let _ = v.open_svg("image")
+        v.attr("href", "/media/cover.webp")
+        v.attr("width", "100")
+        v.attr("height", "100")
+        v.close()
+        v.close()
+        return
+    }
+    let mixed = cover_hash("al${pad3(song_album(ix) + 1u64)}")
     let inks = COVER_INKS[(mixed % 8u32).to_u64()]
     let front = match (mixed / 8u32) % 4u32 {
         0u32 => "M20 50a30 30 0 1 0 60 0a30 30 0 1 0-60 0"
@@ -182,7 +92,7 @@ pub fn draw_cover<M>(e: Entry, mut v: web.View<M>) {
     }
     let _ = v.open_svg("svg")
     v.attr("viewBox", "0 0 100 100")
-    v.class(if e.kind is .Artist { "cover round" } else { "cover" })
+    v.class("cover")
     v.aria_hidden()
     draw_ink("M0 0H100V100H0z", ink_css(inks, 0u64), mut v)
     draw_ink(front, ink_css(inks, 3u64), mut v)
@@ -194,53 +104,4 @@ priv fn draw_ink<M>(path: str, colour: str, mut v: web.View<M>) {
     v.attr("d", path)
     v.attr("fill", colour)
     v.close()
-}
-
-/// Lowercases ASCII letters and folds common Latin accents to their base letter, so "Núria"
-/// matches a search for "nuria". Other characters stay as they are.
-pub fn fold(s: str) -> str {
-    let out: str = ""
-    for c: u32 in s.chars() {
-        let low: u32 = if c >= 'A' && c <= 'Z' { c + 32u32 } else { c }
-        let mapped: u32 = match low {
-            0xC0u32 | 0xC1u32 | 0xC2u32 | 0xC3u32 | 0xC4u32 | 0xC5u32 | 0xE0u32 | 0xE1u32 | 0xE2u32 | 0xE3u32 | 0xE4u32 | 0xE5u32 => 'a'
-            0xC7u32 | 0xE7u32 => 'c'
-            0xC8u32 | 0xC9u32 | 0xCAu32 | 0xCBu32 | 0xE8u32 | 0xE9u32 | 0xEAu32 | 0xEBu32 => 'e'
-            0xCCu32 | 0xCDu32 | 0xCEu32 | 0xCFu32 | 0xECu32 | 0xEDu32 | 0xEEu32 | 0xEFu32 => 'i'
-            0xD1u32 | 0xF1u32 => 'n'
-            0xD2u32 | 0xD3u32 | 0xD4u32 | 0xD5u32 | 0xD6u32 | 0xD8u32 | 0xF2u32 | 0xF3u32 | 0xF4u32 | 0xF5u32 | 0xF6u32 | 0xF8u32 => 'o'
-            0xD9u32 | 0xDAu32 | 0xDBu32 | 0xDCu32 | 0xF9u32 | 0xFAu32 | 0xFBu32 | 0xFCu32 => 'u'
-            0xDDu32 | 0xFDu32 | 0xFFu32 => 'y'
-            _ => low
-        }
-        out.push_scalar(mapped)
-    }
-    out
-}
-
-/// What a search finds, best match first: names that start with the words, then a word that does,
-/// then names that hold them, then artists. At most 40.
-pub fn find(folded: str) -> Vec<Entry> {
-    let best: Vec<Entry> = []
-    let word: Vec<Entry> = []
-    let inside: Vec<Entry> = []
-    let by: Vec<Entry> = []
-    let middle = " $folded"
-    let kinds: [(Kind, u64); 4] = [(Kind.Playlist, PLAYLISTS), (Kind.Album, ALBUMS), (Kind.Artist, ARTISTS), (Kind.Song, SONGS)]
-    for k in 0..4u64 {
-        let (kind, count) = kinds[k]
-        for ix in 0..count {
-            let e = Entry { kind, ix }
-            let name = fold(e.name())
-            if name.starts_with(folded) { best.push(e) }
-            else if name.contains(middle) { word.push(e) }
-            else if name.contains(folded) { inside.push(e) }
-            else if fold(e.detail()).contains(folded) { by.push(e) }
-        }
-    }
-    for e in word { best.push(e) }
-    for e in inside { best.push(e) }
-    for e in by { best.push(e) }
-    best.truncate(40u64)
-    best
 }

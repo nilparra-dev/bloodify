@@ -6,22 +6,22 @@ The page for [bloodify.udyat.dev](https://bloodify.udyat.dev), written in Blood 
 powershell -NoProfile -ExecutionPolicy Bypass -File site\build.ps1 -Serve
 ```
 
-This builds `site\dist` and serves it at <http://localhost:4173>. `dist` is plain files: any static host works, as long as it answers byte ranges, which the player needs to move through the film. The build needs what the app needs, plus `wasm-ld`, which comes with LLVM. `-Serve` also needs Python 3.
+This builds `site\dist` and serves it at <http://localhost:4173>. `dist` is plain files: any static host works. The build needs what the app needs, plus `wasm-ld`, which comes with LLVM. `-Serve` also needs Python 3.
 
 | Path | What it holds |
 |---|---|
 | `builder/` | The page around the interactive parts, and the program that writes `dist` |
-| `app/` | The interactive parts, one file each: `hero`, `chart`, `drop`, `keys` and `facts`. `main` lists them |
-| `app/motion.blood`, `app/ink.blood` | Springs, the tab spotlight and the ink water, from blood-lang.org |
-| `app/demo.blood` | The demo library of `packages/music/demo.blood`, with the same names and covers |
+| `app/` | The interactive parts, one file each: `hero`, `chart` and `facts`. `main` lists them |
+| `app/motion.blood` | Springs and the tab spotlight, from blood-lang.org |
+| `app/demo.blood` | The songs of `packages/music/demo.blood`, with the same names and covers |
 | `style.css` | Colours, type and layout. The tokens at the top are those of blood-lang.org |
 | `public/` | Files copied as they are: fonts, pictures, the song, the film and `film.js` |
 | `public/live/` | The live scene of the first screen, for WebGPU |
-| `film/` | The programs that make the film, its song and the two glasses |
+| `film/` | The programs that make the film, the bottles and the test tubes |
 
-The only JavaScript of ours is `public/film.js` and the live scene. blood-web has no command for a video or for WebGPU, so `film.js` is a hook that passes play, pause, mute, seek and light to whichever of the two is showing and reports its time.
+The only JavaScript of ours is `public/film.js`, the live scene and the player of its film. blood-web has no command for a video or for WebGPU, so `film.js` is a hook that passes play, pause, mute, seek and light to whichever of the two is showing and reports its time.
 
-The numbers on the page are those of pull requests 7, 11 and 13, measured with `scripts\compare.ps1` and `scripts\measure.ps1`. When they change, change `app/chart.blood`, the first screen in `app/hero.blood`, the two sections in `builder/main.blood` and the glasses in `film/render.py`.
+The numbers on the page are those of [docs/benchmarks.md](../docs/benchmarks.md). When they change, change `app/chart.blood`, the first screen in `app/hero.blood`, the two sections in `builder/main.blood` and the glass in `film/bottles.py`.
 
 ## The live scene
 
@@ -35,4 +35,8 @@ Chrome on Windows gives a page the graphics card that saves power, so a laptop w
 
 ## The film
 
-The blood is a fluid simulation. `film/score.py` holds the kicks of the song, `film/sim.py` throws the blood with them, `film/music.py` makes the song from the same list, and `film/render.py` draws each frame with FrameForge. Each file says how to run it. If the kicks change, copy them to `KICKS` in `app/hero.blood`, which lights the page with them.
+Phones and computers that cannot run the live scene see it filmed, at 60 frames a second: the dark room, the light, the blood that falls and the whole song, wide for computers and upright for phones. `film/record.py` runs the scene of `public/live/` by a clock of its own, writes down the sounds it asks for and draws each frame many times over. It says how to run it. After changing the scene or the song, film it again.
+
+The films are about 220 MB, so they are not in the repository. `public/film/player.js` takes the same orders as the live scene. It downloads pieces of four seconds as they are needed, and changes to a smaller picture when the connection is slow.
+
+`film/render.py` draws the bottles and the test tubes with FrameForge, from the shapes in `film/bottles.py`.

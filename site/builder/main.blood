@@ -2,8 +2,8 @@
 /// already drawn, the styles, `page.wasm` and the runtime files of blood-web. Run by build.ps1.
 namespace site
 
-priv const TITLE: str = "Bloodify: a native Spotify player for Windows"
-priv const ABOUT: str = "A native Spotify player for Windows 10 and 11, written in Blood. Opens in 60 ms and rests in 9.3 MB of memory. Free and open source. Needs Spotify Premium."
+priv const TITLE: str = "Bloodify: the fastest, lightest Spotify client"
+priv const ABOUT: str = "The fastest, lightest Spotify client, written in Blood. Opens in 67 ms and takes 52 MB of memory. Free and open source. Needs Spotify Premium."
 priv const ORIGIN: str = "https://bloodify.udyat.dev"
 priv const RUNTIME: str = ".blood-web/js"
 
@@ -32,28 +32,28 @@ priv fn draw_light(wasm: str, mut v: web.View<web.NoMsg>) {
         v.div { v =>
             v.class("rail")
             rail_title("light", "light", mut v)
-            v.p { v => page.stamp("75×", mut v); v.text(" less memory than the Spotify app at rest.") }
-            line("the two glasses are drawn to scale, one millilitre of blood for each megabyte.", mut v)
-            link("${page.REPO}/blob/main/scripts/compare.ps1", "the script that measures", "out", mut v)
+            v.p { v => page.stamp("15×", mut v); v.text(" less memory than the Spotify app.") }
+            line("the two bottles are drawn to scale, one millilitre of blood for each megabyte.", mut v)
+            link("${page.REPO}/blob/main/docs/benchmarks.md", "all the measurements", "out", mut v)
         }
         v.div { v =>
             v.class("body")
             v.figure { v =>
-                v.class("glasses")
-                v.img("/media/glasses.webp", "A small vial of blood beside a bottle of blood many times its size.") { v =>
+                v.class("bottles")
+                v.img("/media/bottles.webp", "A small bottle of blood beside one with fifteen times as much.") { v =>
                     v.attr("width", "1760")
                     v.attr("height", "990")
                     v.attr("loading", "lazy")
                 }
-                v.figcaption { v => v.class("ours"); v.strong { v => v.text("9.3 MB") }; v.span { v => v.text("Bloodify") } }
-                v.figcaption { v => v.class("theirs"); v.strong { v => v.text("704 MB") }; v.span { v => v.text("Spotify") } }
+                v.figcaption { v => v.class("ours"); v.strong { v => v.text("52 MB") }; v.span { v => v.text("Bloodify") } }
+                v.figcaption { v => v.class("theirs"); v.strong { v => v.text("783 MB") }; v.span { v => v.text("Spotify") } }
             }
             v.island_of<web.NoMsg, page.ChartState, page.ChartMsg>(island("chart", wasm, .Visible), page.chart_new, page.chart_draw)
         }
     }
 }
 
-priv fn draw_quick(wasm: str, mut v: web.View<web.NoMsg>) {
+priv fn draw_quick(mut v: web.View<web.NoMsg>) {
     v.section { v =>
         v.class("band")
         v.id("quick")
@@ -61,31 +61,22 @@ priv fn draw_quick(wasm: str, mut v: web.View<web.NoMsg>) {
         v.div { v =>
             v.class("rail")
             rail_title("quick", "quick", mut v)
-            v.p { v => v.text("Bloodify takes "); page.stamp("60 ms", mut v); v.text(" to open with your library on screen.") }
-            line("in that time a drop of blood falls 1.8 cm.", mut v)
+            v.p { v => page.stamp("25×", mut v); v.text(" faster to open than the Spotify app.") }
+            line("the blood rises one centimetre for every 100 milliseconds of waiting.", mut v)
         }
         v.div { v =>
             v.class("body")
-            v.island_of<web.NoMsg, page.DropState, page.DropMsg>(island("drop", wasm, .Visible), page.drop_new, page.drop_draw)
-        }
-    }
-}
-
-priv fn draw_keys(wasm: str, mut v: web.View<web.NoMsg>) {
-    v.section { v =>
-        v.class("band")
-        v.id("keys")
-        v.aria("labelledby", "h-keys")
-        v.div { v =>
-            v.class("rail")
-            rail_title("keys", "ctrl + k", mut v)
-            line("find a song or run a command without letting go of the keyboard.", mut v)
-            line("your own library answers first. Spotify's results join it when they arrive.", mut v)
-        }
-        v.div { v =>
-            v.class("body")
-            page.try_line("the app's palette, rebuilt on this page with its demo library.", "type a name, then press enter to play it above.", mut v)
-            v.island_of<web.NoMsg, page.KeysState, page.KeysMsg>(island("keys", wasm, .Load), page.keys_new, page.keys_draw)
+            v.figure { v =>
+                v.class("tubes")
+                v.img("/media/tubes.webp", "Four test tubes of blood in a stand. Bloodify's has a few drops and Spotify's is almost full.") { v =>
+                    v.attr("width", "1760")
+                    v.attr("height", "990")
+                    v.attr("loading", "lazy")
+                }
+                for (name, wait) in [("Bloodify", "67 ms"), ("spotifast", "144 ms"), ("psst", "511 ms"), ("Spotify", "1,676 ms")] {
+                    v.figcaption { v => v.strong { v => v.text(wait) }; v.span { v => v.text(name) } }
+                }
+            }
         }
     }
 }
@@ -154,7 +145,7 @@ priv fn draw_start(mut v: web.View<web.NoMsg>) {
 priv fn draw_footer(mut v: web.View<web.NoMsg>) {
     v.footer { v =>
         v.p { v =>
-            v.text("©2026 ")
+            v.text("made by ")
             v.a("https://github.com/nilparra-dev") { v => v.text("Nil Parra") }
             v.text(" · ")
             v.a(page.REPO) { v => v.text("github") }
@@ -164,6 +155,21 @@ priv fn draw_footer(mut v: web.View<web.NoMsg>) {
             v.a("/credits.txt") { v => v.text("credits") }
         }
         line("not made or endorsed by Spotify or by the makers of Blood.", mut v)
+        draw_signature(mut v)
+    }
+}
+
+/// The signature of UDYAT Corporation, the same one udyat.dev and its other products carry. Keep the
+/// drawing and the proportions in step with them.
+priv fn draw_signature(mut v: web.View<web.NoMsg>) {
+    v.a("https://udyat.dev/") { v =>
+        v.class("udyat-signature")
+        v.svg("0 0 132 88") { v =>
+            v.aria_hidden()
+            v.svg_path("M10 1H132L120 13H22ZM0 40 21 19H120L108 31H98L69 60H20ZM17 40 27 50H65L84 31H26ZM20 66H32V76L20 88ZM41 66H112V88H100V78H53Z")
+            v.svg_path("M40 31H56V50H40Z")
+        }
+        v.span { v => v.text("© 2027 "); v.strong { v => v.text("UDYAT") }; v.text(" Corporation") }
     }
 }
 
@@ -195,8 +201,7 @@ priv fn home(files: Files, canonical: str) -> web.Document {
     v.main_el { v =>
         v.island_of<web.NoMsg, page.HeroState, page.HeroMsg>(island("hero", files.wasm, .Load), page.hero_new, page.hero_draw)
         draw_light(files.wasm, mut v)
-        draw_quick(files.wasm, mut v)
-        draw_keys(files.wasm, mut v)
+        draw_quick(mut v)
         draw_inside(files.wasm, mut v)
         draw_start(mut v)
     }
@@ -213,7 +218,7 @@ priv fn home(files: Files, canonical: str) -> web.Document {
         image: "$ORIGIN/media/card.jpg"
         image_width: "1200"
         image_height: "630"
-        image_alt: "Blood jumping out of a white speaker cone, beside the word Bloodify"
+        image_alt: "Blood jumping out of a speaker in a dark red room, beside the word Bloodify"
     }
     h.module_script(files.canvas2d)
     h.module_script(files.gpu)
