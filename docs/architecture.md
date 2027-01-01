@@ -105,7 +105,7 @@ Only the window can turn pixels into an image, and only the shell touches the wi
 
 `Artwork.image_for` picks the address. Spotify's API stops at 640 pixels, but the address of an album or playlist cover also leads to a larger copy, which Bloodify asks for when it needs one. If that copy is missing, the store falls back to the smaller ones.
 
-Home asks for the covers of its playlists one row at a time, when the row is within half a window of showing. The shell finds the section with `Runner.rect_of` and sends `LoadCovers`.
+Home holds only the large covers within half a window of showing, and lets go of the others. The shell finds its sections with `Runner.rect_of` and sends `CoversNear` when other covers come near.
 
 Covers are kept at the size they are drawn, because the window has no smaller copies to scale from. Raise `ARTWORK_ROW_POINTS` or `ARTWORK_CARD_POINTS` before drawing one larger.
 

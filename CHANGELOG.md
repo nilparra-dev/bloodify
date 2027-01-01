@@ -4,8 +4,8 @@
 
 ### Changed
 
-- Bloodify reserves about 23 MB less memory: 99.5 MB with Soloist, from 123.
-- Home loads the covers of your playlists as you reach them, so it takes less memory until then.
+- Bloodify reserves over 20 MB less memory.
+- Home loads the covers of your artists and playlists as you reach them, and lets go of the ones you leave behind.
 
 ## [0.1.0] - 2026-12-31
 

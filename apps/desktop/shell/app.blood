@@ -1382,17 +1382,17 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
         }
-        if state.placement.visible && state.home.active && state.home.covers_asked < state.home.playlists.len() {
-            if runner.rect_of(ui.app.MAIN, desktop.home.playlists_id()) is .Some(at) {
-                let due = desktop.home.covers_due(state.home, at.y, state.window_w, state.window_h)
-                if due > state.home.covers_asked {
-                    let _ = runner.send(
-                        mut state,
-                        ui.app.MAIN,
-                        desktop.Msg.Home(desktop.home.Msg.LoadCovers(due)),
-                        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
-                    )
-                }
+        if state.placement.visible && state.home.active {
+            let artists: Option<f32> = match runner.rect_of(ui.app.MAIN, desktop.home.artists_id()) { .Some(at) => .Some(at.y), .None => .None }
+            let playlists: Option<f32> = match runner.rect_of(ui.app.MAIN, desktop.home.playlists_id()) { .Some(at) => .Some(at.y), .None => .None }
+            let near = desktop.home.covers_near(state.home, artists, playlists, state.window_w, state.window_h)
+            if near != state.home.near {
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Home(desktop.home.Msg.CoversNear(near)),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
             }
         }
         // Artwork uploads wait while hidden; the bounded queue keeps the newest bitmaps and they
