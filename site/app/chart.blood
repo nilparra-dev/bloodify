@@ -117,12 +117,14 @@ priv fn chart_paint(mut s: ChartState, mut cmds: web.Cmds<ChartMsg>) {
         s.gpu_ready = true
     }
     let row_h: f32 = if s.narrow { 64.0 } else { 46.0 }
+    // style.css makes the rows taller on a large screen. The bars are drawn larger with them.
+    let scale: f32 = s.h / (row_h * 4.0)
     let fracs: [f32; 4] = [0.0f32; 4]
     for i in 0..s.bars.len() { fracs[i] = std.f32.max(0.0, s.bars[i].x) }
     g.use_program(1u32)
     g.uniform_2f("resolution", std.f32.round(s.w * s.dpr), std.f32.round(s.h * s.dpr))
     g.uniform_1f("time", if s.reduced { 0.0 } else { s.time })
-    g.uniform_1f("dpr", s.dpr)
+    g.uniform_1f("dpr", s.dpr * scale)
     g.uniform_1f("rowH", row_h)
     g.uniform_1f("barCy", if s.narrow { 42.0 } else { 23.0 })
     g.uniform_1fv("fracs[0]", fracs)
