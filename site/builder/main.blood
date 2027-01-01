@@ -1,0 +1,271 @@
+/// Writes the site into `dist` (or the folder given as argument): the page with its interactive parts
+/// already drawn, the styles, `page.wasm` and the runtime files of blood-web. Run by build.ps1.
+namespace site
+
+priv const TITLE: str = "Bloodify: the fastest, lightest Spotify client"
+priv const ABOUT: str = "The fastest, lightest Spotify client, written in Blood. Opens in 67 ms and takes 52 MB of memory. Free and open source. Needs Spotify Premium."
+priv const ORIGIN: str = "https://bloodify.udyat.dev"
+priv const RUNTIME: str = ".blood-web/js"
+
+/// The rough edges of the stamps and of the ink under the tabs, from blood-lang.org.
+priv const STAMP_FILTERS: str = "<svg class=\"defs\" width=\"0\" height=\"0\" aria-hidden=\"true\"><filter id=\"stamp-1\" x=\"-12%\" y=\"-25%\" width=\"124%\" height=\"150%\" color-interpolation-filters=\"sRGB\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"0.055 0.085\" numOctaves=\"2\" seed=\"7\" result=\"n\"/><feDisplacementMap in=\"SourceGraphic\" in2=\"n\" scale=\"3.4\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter><filter id=\"stamp-2\" x=\"-12%\" y=\"-25%\" width=\"124%\" height=\"150%\" color-interpolation-filters=\"sRGB\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"0.055 0.085\" numOctaves=\"2\" seed=\"19\" result=\"n\"/><feDisplacementMap in=\"SourceGraphic\" in2=\"n\" scale=\"3.4\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter><filter id=\"stamp-3\" x=\"-12%\" y=\"-25%\" width=\"124%\" height=\"150%\" color-interpolation-filters=\"sRGB\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"0.055 0.085\" numOctaves=\"2\" seed=\"31\" result=\"n\"/><feDisplacementMap in=\"SourceGraphic\" in2=\"n\" scale=\"3.4\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter></svg>"
+
+priv fn island(name: str, wasm: str, trigger: web.IslandTrigger) -> web.IslandSpec {
+    web.IslandSpec { name: name.clone(), src: wasm.clone(), trigger, entry: name.clone(), resume: true }
+}
+
+priv fn link(href: str, text: str, class: str, mut v: web.View<web.NoMsg>) {
+    v.a(href) { v => v.class(class); v.text(text) }
+}
+
+priv fn rail_title(id: str, title: str, mut v: web.View<web.NoMsg>) {
+    v.h2 { v => v.id("h-$id"); v.text(title) }
+}
+
+priv fn line(text: str, mut v: web.View<web.NoMsg>) { v.p { v => v.text(text) } }
+
+priv fn draw_light(wasm: str, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("band")
+        v.id("light")
+        v.aria("labelledby", "h-light")
+        v.div { v =>
+            v.class("rail")
+            rail_title("light", "light", mut v)
+            v.p { v => page.stamp("15×", mut v); v.text(" less memory than the Spotify app.") }
+            line("the two bottles are drawn to scale, one millilitre of blood for each megabyte.", mut v)
+            link("${page.REPO}/blob/main/docs/benchmarks.md", "all the measurements", "out", mut v)
+        }
+        v.div { v =>
+            v.class("body")
+            v.figure { v =>
+                v.class("bottles")
+                v.img("/media/bottles.webp", "A small bottle of blood beside one with fifteen times as much.") { v =>
+                    v.attr("width", "1760")
+                    v.attr("height", "990")
+                    v.attr("loading", "lazy")
+                }
+                v.figcaption { v => v.class("ours"); v.strong { v => v.text("52 MB") }; v.span { v => v.text("Bloodify") } }
+                v.figcaption { v => v.class("theirs"); v.strong { v => v.text("783 MB") }; v.span { v => v.text("Spotify") } }
+            }
+            v.island_of<web.NoMsg, page.ChartState, page.ChartMsg>(island("chart", wasm, .Visible), page.chart_new, page.chart_draw)
+        }
+    }
+}
+
+priv fn draw_quick(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("band")
+        v.id("quick")
+        v.aria("labelledby", "h-quick")
+        v.div { v =>
+            v.class("rail")
+            rail_title("quick", "quick", mut v)
+            v.p { v => page.stamp("25×", mut v); v.text(" faster to open than the Spotify app.") }
+            line("the blood rises one centimetre for every 100 milliseconds of waiting.", mut v)
+        }
+        v.div { v =>
+            v.class("body")
+            v.figure { v =>
+                v.class("tubes")
+                v.img("/media/tubes.webp", "Four test tubes of blood in a stand. Bloodify's has a few drops and Spotify's is almost full.") { v =>
+                    v.attr("width", "1760")
+                    v.attr("height", "990")
+                    v.attr("loading", "lazy")
+                }
+                for (name, wait) in [("Bloodify", "67 ms"), ("spotifast", "144 ms"), ("psst", "511 ms"), ("Spotify", "1,676 ms")] {
+                    v.figcaption { v => v.strong { v => v.text(wait) }; v.span { v => v.text(name) } }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_inside(wasm: str, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("band")
+        v.id("inside")
+        v.aria("labelledby", "h-inside")
+        v.div { v =>
+            v.class("rail")
+            rail_title("inside", "in and out", mut v)
+            line("what is there today, and what is not.", mut v)
+            link("${page.REPO}/blob/main/CHANGELOG.md", "changelog", "out", mut v)
+        }
+        v.div { v =>
+            v.class("body")
+            v.island_of<web.NoMsg, page.FactsState, page.FactsMsg>(island("facts", wasm, .Visible), page.facts_new, page.facts_draw)
+        }
+    }
+}
+
+priv fn draw_start(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.class("band")
+        v.id("start")
+        v.aria("labelledby", "h-start")
+        v.div { v =>
+            v.class("rail")
+            rail_title("start", "first run", mut v)
+            line("Spotify wants each person to bring their own keys. a guide in the app takes you through it, once.", mut v)
+        }
+        v.div { v =>
+            v.class("body")
+            v.ol { v =>
+                v.class("steps")
+                v.li { v =>
+                    v.strong { v => v.text("register an app") }
+                    v.span { v =>
+                        v.text("in ")
+                        link("https://developer.spotify.com/dashboard", "Spotify's developer dashboard", "link", mut v)
+                        v.text(", and paste its client ID. then sign in from your browser.")
+                    }
+                }
+                v.li { v =>
+                    v.strong { v => v.text("make a Soloist key") }
+                    v.span { v =>
+                        link("https://developer.spotify.com/dashboard/soloist", "Soloist", "link", mut v)
+                        v.text(" is Spotify's player without a window. Bloodify downloads it from Spotify and refuses it if the signature is wrong.")
+                    }
+                }
+                v.li { v =>
+                    v.strong { v => v.text("approve Bloodify") }
+                    v.span { v => v.text("in the device menu of the Spotify app, on this PC or on your phone. you can remove that app afterwards.") }
+                }
+            }
+            v.p { v =>
+                v.class("note")
+                v.text("Bloodify hands the Soloist key to Soloist and does not keep it. ")
+                link("${page.REPO}/blob/main/SECURITY.md", "how secrets are handled", "link", mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_footer(mut v: web.View<web.NoMsg>) {
+    v.footer { v =>
+        v.p { v =>
+            v.text("made by ")
+            v.a("https://github.com/nilparra-dev") { v => v.text("Nil Parra") }
+            v.text(" · ")
+            v.a(page.REPO) { v => v.text("github") }
+            v.text(" · ")
+            v.a("${page.REPO}/blob/main/LICENSE") { v => v.text("MIT licence") }
+            v.text(" · ")
+            v.a("/credits.txt") { v => v.text("credits") }
+        }
+        line("not made or endorsed by Spotify or by the makers of Blood.", mut v)
+        draw_signature(mut v)
+    }
+}
+
+/// The signature of UDYAT Corporation, the same one udyat.dev and its other products carry. Keep the
+/// drawing and the proportions in step with them.
+priv fn draw_signature(mut v: web.View<web.NoMsg>) {
+    v.a("https://udyat.dev/") { v =>
+        v.class("udyat-signature")
+        v.svg("0 0 132 88") { v =>
+            v.aria_hidden()
+            v.svg_path("M10 1H132L120 13H22ZM0 40 21 19H120L108 31H98L69 60H20ZM17 40 27 50H65L84 31H26ZM20 66H32V76L20 88ZM41 66H112V88H100V78H53Z")
+            v.svg_path("M40 31H56V50H40Z")
+        }
+        v.span { v => v.text("© 2027 "); v.strong { v => v.text("UDYAT") }; v.text(" Corporation") }
+    }
+}
+
+priv fn head(title: str, css: str, canonical: str) -> web.Head {
+    let h = web.Head.new(title)
+    h.description = ABOUT
+    h.canonical = canonical.clone()
+    h.theme_color = "#0a0a0a"
+    h.strict_csp = true
+    h.view_transitions = false
+    h.links.push(web.LinkTag { rel: "icon", href: "/media/icon.png", type_attr: "image/png" })
+    h.stylesheet(css)
+    h
+}
+
+/// Addresses of the hashed files the page asks for.
+priv struct Files {
+    css: str
+    wasm: str
+    canvas2d: str
+    gpu: str
+}
+
+priv fn home(files: Files, canonical: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.raw_html(web.SafeHtml.raw_trusted(STAMP_FILTERS.clone()))
+    v.div { v => v.class("grain"); v.aria_hidden() }
+    v.div { v => v.class("grain paper"); v.aria_hidden() }
+    v.main_el { v =>
+        v.island_of<web.NoMsg, page.HeroState, page.HeroMsg>(island("hero", files.wasm, .Load), page.hero_new, page.hero_draw)
+        draw_light(files.wasm, mut v)
+        draw_quick(mut v)
+        draw_inside(files.wasm, mut v)
+        draw_start(mut v)
+    }
+    draw_footer(mut v)
+    let h = head(TITLE, files.css, canonical)
+    h.meta("twitter:card", "summary_large_image")
+    h.og = web.OgMeta {
+        kind: "website"
+        site_name: "Bloodify"
+        title: TITLE
+        description: ABOUT
+        locale: ""
+        url: canonical.clone()
+        image: "$ORIGIN/media/card.jpg"
+        image_width: "1200"
+        image_height: "630"
+        image_alt: "Blood jumping out of a speaker in a dark red room, beside the word Bloodify"
+    }
+    h.module_script(files.canvas2d)
+    h.module_script(files.gpu)
+    web.Document.from_view(move h, v)
+}
+
+priv fn missing(css: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.main_el { v =>
+        v.class("missing")
+        v.h1 { v => v.text("there is no page here") }
+        v.a("/") { v => v.class("link"); v.text("go to the first page") }
+    }
+    let h = head("Page not found - Bloodify", css, "")
+    h.robots = "noindex"
+    let d = web.Document.from_view(move h, v)
+    d.in_sitemap = false
+    d
+}
+
+priv fn build(out: str) -> () needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let site = web_build.Site.new(out)
+    site.origin = ORIGIN
+    site.public_dir = "public"
+    site.runtime_file = "$RUNTIME/blood-dom.min.js"
+    let files = Files {
+        css: site.add_asset("style.css", "style.css")?
+        wasm: site.add_asset("page.wasm", "target/page.wasm")?
+        canvas2d: site.add_asset("blood-canvas2d.js", "$RUNTIME/blood-canvas2d.min.js")?
+        gpu: site.add_asset("blood-gpu.js", "$RUNTIME/blood-gpu.min.js")?
+    }
+    let canonical = site.canonical("/")
+    site.add_page("/", home(files, canonical))
+    site.add_page("/404.html", missing(files.css))
+    let report = site.build()?
+    std.sys.Stdio.write_out(report.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let out = if args.is_empty() { "dist" } else { args[0].clone() }
+        try { build(out)?; 0u8 } catch {
+            e => {
+                std.sys.Stdio.eprintln("The site was not built: $e")
+                1u8
+            }
+        }
+    }
+}

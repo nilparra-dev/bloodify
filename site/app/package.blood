@@ -1,0 +1,10 @@
+/// The interactive parts of the page, one `page.wasm` with an entry for each.
+Package {
+    name: "bloodify_page"
+    src: "."
+    entry: "page.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*"] }
+}

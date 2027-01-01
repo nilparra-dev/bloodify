@@ -15,6 +15,7 @@ A native Windows player for Spotify Premium, written in Blood 0.0.26. Read [docs
 | `apps/desktop` | The program: `shell`, one folder per feature and `updates`. Its rules are in [apps/desktop/AGENTS.md](apps/desktop/AGENTS.md) |
 | `vendor` | Our changed copy of Blood's `ui` packages. See `vendor/README.md` |
 | `installer`, `scripts`, `assets` | Installer, build and check scripts, logo and fonts |
+| `site` | The website, a workspace of its own. `scripts\check.cmd` does not cover it, so run `site\build.ps1`. See `site/README.md` |
 
 ## Commands
 

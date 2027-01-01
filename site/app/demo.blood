@@ -1,0 +1,107 @@
+/// The app's demo library, after packages/music/demo.blood: the same names, numbers and covers. Every
+/// artist, album, song and playlist is invented, except the song the page plays first.
+namespace page
+
+pub const SONGS: u64 = 480
+/// The song the page really plays, `public/media/song.mp3`. It takes the place of an invented one.
+pub const FIRST_SONG: u64 = 357
+
+priv const ARTIST_NAMES: [str; 24] = [
+    "Núria Vallès", "Kaito Mori", "The Paper Lanterns", "Lúa Marín",
+    "Ferran Ortiz", "Midnight Fjord", "Cèlia Roses", "Hollow Coast",
+    "Amara Okafor", "Vell Marí", "Static Bloom", "Søren Lind",
+    "Copper Kites", "Mireia Sol", "Glasshouse", "Tònia Ferrer",
+    "Neon Monastery", "Wren & Oak", "Laia Fum", "Distant Harbor",
+    "Bram Verhoeven", "Iris Calloway", "Èlia Bosch", "Junco y Sal",
+]
+
+priv const TRACK_A: [str; 24] = [
+    "Amber", "Blue", "Cálido", "Distant", "Electric", "Fading",
+    "Golden", "Hollow", "Índigo", "Jade", "Kind", "Lucid",
+    "Midnight", "Night", "Opal", "Paper", "Quiet", "Rêve",
+    "Silver", "Tácito", "Último", "Velvet", "Wandering", "Yielding",
+]
+
+priv const TRACK_B: [str; 20] = [
+    "Avenue", "Rain", "City", "Heart", "Light", "Tide",
+    "Signal", "Window", "Garden", "Motel", "Harbour", "Letter",
+    "Summer", "Mirror", "Static", "Orchard", "Lantern", "Highway", "Halo", "Fever",
+]
+
+/// Background and shape colours of the drawn covers, as sRGB bytes.
+priv const COVER_INKS: [[u8; 6]; 8] = [
+    [0x1du8, 0x2bu8, 0x4fu8, 0xf2u8, 0xb1u8, 0x5cu8],
+    [0x5au8, 0x1eu8, 0x2eu8, 0xf0u8, 0x8au8, 0x7bu8],
+    [0xd9u8, 0xc6u8, 0xa5u8, 0x8cu8, 0x3bu8, 0x2au8],
+    [0x2au8, 0x1fu8, 0x3du8, 0xb5u8, 0x8cu8, 0xd6u8],
+    [0x12u8, 0x3cu8, 0x46u8, 0xe8u8, 0xdbu8, 0xc0u8],
+    [0xc9u8, 0x5bu8, 0x3cu8, 0x2bu8, 0x1au8, 0x1du8],
+    [0x9fu8, 0xb4u8, 0xc7u8, 0x24u8, 0x3au8, 0x5eu8],
+    [0x25u8, 0x25u8, 0x28u8, 0xd8u8, 0xd4u8, 0xccu8],
+]
+
+pub fn song_name(ix: u64) -> str {
+    if ix == FIRST_SONG { "Rickroll" } else { "${TRACK_A[ix % 24u64]} ${TRACK_B[ix / 24u64]}" }
+}
+
+pub fn song_artist(ix: u64) -> str {
+    if ix == FIRST_SONG { "UDYAT Studios" } else { ARTIST_NAMES[ix / 20u64].clone() }
+}
+
+priv fn song_album(ix: u64) -> u64 {
+    let within = ix % 20u64
+    ix / 20u64 * 3u64 + if within < 10u64 { 0u64 } else if within < 18u64 { 1u64 } else { 2u64 }
+}
+
+priv fn pad3(n: u64) -> str {
+    if n < 10u64 { "00$n" } else if n < 100u64 { "0$n" } else { "$n" }
+}
+
+priv fn cover_hash(id: str) -> u32 {
+    let hash: u32 = 2_166_136_261u32
+    let url = "https://images.bloodify.invalid/art/$id"
+    for i in 0..url.len() { hash = std.u32.wrapping_mul(hash ^ url.byte(i).to_u32(), 16_777_619u32) }
+    hash ^ (hash >> 15u32)
+}
+
+priv fn ink_css(inks: [u8; 6], at: u64) -> str { "rgb(${inks[at]},${inks[at + 1u64]},${inks[at + 2u64]})" }
+
+/// The two-colour cover the demo gives a song, the same shapes and inks as in the app. The first
+/// song has a picture of its own.
+pub fn draw_cover<M>(ix: u64, mut v: web.View<M>) {
+    if ix == FIRST_SONG {
+        let _ = v.open_svg("svg")
+        v.attr("viewBox", "0 0 100 100")
+        v.class("cover")
+        v.aria_hidden()
+        let _ = v.open_svg("image")
+        v.attr("href", "/media/cover.webp")
+        v.attr("width", "100")
+        v.attr("height", "100")
+        v.close()
+        v.close()
+        return
+    }
+    let mixed = cover_hash("al${pad3(song_album(ix) + 1u64)}")
+    let inks = COVER_INKS[(mixed % 8u32).to_u64()]
+    let front = match (mixed / 8u32) % 4u32 {
+        0u32 => "M20 50a30 30 0 1 0 60 0a30 30 0 1 0-60 0"
+        1u32 => "M100 0V100H0z"
+        2u32 => "M0 100V22A78 78 0 0 1 78 100z"
+        _ => "M0 52H100V72H0z"
+    }
+    let _ = v.open_svg("svg")
+    v.attr("viewBox", "0 0 100 100")
+    v.class("cover")
+    v.aria_hidden()
+    draw_ink("M0 0H100V100H0z", ink_css(inks, 0u64), mut v)
+    draw_ink(front, ink_css(inks, 3u64), mut v)
+    v.close()
+}
+
+priv fn draw_ink<M>(path: str, colour: str, mut v: web.View<M>) {
+    let _ = v.open_svg("path")
+    v.attr("d", path)
+    v.attr("fill", colour)
+    v.close()
+}

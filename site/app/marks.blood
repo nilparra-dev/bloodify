@@ -1,0 +1,36 @@
+/// Small pieces that several parts of the page draw.
+namespace page
+
+pub const REPO: str = "https://github.com/nilparra-dev/bloodify"
+
+pub fn stamp<M>(text: str, mut v: web.View<M>) {
+    v.span { v => v.class("stamp"); v.text(text) }
+}
+
+pub fn stamp_link<M>(href: str, text: str, mut v: web.View<M>) {
+    v.a(href) { v => v.class("stamp"); v.text(text) }
+}
+
+pub fn draw_tab<M>(spot: TabSpot, ix: u32, active: u32, id: str, label: str, move msg: M, mut v: web.View<M>) {
+    let _ = v.open("button")
+    v.type_attr("button")
+    v.role("tab")
+    v.id(id)
+    v.tabindex(if ix == active { "0" } else { "-1" })
+    v.aria("selected", if ix == active { "true" } else { "false" })
+    v.style_attr(spot.tab_style(ix, active))
+    v.on_click(move msg)
+    v.text(label)
+    v.close()
+}
+
+/// The tab an arrow, Home or End moves to, or `.None` for any other key.
+pub fn tab_after(key: str, active: u32, count: u32) -> Option<u32> {
+    match key {
+        "ArrowRight" => .Some((active + 1u32) % count)
+        "ArrowLeft" => .Some((active + count - 1u32) % count)
+        "Home" => .Some(0u32)
+        "End" => .Some(count - 1u32)
+        _ => .None
+    }
+}

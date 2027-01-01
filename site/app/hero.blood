@@ -1,0 +1,462 @@
+/// The first screen: what Bloodify is, where to get it, the blood and the player bar that plays it.
+/// `film.js` shows the live scene where the graphics card can carry it and the film elsewhere. Both
+/// obey the same orders, and a pause stops the blood in the air.
+namespace page
+
+priv const REQ_FRAME: u32 = 1
+priv const REQ_FILM: u32 = 5
+priv const REQ_REDUCED: u32 = 6
+priv const REQ_VISIBILITY: u32 = 7
+
+/// The length of the song in seconds, until the player tells its own.
+const LENGTH: f32 = 213.1
+
+@derive(Copy)
+pub struct HeroState {
+    pub on_screen: bool
+    pub hidden: bool
+    pub reduced: bool
+    pub raf_on: bool
+    /// The live scene is showing, not the film.
+    pub live: bool
+    /// The room is in the dark, waiting for someone to turn on its light.
+    pub dark: bool
+    pub lit: bool
+    /// Of what is playing, in seconds.
+    pub length: f32
+    /// What the person asked for. The film also stops by itself out of sight.
+    pub playing: bool
+    pub muted: bool
+    pub at: f32
+    pub second: u32
+    pub dragging: bool
+    pub glow: f32
+    pub song: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum HeroMsg {
+    Toggle
+    Sound
+    Light
+    Step(bool)
+    SeekDown
+    SeekMove
+    SeekUp
+    SeekKey
+}
+
+pub fn hero_new(_init: str) -> HeroState {
+    HeroState {
+        on_screen: true, hidden: false, reduced: false, raf_on: false,
+        live: false, dark: false, lit: false, length: LENGTH, playing: true, muted: true, at: 0.0, second: 0u32, dragging: false, glow: 0.0,
+        song: FIRST_SONG,
+    }
+}
+
+pub fn hero_init(mut s: HeroState, mut cmds: web.Cmds<HeroMsg>) {
+    cmds.match_media(REQ_REDUCED, "(prefers-reduced-motion: reduce)")
+    cmds.observe_visible(REQ_FILM, "#film")
+    cmds.subscribe(REQ_VISIBILITY, "visibility")
+}
+
+/// Asks for frames while the glow of a kick fades.
+priv fn hero_wake(mut s: HeroState, mut cmds: web.Cmds<HeroMsg>) {
+    if s.raf_on || s.hidden { return }
+    if s.glow > 0.0 && !s.reduced {
+        s.raf_on = true
+        cmds.raf(REQ_FRAME)
+    }
+}
+
+/// Plays or stops the film to match what was asked for and what can be seen. With the sound on, the
+/// song goes on while the page scrolls.
+priv fn hero_film(s: HeroState, mut cmds: web.Cmds<HeroMsg>) {
+    let run = s.playing && !s.dragging && (!s.muted || (s.on_screen && !s.hidden))
+    cmds.port("film-video", if run { "play" } else { "pause" })
+}
+
+priv fn hero_play(mut s: HeroState, on: bool, mut cmds: web.Cmds<HeroMsg>) {
+    s.playing = on
+    hero_film(s, mut cmds)
+}
+
+/// Lights the room, with sound: this comes from a click, and browsers allow it from then on.
+priv fn hero_light(mut s: HeroState, mut cmds: web.Cmds<HeroMsg>) {
+    s.dark = false
+    s.lit = true
+    s.muted = false
+    cmds.port("film-video", "mute 0")
+    cmds.port("film-video", "light")
+    hero_play(mut s, true, mut cmds)
+}
+
+priv fn hero_song(mut s: HeroState, ix: u64, mut cmds: web.Cmds<HeroMsg>) {
+    s.song = ix % SONGS
+    cmds.port("film-video", "seek 0")
+    hero_play(mut s, true, mut cmds)
+}
+
+/// Moves the seek bar without redrawing the page.
+priv fn hero_time(mut s: HeroState, at: f32, mut cmds: web.Cmds<HeroMsg>) -> bool {
+    s.at = at
+    cmds.set_style_sel("#seek", "--at", "${mot_fix(std.f32.min(1.0, at / s.length) * 100.0, 2u64)}%")
+    let second = at.to_u32()
+    if second == s.second { return false }
+    s.second = second
+    true
+}
+
+priv fn hero_seek(mut s: HeroState, at: f32, mut cmds: web.Cmds<HeroMsg>) -> bool {
+    let to = std.f32.clamp(at, 0.0, s.length - 0.05)
+    cmds.port("film-video", "seek ${mot_fix(to, 3u64)}")
+    hero_time(mut s, to, mut cmds)
+}
+
+pub fn hero_on(mut s: HeroState, move msg: HeroMsg, ev: web.Event, mut cmds: web.Cmds<HeroMsg>) -> bool {
+    match msg {
+        .Light => {
+            hero_light(mut s, mut cmds)
+            true
+        }
+        .Toggle => {
+            if s.dark {
+                hero_light(mut s, mut cmds)
+                return true
+            }
+            let on = !s.playing
+            hero_play(mut s, on, mut cmds)
+            true
+        }
+        .Sound => {
+            if s.dark {
+                hero_light(mut s, mut cmds)
+                return true
+            }
+            s.muted = !s.muted
+            cmds.port("film-video", if s.muted { "mute 1" } else { "mute 0" })
+            let on = s.playing || !s.muted
+            hero_play(mut s, on, mut cmds)
+            true
+        }
+        .Step(forward) => {
+            let ix = s.song + if forward { 1u64 } else { SONGS - 1u64 }
+            hero_song(mut s, ix, mut cmds)
+            true
+        }
+        .SeekDown => {
+            let p = web.PointerEvent.parse(ev.value)
+            s.dragging = true
+            hero_film(s, mut cmds)
+            cmds.pointer_capture_sel("#seek", p.pointer_id, true)
+            hero_seek(mut s, (p.x / std.f64.max(1.0, p.width)).to_f32() * s.length, mut cmds)
+        }
+        .SeekMove => {
+            if !s.dragging { return false }
+            let p = web.PointerEvent.parse(ev.value)
+            hero_seek(mut s, (p.x / std.f64.max(1.0, p.width)).to_f32() * s.length, mut cmds)
+        }
+        .SeekUp => {
+            if !s.dragging { return false }
+            s.dragging = false
+            hero_film(s, mut cmds)
+            false
+        }
+        .SeekKey => {
+            let key = web.KeyEvent.parse(ev.value).key
+            let to = match key {
+                "ArrowRight" | "ArrowUp" => s.at + s.length / 48.0
+                "ArrowLeft" | "ArrowDown" => s.at - s.length / 48.0
+                "Home" => 0.0
+                "End" => s.length
+                _ => return false
+            }
+            cmds.prevent_default()
+            hero_seek(mut s, to, mut cmds)
+        }
+    }
+}
+
+pub fn hero_notify(mut s: HeroState, kind: u32, req_id: u32, payload: str, mut cmds: web.Cmds<HeroMsg>) -> bool {
+    match kind.to_u8() {
+        web.HOST_RAF => {
+            s.raf_on = false
+            let frame = web.FrameEvent.parse(payload)
+            let dt = mot_dt(frame.dt_ms)
+            if s.glow > 0.0 {
+                s.glow = if s.glow < 0.02 { 0.0 } else { s.glow * std.f32.exp(0.0 - dt * 6.5) }
+                if !s.reduced { cmds.set_style_sel("html", "--kick", mot_fix(s.glow, 3u64)) }
+            }
+            hero_wake(mut s, mut cmds)
+            false
+        }
+        web.HOST_PORT => {
+            let port = web.PortEvent.parse(payload)
+            match port.event {
+                "live" | "film" => {
+                    s.live = port.event == "live"
+                    s.dark = !s.lit
+                    cmds.port("film-video", if s.muted { "mute 1" } else { "mute 0" })
+                    // The scene gave up halfway, so the film goes on from there.
+                    if s.lit { cmds.port("film-video", "seek ${mot_fix(s.at, 3u64)}") }
+                    hero_film(s, mut cmds)
+                    true
+                }
+                "lit" => {
+                    s.dark = false
+                    s.lit = true
+                    true
+                }
+                "length" => { s.length = std.f32.max(1.0, std.num.parse_f32(port.data) ?? LENGTH); true }
+                "kick" => {
+                    let force = std.num.parse_f32(port.data) ?? 0.0
+                    s.glow = force
+                    hero_wake(mut s, mut cmds)
+                    false
+                }
+                "time" => hero_time(mut s, std.num.parse_f32(port.data) ?? 0.0, mut cmds)
+                "refused" => {
+                    s.playing = false
+                    true
+                }
+                _ => false
+            }
+        }
+        web.HOST_VISIBLE => {
+            let seen = web.VisibleEvent.parse(payload).visible
+            if seen == s.on_screen { return false }
+            s.on_screen = seen
+            hero_film(s, mut cmds)
+            hero_wake(mut s, mut cmds)
+            false
+        }
+        web.HOST_VISIBILITY_CHANGE => {
+            s.hidden = payload.trim() == "0"
+            hero_film(s, mut cmds)
+            hero_wake(mut s, mut cmds)
+            false
+        }
+        web.HOST_MEDIA => {
+            s.reduced = payload.trim() == "1"
+            if !s.reduced {
+                hero_wake(mut s, mut cmds)
+                return false
+            }
+            hero_play(mut s, false, mut cmds)
+            true
+        }
+        _ => false
+    }
+}
+
+// --- Drawing ---
+
+pub fn hero_draw(s: HeroState, mut v: web.View<HeroMsg>) {
+    v.header { v =>
+        v.class("hero")
+        v.id("top")
+        v.canvas { v =>
+            v.id("scene")
+            v.role("img")
+            v.aria_label("A white speaker cone full of blood in a dark room lit by a red tube. Each beat of the song throws the blood into the air.")
+        }
+        // Always there, only hidden: an element that came and went would make Blood remake the video.
+        v.button { v =>
+            v.type_attr("button")
+            v.class("switch")
+            v.bool_attr("hidden", !s.dark)
+            v.on_click(.Light)
+            v.text("turn on the light")
+        }
+        draw_corner(s, mut v)
+        draw_wordmark(mut v)
+        v.div { v =>
+            v.class("film")
+            v.id("film")
+            v.video { v =>
+                v.id("film-video")
+                v.hook_src("film", "/film.js")
+                v.attr("preload", "auto")
+                v.bool_attr("muted", true)
+                v.bool_attr("playsinline", true)
+                v.aria_label("A speaker cone full of blood in a dark room lit by a red tube. Each beat of the song throws the blood into the air.")
+            }
+        }
+        v.div { v =>
+            v.class("intro")
+            draw_lead(mut v)
+            draw_download(mut v)
+        }
+        draw_bar(s, mut v)
+    }
+}
+
+priv fn draw_corner(s: HeroState, mut v: web.View<HeroMsg>) {
+    v.div { v =>
+        v.class("corner")
+        v.a(REPO) { v => v.text("github") }
+        v.span { v => v.aria_hidden() }
+        v.button { v =>
+            v.type_attr("button")
+            v.aria_label("Sound")
+            v.aria("pressed", if s.muted { "false" } else { "true" })
+            v.title_attr(if s.muted { "Sound is off" } else { "Sound is on" })
+            v.on_click(.Sound)
+            v.svg("0 0 16 16") { v =>
+                v.aria_hidden()
+                v.svg_path("M2.5 6.2h2.6L8.5 3.4v9.2L5.1 9.8H2.5z")
+                if s.muted { v.svg_path("m11 6.2 3.4 3.6m0-3.6L11 9.8") }
+                else { v.svg_path("M10.8 5.9a2.8 2.8 0 0 1 0 4.2M12.7 4.2a5.2 5.2 0 0 1 0 7.6") }
+            }
+        }
+    }
+}
+
+/// The B is the app's logo; the other letters are set in the same face at the same height.
+priv fn draw_wordmark(mut v: web.View<HeroMsg>) {
+    v.h1 { v =>
+        v.class("wordmark")
+        v.svg("0 0 6903 1760") { v =>
+            v.role("img")
+            v.aria_label("Bloodify")
+            v.svg_text { v =>
+                v.attr("x", "902")
+                v.attr("y", "1760")
+                v.attr("font-size", "2048")
+                v.attr("textLength", "6011")
+                v.attr("lengthAdjust", "spacingAndGlyphs")
+                v.text("LOODIFY")
+            }
+            v.svg_el("image", { v =>
+                v.href("/media/b.webp")
+                v.attr("x", "-20")
+                v.attr("y", "-21")
+                v.attr("width", "901")
+                v.attr("height", "2401")
+                v.attr("preserveAspectRatio", "none")
+            })
+        }
+    }
+}
+
+priv fn draw_lead(mut v: web.View<HeroMsg>) {
+    v.p { v =>
+        v.class("lead")
+        v.text("the ")
+        stamp_link("#quick", "fastest", mut v)
+        v.text(", ")
+        stamp_link("#light", "lightest", mut v)
+        v.text(" Spotify client.")
+        v.br()
+        v.text("opens in ")
+        stamp_link("#quick", "67 ms", mut v)
+        v.text(". takes ")
+        stamp_link("#light", "52 MB", mut v)
+        v.text(" of memory.")
+        v.br()
+        v.text("written in ")
+        v.a("https://blood-lang.org") { v => v.class("link"); v.text("Blood") }
+        v.text(". there is no browser inside.")
+    }
+    v.p { v =>
+        v.class("warning")
+        v.strong { v => v.text("early version.") }
+    }
+}
+
+/// A star cut like a gem: one side of each point in the light, the other in the shade, and the rays
+/// it throws under the pointer.
+priv const STAR_LIT: str = "M12.00 12.50L9.35 8.86L12.00 1.90zM12.00 12.50L14.65 8.86L22.08 9.22zM12.00 12.50L16.28 13.89L18.23 21.08zM12.00 12.50L12.00 17.00L5.77 21.08zM12.00 12.50L7.72 13.89L1.92 9.22z"
+priv const STAR_SHADE: str = "M12.00 12.50L12.00 1.90L14.65 8.86zM12.00 12.50L22.08 9.22L16.28 13.89zM12.00 12.50L18.23 21.08L12.00 17.00zM12.00 12.50L5.77 21.08L7.72 13.89zM12.00 12.50L1.92 9.22L9.35 8.86z"
+priv const STAR_RAYS: str = "M19.76 1.82L21.64 -0.77M24.55 16.58L27.60 17.57M12.00 25.70L12.00 28.90M-0.55 16.58L-3.60 17.57M4.24 1.82L2.36 -0.77"
+
+priv fn draw_download(mut v: web.View<HeroMsg>) {
+    v.div { v =>
+        v.class("get")
+        v.a("${REPO}/releases/latest") { v =>
+            v.class("download")
+            v.svg("0 0 16 16") { v => v.aria_hidden(); v.svg_path("M8 2.2v8.2M4.4 7L8 10.6 11.6 7M3 13.6h10") }
+            v.strong { v => v.text("download") }
+            v.span { v => v.text("windows, 4.5 MB") }
+        }
+        v.a(REPO) { v =>
+            v.class("star")
+            v.aria_label("Give Bloodify a star on GitHub")
+            v.svg("0 0 24 24") { v =>
+                v.aria_hidden()
+                v.svg_path(STAR_LIT)
+                v.svg_path(STAR_SHADE)
+                v.svg_path(STAR_RAYS)
+            }
+            v.text("star on github")
+        }
+    }
+}
+
+priv fn draw_key(label: str, path: str, msg: HeroMsg, mut v: web.View<HeroMsg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.aria_label(label)
+        v.on_click(msg)
+        v.svg("0 0 16 16") { v => v.aria_hidden(); v.svg_path(path) }
+    }
+}
+
+/// Seconds as a player shows them: 0:07, 2:45.
+priv fn clock(seconds: u32) -> str {
+    let rest = seconds % 60u32
+    if rest < 10u32 { "${seconds / 60u32}:0$rest" } else { "${seconds / 60u32}:$rest" }
+}
+
+priv fn draw_bar(s: HeroState, mut v: web.View<HeroMsg>) {
+    v.div { v =>
+        v.class("bar")
+        v.role("group")
+        v.aria_label("Player")
+        v.div { v =>
+            v.class("bar-song")
+            draw_cover(s.song, mut v)
+            v.p { v =>
+                v.aria("live", "polite")
+                v.strong { v => v.text(song_name(s.song)) }
+                v.span { v => v.text(song_artist(s.song)) }
+            }
+        }
+        v.div { v =>
+            v.class("bar-keys")
+            draw_key("Previous song", "M13 3.2v9.6L5.6 8zM3.2 3h1.5v10H3.2z", .Step(false), mut v)
+            draw_key(if s.playing { "Pause" } else { "Play" }, if s.playing { "M4 3h2.8v10H4zM9.2 3H12v10H9.2z" } else { "M4.6 2.6v10.8L13.4 8z" }, .Toggle, mut v)
+            draw_key("Next song", "M3 3.2v9.6L10.4 8zM11.3 3h1.5v10h-1.5z", .Step(true), mut v)
+        }
+        v.div { v =>
+            v.class("bar-seek")
+            v.span { v => v.text(clock(s.second)) }
+            v.div { v =>
+                v.id("seek")
+                v.role("slider")
+                v.tabindex("0")
+                v.aria_label("Position in the song")
+                v.aria("valuemin", "0")
+                v.aria("valuemax", "${s.length.to_u32()}")
+                v.aria("valuenow", "${s.second}")
+                v.aria("valuetext", "${s.second} of ${s.length.to_u32()} seconds")
+                v.on_pointer_down(.SeekDown)
+                v.on_pointer_move(.SeekMove)
+                v.on_pointer_up(.SeekUp)
+                v.on_pointer_cancel(.SeekUp)
+                v.on_keydown(.SeekKey)
+            }
+            v.span { v => v.text(clock(s.length.to_u32())) }
+        }
+        v.button { v =>
+            v.type_attr("button")
+            v.class("bar-sound")
+            v.on_click(.Sound)
+            v.text(if s.muted { "turn sound on" } else { "turn sound off" })
+        }
+        v.p { v =>
+            v.class("try bar-try")
+            v.span { v => v.class("try-act"); v.text(if s.playing { "press pause. the blood stops in the air." } else if s.live { "drag the speaker to look around it." } else { "drag the bar to move the blood by hand." }) }
+        }
+    }
+}

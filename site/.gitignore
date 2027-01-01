@@ -1,0 +1,5 @@
+/.blood-web/
+/target/
+/dist/
+__pycache__/
+public/film/*/

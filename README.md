@@ -73,6 +73,7 @@ scripts\dev.cmd      # builds, runs and saves the output in build\dev.log
 - [AGENTS.md](AGENTS.md): the rules for changing the code.
 - [docs/architecture.md](docs/architecture.md): how the parts fit together.
 - [docs/releasing.md](docs/releasing.md): how to publish a version.
+- [site/README.md](site/README.md): the website.
 
 ## Licence
 
