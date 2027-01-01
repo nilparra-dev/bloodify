@@ -1,6 +1,9 @@
-<img src="assets/logo/banner.png" alt="Bloodify, with blood running down the B">
-
-# Bloodify
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/name-dark.png">
+    <img alt="Bloodify" src="assets/logo/name-light.png" width="400">
+  </picture>
+</div>
 
 Bloodify is a native Windows player for Spotify Premium, written in [Blood](https://github.com/anomalyco/blood). It has your playlists, albums, liked songs and artists, with search, a queue, media keys and a command palette on `Ctrl+K`.
 
