@@ -5,6 +5,7 @@
 ### Changed
 
 - Bloodify reserves about 12 MB less memory.
+- Home loads the covers of your playlists as you reach them, so it takes less memory until then.
 
 ## [0.1.0] - 2026-12-31
 

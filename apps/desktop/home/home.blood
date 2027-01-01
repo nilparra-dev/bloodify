@@ -107,6 +107,11 @@ priv fn CoverMemory.find(c: CoverMemory, key: str) -> Option<ui.ImageId> {
     .None
 }
 
+/// The image already shown for this cover, if any.
+priv fn CoverMemory.of(c: CoverMemory, artwork: music.Artwork, want_px: u64) -> Option<ui.ImageId> {
+    match artwork.image_for(want_px) { .Some(img) => c.find(cover_key(img.url, want_px)), .None => .None }
+}
+
 priv fn CoverMemory.keep(mut c: CoverMemory, artwork: music.Artwork, want_px: u64, image: ui.ImageId) {
     let key = match artwork.image_for(want_px) { .Some(img) => cover_key(img.url, want_px), .None => return }
     if c.find(key) is .Some(_) { return }
@@ -141,6 +146,9 @@ pub struct State {
     pub playlists: Vec<PlaylistItem>
     pub recent_pending: bool
     pub playlists_pending: bool
+    /// How many playlists, from the first, have asked for their cover. The section is below the
+    /// first screen and its covers are large, so each row waits until it is near.
+    pub covers_asked: u64
     /// Songs on repeat. A failure hides the section instead of showing an error beside the others.
     pub top: Vec<RecentItem>
     pub top_pending: bool
@@ -186,6 +194,8 @@ pub enum Msg {
     PlayTile(u64)
     PlayArtist(u64)
     PlayPlaylist(u64)
+    /// Asks for the covers of the first playlists, up to this many.
+    LoadCovers(u64)
 }
 
 pub fn State.new() -> State {
@@ -198,6 +208,7 @@ pub fn State.new() -> State {
         playlists: []
         recent_pending: false
         playlists_pending: false
+        covers_asked: 0u64
         top: []
         top_pending: false
         artists: []
@@ -495,6 +506,29 @@ priv fn grid_columns(row_w: f32, gap: f32) -> u64 {
     if fit < GRID_COLUMNS { GRID_COLUMNS } else { fit }
 }
 
+/// Width of a playlist card, and how many share a row.
+priv fn playlist_grid(inner_w: f32) -> (u64, f32) {
+    let gap = design.SPACE_2
+    let row_w = inner_w + design.SPACE_2 * 2.0
+    let columns = grid_columns(row_w, gap)
+    (columns, (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32())
+}
+
+/// Where the playlists are drawn, for [[covers_due]].
+pub fn playlists_id() -> ui.Id {
+    desktop.shell.page_id().child("home").child("home_scroll").child("home_body").child("playlists_section")
+}
+
+/// How many playlists need their cover when the section starts at `top`: those that start within
+/// half a window below the edge.
+pub fn covers_due(state: State, top: f32, window_w: f32, window_h: f32) -> u64 {
+    let room = window_h * 1.5 - top
+    if room <= 0.0 { return 0u64 }
+    let (columns, card_w) = playlist_grid(desktop.shell.panel_inner_w(window_w))
+    let rows = (room / (design.cover_card_h(card_w, true) + design.SPACE_3)).to_u64() + 1u64
+    std.num.min<u64>(rows * columns, state.playlists.len())
+}
+
 priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, now: desktop.shell.NowPlaying, mut v: ui.View<desktop.Msg>) {
     v.col("playlists_section", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_3 }) { mut v =>
         design.section_title(mut v, "heading", desktop.text.home_playlists_title(pal.lang), design.SONG_ROW_PAD_X, pal)
@@ -515,9 +549,7 @@ priv fn draw_playlists_section(state: State, pal: design.Palette, inner_w: f32, 
                 // Cards are inset so their covers line up with the text above and the rows' artwork.
                 let inset = design.PAGE_EDGE - design.PANEL_MARGIN - design.SPACE_2
                 let gap = design.SPACE_2
-                let row_w = inner_w + design.SPACE_2 * 2.0
-                let columns = grid_columns(row_w, gap)
-                let card_w = (row_w - gap * (columns - 1u64).to_f32()) / columns.to_f32()
+                let (columns, card_w) = playlist_grid(inner_w)
                 let i: u64 = 0u64
                 while i < state.playlists.len() {
                     v.row("playlist_row_${i}", ui.Box { w: .Fill, h: .Hug, gap, align: .Start, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
@@ -568,6 +600,8 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
                 state.active = false
                 state.recent_pending = false
                 state.playlists_pending = false
+                // Leaving cancels the covers on their way, so the next visit asks again.
+                state.covers_asked = 0u64
                 state.top_pending = false
                 state.artists_pending = false
                 state.lookups.clear()
@@ -594,6 +628,19 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             if !state.active { return desktop.shell.Outcome.none() }
             state.owner = ctx.owner
             start_load(ctx.lang, mut state, ctx.owner, true)
+        }
+        .LoadCovers(count) => {
+            if !state.active { return desktop.shell.Outcome.none() }
+            let requests = 0u64
+            while state.covers_asked < count && state.covers_asked < state.playlists.len() {
+                let i = state.covers_asked
+                state.covers_asked += 1u64
+                if state.playlists[i].image is .Some(_) { continue }
+                let cover = request_cover(state.covers, state.owner, state.playlists[i].playlist.artwork, PLAYLIST_ART_PX, mut requests)
+                state.playlists[i].request = cover.request
+                state.playlists[i].image = cover.image
+            }
+            desktop.shell.Outcome.requested(requests)
         }
         .Restore(cache) => {
             if state.settled || state.recent_status is .Ready || state.playlists_status is .Ready { return desktop.shell.Outcome.none() }
@@ -747,10 +794,10 @@ priv fn restore_from_cache(lang: music.Language, mut state: State, cache: music.
         let items: Vec<PlaylistItem> = []
         for playlist in cache.playlists {
             if items.len() >= PLAYLISTS_LIMIT { break }
-            let cover = request_cover(state.covers, owner, playlist.artwork, PLAYLIST_ART_PX, mut requests)
             let label = if playlist.owner_name.len() > 0u64 { "${playlist.name}, ${playlist.owner_name}" } else { playlist.name.clone() }
-            items.push(PlaylistItem { playlist: playlist.clone(), request: cover.request, image: cover.image, label })
+            items.push(PlaylistItem { playlist: playlist.clone(), image: state.covers.of(playlist.artwork, PLAYLIST_ART_PX), label })
         }
+        state.covers_asked = 0u64
         state.playlists = items
         state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
         state.playlists_at_ms = cache.playlists_at_ms
@@ -800,15 +847,15 @@ priv fn receive(lang: music.Language, mut state: State, move ev: music.CatalogEv
                 .Ok(page) => {
                     state.playlists_at_ms = now
                     let items: Vec<PlaylistItem> = []
-                    let requests: u64 = 0u64
                     for playlist in move page.items {
-                        let cover = request_cover(state.covers, state.owner, playlist.artwork, PLAYLIST_ART_PX, mut requests)
                         let label = if playlist.owner_name.len() > 0u64 { "${playlist.name}, ${playlist.owner_name}" } else { playlist.name.clone() }
-                        items.push(PlaylistItem { playlist, request: cover.request, image: cover.image, label })
+                        let image = state.covers.of(playlist.artwork, PLAYLIST_ART_PX)
+                        items.push(PlaylistItem { playlist, image, label })
                     }
+                    state.covers_asked = 0u64
                     state.playlists = items
                     state.playlists_status = if state.playlists.is_empty() { .Empty } else { .Ready }
-                    desktop.shell.Outcome.requested(requests + settle_lists(lang, mut state))
+                    desktop.shell.Outcome.requested(settle_lists(lang, mut state))
                 }
                 .Err(problem) => {
                     if state.playlists.is_empty() { state.playlists_status = .Failed { problem } }

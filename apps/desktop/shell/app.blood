@@ -1382,6 +1382,19 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
         }
+        if state.placement.visible && state.home.active && state.home.covers_asked < state.home.playlists.len() {
+            if runner.rect_of(ui.app.MAIN, desktop.home.playlists_id()) is .Some(at) {
+                let due = desktop.home.covers_due(state.home, at.y, state.window_w, state.window_h)
+                if due > state.home.covers_asked {
+                    let _ = runner.send(
+                        mut state,
+                        ui.app.MAIN,
+                        desktop.Msg.Home(desktop.home.Msg.LoadCovers(due)),
+                        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                    )
+                }
+            }
+        }
         // Artwork uploads wait while hidden; the bounded queue keeps the newest bitmaps and they
         // upload on the first visible pass after restore.
         if state.placement.visible {
