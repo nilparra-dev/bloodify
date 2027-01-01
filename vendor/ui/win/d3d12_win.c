@@ -4346,6 +4346,11 @@ uint64_t ui_gpu_render(
     // Upload dirty glyph atlas rows (2048 and 2048*4 are multiples of 256B pitch and 512B placement).
     uint32_t dy0 = 0u, dy1 = 0u;
     bool need_r8 = ui_text_take_dirty(g->text, &dy0, &dy1) && dy1 > dy0;
+    const uint8_t *r8 = need_r8 ? ui_text_atlas_whole(g->text) : NULL;
+    if (need_r8 && !r8) {
+        ui_text_mark_dirty_range(g->text, dy0, dy1);
+        need_r8 = false;
+    }
     uint32_t cy0 = 0u, cy1 = 0u;
     bool need_ct = false;
     bool ct_ready = false;
@@ -4375,7 +4380,7 @@ uint64_t ui_gpu_render(
     }
     if (need_r8) {
         uint32_t rows = dy1 - dy0;
-        memcpy(g->atlas_upload_ptr + (size_t)dy0 * UI_ATLAS_DIM, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
+        memcpy(g->atlas_upload_ptr + (size_t)dy0 * UI_ATLAS_DIM, r8 + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
         barrier_transition(g->cmd, g->atlas_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_TEXTURE_COPY_LOCATION dst_loc = {
             .pResource = g->atlas_tex,

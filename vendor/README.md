@@ -22,5 +22,6 @@ What they change, in `ui/win` unless it says otherwise:
 - Two frame slots and two swap chain buffers instead of three, and room for 16,384 glyphs a frame.
 - The first frame waits for one composition pass instead of two.
 - A window starts with empty frame buffers (`FrameBuffers.empty`, in `ui/window/core.blood`) that grow to what it draws, instead of room for the largest frame.
+- The glyph atlas reserves its 4 MB and takes memory only for the rows that hold glyphs. Direct3D copies it whole, so that path still takes all of it.
 
 To move to a new Blood release, copy the packages again in a commit of their own and reapply those changes. Offer upstream whatever is useful to others.
