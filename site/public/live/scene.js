@@ -209,7 +209,8 @@ class Camera {
   look() {
     const width = this.canvas.clientWidth
     const height = this.canvas.clientHeight
-    const speaker = clamp(width * 0.47, 480, 800)
+    const scale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 // see html in style.css
+    const speaker = clamp((width / scale) * 0.47, 480, 800) * scale
     const t = performance.now() / 1000
     const s = this.shake * 0.006
     const eye = [
@@ -219,7 +220,7 @@ class Camera {
     ]
     const fwd = norm(sub([Math.sin(t * 71) * s, Math.sin(t * 57 + 1) * s, 0.18 + Math.sin(t * 83 + 2) * s], eye))
     const right = norm(cross(fwd, [0, 0, 1]))
-    const shift = [(Math.min(width, 1500) * 0.4) / width, 0.02]
+    const shift = [(Math.min(width, 1500 * scale) * 0.4) / width, 0.02]
     return { eye, fwd, right, up: cross(right, fwd), fov: (height * 2.24) / (2 * DISTANCE * speaker), shift }
   }
 
