@@ -14,7 +14,7 @@ The live system services: `Http`, `Secrets`, `Hashing`, `Processes`, `Archives`,
 
 ## Http
 
-- 16 requests at a time and 32 waiting. Responses stop at 16 MiB and set `truncated`.
+- 8 requests at a time and up to 16 accepted. The threads are started as they are needed, because each one costs a megabyte. Responses stop at 16 MiB and set `truncated`.
 - Redirects never go from HTTPS to HTTP. To another site they lose the credentials, and are refused if they still carry a body.
 - A `GET` that fails on a reused connection is sent once more.
 - Errors never include an address or a header.

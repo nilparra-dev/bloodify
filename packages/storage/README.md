@@ -23,7 +23,7 @@ Files are written beside the old one and then renamed, so a crash can't leave ha
 - Only `https` addresses are accepted. Downloads stop at 8 MiB.
 - Requests for the same cover and size share one download. At most 32 can wait for it, and the store holds 256 jobs. Past that they fail at once.
 - Covers that are not square are cut to the middle.
-- Memory holds 8 MiB and the disk 512 MB by default. The least used go first.
+- Memory holds 2 MiB and the disk 512 MB by default. The least used go first.
 - If a large copy is missing or damaged, the store tries the next smaller one.
 
 ## Log

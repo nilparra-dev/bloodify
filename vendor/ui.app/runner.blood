@@ -690,6 +690,15 @@ pub fn Runner.window_handle<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id
     }
 }
 
+/// Where the node `id` of an open window was last shown, in points from the window's corner.
+@budget(max_heap_allocs: 0)
+pub fn Runner.rect_of<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, window: WinId, id: ui.Id) -> Option<ui.Rect> {
+    match find_live(r, window) {
+        .Some(ix) => r.live[ix].session.scene.rect_of(id)
+        .None => .None
+    }
+}
+
 pub fn Runner.window<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId) -> Option<ui.WindowInfo> needs { ui.WindowHost } {
     match find_live(r, id) {
         .Some(ix) => .Some(slot_window_info(r, ix))

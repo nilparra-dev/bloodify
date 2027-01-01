@@ -212,7 +212,7 @@ pub fn ShellCore.new(handle: u64, theme: ui.tokens.Theme) -> ui.engine.ShellCore
         handle: 0u64
         gpu: RenderQueue.new(1)
         theme
-        fb: ui.engine.FrameBuffers.new()
+        fb: ui.engine.FrameBuffers.empty()
         sidebar_w: 0.0
         presented: 0u64
         a11y_updates: 0u64

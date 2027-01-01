@@ -3,9 +3,9 @@
 /// LRU memory cache plus an LRU decoded bitmap cache on disk under `%LOCALAPPDATA%\Bloodify\artwork`.
 namespace storage
 
-/// In-memory artwork cache limit, 8 MiB of decoded RGBA8 pixels. Covers on screen already live in
+/// In-memory artwork cache limit, 2 MiB of decoded RGBA8 pixels. Covers on screen already live in
 /// the window's own images and the disk cache keeps decoded pixels, so a miss costs one file read.
-pub const ARTWORK_MEMORY_LIMIT_BYTES: u64 = 8u64 * 1024u64 * 1024u64
+pub const ARTWORK_MEMORY_LIMIT_BYTES: u64 = 2u64 * 1024u64 * 1024u64
 
 /// Largest artwork download accepted, 8 MiB.
 pub const ARTWORK_MAX_DOWNLOAD_BYTES: u64 = 8u64 * 1024u64 * 1024u64
@@ -1255,7 +1255,7 @@ priv fn ArtworkEngine.poll(w: ArtworkEngine, max: u64) -> Vec<music.ArtworkStore
     out
 }
 
-/// Live `music.ArtworkStore` with default limits (8 MiB in memory, disk limit from preferences).
+/// Live `music.ArtworkStore` with default limits (2 MiB in memory, disk limit from preferences).
 pub layer ArtworkStore.Live: music.ArtworkStore needs { music.Http, music.Wake, std.sys.Env, std.sys.Threads, std.sys.Fs, std.sys.Clock } {
     let engine: ArtworkEngine = artwork_engine_start(ArtworkLimits.defaults())
     defer artwork_engine_stop(move engine)

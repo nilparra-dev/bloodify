@@ -19,6 +19,7 @@ Package {
             "wh_secret_read",
             "wh_secret_delete",
             "wh_http_reserve",
+            "wh_http_active",
             "wh_http_cancel",
             "wh_http_cancel_all",
             "wh_http_is_cancelled",
