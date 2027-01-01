@@ -23,6 +23,14 @@ The only JavaScript of ours is `public/film.js`, the live scene and the player o
 
 The numbers on the page are those of [docs/benchmarks.md](../docs/benchmarks.md). When they change, change `app/chart.blood`, the first screen in `app/hero.blood`, the two sections in `builder/main.blood` and the glass in `film/bottles.py`.
 
+## Publishing
+
+`.github/workflows/site.yml` builds the site and publishes it to Cloudflare Workers whenever `site/` changes on `main`. It can also be run by hand from the Actions tab. `wrangler.jsonc` says where it is served, and `headers.txt` holds our response headers.
+
+Its token is in the `site` environment of the repository, which only takes deployments from `main`. It can edit Workers and read R2.
+
+The films come from the private R2 bucket `bloodify-site`, as one file named after its hash. To change them, film the scene again and run `tar -cf film.tar tall wide` in `public/film/`. Name the file after the first eight characters of its SHA-256, upload it to the bucket, and put the new name and hash in the workflow.
+
 ## The live scene
 
 The first screen simulates and draws its blood on the visitor's graphics card, with the kicks it hears in `public/media/song.mp3`. Another song needs no other change. That one is by Nil Parra and is not under the MIT licence.

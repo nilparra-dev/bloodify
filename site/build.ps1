@@ -33,6 +33,7 @@ try {
     Invoke-Step $blood ($store + @("build", "site.main", "-o", "target/site-build.exe"))
     if (Test-Path dist) { Remove-Item -Recurse -Force dist }
     Invoke-Step ".\target\site-build.exe" @("dist")
+    [IO.File]::AppendAllText((Join-Path $PSScriptRoot "dist\_headers"), [IO.File]::ReadAllText((Join-Path $PSScriptRoot "headers.txt")))
     if ($Serve) {
         Write-Host "http://localhost:$Port"
         Invoke-Step python @("serve.py", "$Port")
