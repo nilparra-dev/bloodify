@@ -7,7 +7,9 @@
     "directory": "./dist",
     "not_found_handling": "404-page"
   },
-  // The trial address. It goes away when the site moves to its own domain.
-  "workers_dev": true,
+  // Cloudflare makes the DNS record and the certificate. This is the only address: there is no copy on
+  // workers.dev that a search engine could find.
+  "routes": [{ "pattern": "bloodify.udyat.dev", "custom_domain": true }],
+  "workers_dev": false,
   "preview_urls": false
 }
