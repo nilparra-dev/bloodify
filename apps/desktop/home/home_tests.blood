@@ -33,13 +33,27 @@ test "home names playlist cards fully and marks its headings" {
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         let home = ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel").child("home")
         assert scene.a11y.speak(home.child("page_header").child("title")).contains("heading")
-        assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("songs").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title())
+        assert scene.a11y.speak(home.child("home_scroll").child("home_body").child("songs").child("recent_section").child("heading").child("label")).contains(desktop.text.home_recent_title(music.Language.English))
         let card = home.child("home_scroll").child("home_body").child("playlists_section")
             .child("playlist_row_8").child("playlist_card_8").child("card")
         let spoken = scene.a11y.speak(card)
         assert spoken.contains(long_name)
         assert spoken.contains(long_owner)
         assert spoken.contains("button")
+
+        // The playlists start below the first screen, so their covers wait until they are near.
+        let top = match scene.rect_of(desktop.home.playlists_id()) { .Some(at) => at.y, .None => -1.0 }
+        assert top > 0.0 && scene.rect_of(desktop.home.artists_id()) is .Some(_) && app.home.playlists[0].request is .None
+        assert desktop.home.covers_near(app.home, .Some(1440.0), .Some(1440.0), 1120.0, 720.0) == desktop.home.CoverRange {}
+        let first = desktop.home.covers_near(app.home, .Some(0.0), .Some(360.0), 1120.0, 720.0)
+        assert first.artists == 4u64 && first.from == 0u64 && first.to > 0u64 && first.to < app.home.playlists.len()
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.CoversNear(first)))
+        assert app.home.playlists[0].request is .Some(_) && app.home.playlists[first.to].request is .None
+        // Far down, the first covers are let go and the last ones are asked for.
+        let last = desktop.home.covers_near(app.home, .Some(-3000.0), .Some(-2400.0), 1120.0, 720.0)
+        assert last.artists == 0u64 && last.from > 0u64 && last.to == app.home.playlists.len()
+        shell_deliver(mut app, desktop.Msg.Home(desktop.home.Msg.CoversNear(last)))
+        assert app.home.playlists[0].request is .None && app.home.playlists[0].image is .None && app.home.playlists[last.from].request is .Some(_)
     }
 }
 
@@ -92,6 +106,42 @@ test "a played playlist outside the library is looked up and leads the shortcuts
         // The one Spotify will not name is left out without an error on screen.
         assert app.home.tiles[1].uri is .None
         assert app.home.recent_status is .Ready
+    }
+}
+
+test "Home draws a fresh disk snapshot without requests and refreshes only stale sections" {
+    provide { music.memory.Demo, std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Process.Test, desktop.updates.Transport.Live } {
+        let ctx = desktop.shell.Ctx { owner: music.new_owner(), window_w: 1120.0, window_h: 720.0 }
+        let cmds = ui.Cmds.new<desktop.Msg>()
+        let lib = music.demo.build_library()
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let now = desktop.shell.wall_clock_ms()
+        let track = music.demo.track(3u64)
+        let playlist_uri = lib.playlists[0].info.uri.clone()
+        let cache = music.CachedLibrary {
+            recent_plays: [music.RecentPlay { track: track.clone(), from: .Context(playlist_uri) }]
+            top_tracks: []
+            top_artists: []
+            recent_at_ms: now
+            top_tracks_at_ms: now
+            top_artists_at_ms: now
+            playlists_at_ms: now
+            ..music.demo.cached_library(lib)
+        }
+        let home = desktop.home.State.new()
+        let _ = desktop.home.on(mut home, .Restore(cache), ctx, mut cmds)
+        assert home.recent_status is .Ready && home.recent.len() == 1u64
+        assert home.playlists_status is .Ready && home.playlists.len() == 40u64
+        assert home.settled && !home.tiles.is_empty()
+        let entered = desktop.shell.PageMsg.Entered { owner: ctx.owner, route: .Home }
+        let fresh = desktop.home.on(mut home, .Page(entered.clone()), ctx, mut cmds)
+        assert fresh.requests == 0u64 && !home.recent_pending && !home.playlists_pending && !home.top_pending && !home.artists_pending
+        // An old recent section is fetched again while the still fresh playlists stay untouched.
+        home.recent_at_ms = 0u64
+        let stale = desktop.home.on(mut home, .Page(entered), ctx, mut cmds)
+        assert stale.requests == 1u64 && home.recent_pending && !home.playlists_pending && !home.top_pending && !home.artists_pending
+        assert home.recent_status is .Ready && !home.recent.is_empty()
+        cmds.drain { move _eff => () }
     }
 }
 

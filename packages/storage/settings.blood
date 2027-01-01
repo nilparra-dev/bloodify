@@ -19,6 +19,13 @@ priv enum StoredTheme {
 }
 
 @derive(std.Json, Copy, Eq, Show)
+priv enum StoredLanguage {
+    FollowWindows
+    English
+    Spanish
+}
+
+@derive(std.Json, Copy, Eq, Show)
 priv enum StoredStep {
     Account
     Player
@@ -39,6 +46,7 @@ priv enum StoredRepeat {
 priv struct StoredPreferences {
     client_id: str = ""
     theme: StoredTheme = .FollowWindows
+    language: StoredLanguage = .FollowWindows
     start_with_windows: bool = false
     close_to_tray: bool = true
     volume: i64 = 70i64
@@ -115,6 +123,7 @@ priv fn stored_to_preferences(s: StoredPreferences) -> music.Preferences {
     let raw = music.Preferences {
         client_id
         theme
+        language: match s.language { .FollowWindows => music.LanguageMode.FollowWindows, .English => music.LanguageMode.English, .Spanish => music.LanguageMode.Spanish }
         start_with_windows: s.start_with_windows
         close_to_tray: s.close_to_tray
         volume
@@ -147,6 +156,7 @@ priv fn preferences_to_stored(p: music.Preferences) -> StoredPreferences {
     StoredPreferences {
         client_id: p.client_id.clone()
         theme
+        language: match p.language { .FollowWindows => StoredLanguage.FollowWindows, .English => StoredLanguage.English, .Spanish => StoredLanguage.Spanish }
         start_with_windows: p.start_with_windows
         close_to_tray: p.close_to_tray
         volume: p.volume.to_i64()
@@ -227,6 +237,15 @@ priv fn settings_load_at(path: str, bad_path: str) -> Result<music.Preferences, 
                 .Err(problem) => .Err(problem)
             }
         }
+    }
+}
+
+/// The saved preferences, read at once, for what has to be right before the window opens. `.None`
+/// when there are none or they cannot be read, which [[music.Settings]] deals with later.
+pub fn saved_preferences() -> Option<music.Preferences> needs { std.sys.Fs, std.sys.Env } {
+    match settings_read(settings_path()) {
+        .Valid(p) => .Some(p)
+        _ => .None
     }
 }
 

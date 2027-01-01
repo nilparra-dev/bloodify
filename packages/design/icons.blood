@@ -44,6 +44,7 @@ pub enum Icon {
     Tray
     Key
     Devices
+    Globe
 }
 
 /// Size, colour and optional accessible label of one icon. An empty `label` makes the icon
@@ -183,6 +184,11 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, kind: Icon, size: f32, ink: ui.Color) {
             ring(mut c, s, st, 12.0, 12.0, 8.8)
             seg(mut c, s, st, 12.0, 12.0, 12.0, 7.0)
             seg(mut c, s, st, 12.0, 12.0, 16.0, 13.8)
+        }
+        .Globe => {
+            ring(mut c, s, st, 12.0, 12.0, 8.8)
+            seg(mut c, s, st, 3.2, 12.0, 20.8, 12.0)
+            poly(mut c, s, st, [pt(s, 12.0, 3.2), pt(s, 9.2, 6.6), pt(s, 8.2, 12.0), pt(s, 9.2, 17.4), pt(s, 12.0, 20.8), pt(s, 14.8, 17.4), pt(s, 15.8, 12.0), pt(s, 14.8, 6.6), pt(s, 12.0, 3.2)])
         }
         .Download => {
             seg(mut c, s, st, 12.0, 4.0, 12.0, 15.0)

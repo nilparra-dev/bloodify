@@ -379,6 +379,11 @@ pub service Catalog {
     fn known_releases() -> Vec<SongRelease>;
     /// Hands back releases found in an earlier run, so they are not searched again.
     fn remember_releases(releases: Vec<SongRelease>);
+    /// Closes the request gate until `until_wall_ms` on the wall clock, restoring a saved 429
+    /// wait across restarts. A time in the past does nothing.
+    fn restore_gate(until_wall_ms: u64);
+    /// HTTP calls and cache hits since this layer started.
+    fn stats() -> CatalogStats;
     /// Cancels every pending request of `owner`; their answers are dropped.
     fn cancel(owner: OwnerId);
     /// Cancels one pending request; its answer is dropped.
@@ -564,6 +569,8 @@ pub service Desktop {
     /// True when Windows is set to use the dark app theme. `ThemeMode.FollowWindows` reads
     /// this to choose between the dark and light palettes.
     fn system_prefers_dark() -> bool;
+    /// The Windows display language, or English when Bloodify is not translated to it.
+    fn system_language() -> Language;
     /// Checks the Authenticode signature of the file at `path` without launching it. A missing
     /// file answers `Problem.NotFound`. The status says whether the signature is valid, missing
     /// or invalid.

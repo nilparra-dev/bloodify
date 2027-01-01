@@ -2,7 +2,7 @@
 /// the built-in public key whose installer comes from this repository over https, stage the
 /// installer, and hand installation to the detached helper on restart or at the next launch.
 /// This file is a chrome feature: the shell gives it the shell owner and calls `on` on every
-/// pump tick, and the README documents the small wiring snippet.
+/// pump tick, and `take_settled` tells it which requests ended.
 namespace desktop.updates
 
 /// What the updater is doing, as one state enum for drawing.
@@ -47,6 +47,13 @@ pub struct State {
     pub current_version: str
     pub staged: Option<StagedUpdate>
     pub last_checked_ms: u64
+    /// Release notes of `notes_version`, which is the staged version or the running one.
+    pub notes_version: str
+    pub notes: str
+    pub notes_open: bool
+    /// True after an update until the user answers the banner that tells them.
+    pub announce: bool
+    skipped_version: str,
     booted: bool,
     step: Step,
     settled: u64,
@@ -57,6 +64,12 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Tick
+    /// The user asked to look for a new version without waiting for the daily check.
+    CheckNow
+    ToggleNotes
+    /// The user opened the notes from the banner shown after an update.
+    ShowNotes
+    CloseAnnouncement
     /// The user asked to restart and install the staged update now.
     ApplyNow
     Service(desktop.shell.ServiceAnswer)
@@ -72,6 +85,11 @@ priv fn new_state_impl() -> State {
         current_version: music.product.VERSION.clone()
         staged: .None
         last_checked_ms: 0u64
+        notes_version: ""
+        notes: ""
+        notes_open: false
+        announce: false
+        skipped_version: ""
         booted: false
         step: .None
         settled: 0u64
@@ -88,6 +106,37 @@ priv fn take_settled_impl(mut state: State) -> u64 {
     n
 }
 
+/// True when there are notes to read for the version that is ready or the one that is running.
+pub fn State.has_notes(state: State) -> bool {
+    if state.notes.len() == 0u64 { return false }
+    if state.staged is .Some(staged) && staged.version == state.notes_version { return true }
+    state.notes_version == state.current_version
+}
+
+/// One line of the release notes, without its Markdown marks.
+@derive(Eq, Show)
+pub struct NoteLine {
+    pub heading: bool
+    pub text: str
+}
+
+/// Splits release notes written like `CHANGELOG.md` into the lines to draw.
+pub fn note_lines(notes: str) -> Vec<NoteLine> {
+    let out: Vec<NoteLine> = []
+    for raw in std.text.lines(notes) {
+        let line = std.text.replace(std.text.trim(raw), "`", "")
+        if line.len() == 0u64 { continue }
+        if line.starts_with("### ") {
+            out.push(NoteLine { heading: true, text: line[4u64 ..].clone() })
+        } else if line.starts_with("- ") {
+            out.push(NoteLine { heading: false, text: "• ${line[2u64 ..]}" })
+        } else {
+            out.push(NoteLine { heading: false, text: line })
+        }
+    }
+    out
+}
+
 priv fn now_ms() -> u64 needs { std.sys.Clock } {
     let ns = std.time.wall_ns()
     if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
@@ -97,6 +146,7 @@ priv fn problem_detail(problem: music.Problem) -> str {
     match problem {
         .Offline { .. } => "network is unavailable"
         .RateLimited { .. } => "GitHub rate limit reached"
+        .QuotaExhausted { .. } => "request quota reached"
         .NotFound { .. } => "not found"
         .NotAllowed { .. } => "not allowed"
         .SessionExpired => "request expired"
@@ -123,6 +173,26 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
     if ctx.live && !state.booted { boot(mut state) }
     match msg {
         .Tick => tick(mut state, ctx, mut cmds),
+        .CheckNow => {
+            if !ctx.live || !(state.step is .None) || state.staged is .Some(_) { return desktop.shell.Outcome.none() }
+            // Asking for it is also the way to try a version that did not start once more.
+            state.skipped_version = ""
+            start_check(mut state, ctx, now_ms())
+        }
+        .ToggleNotes => {
+            state.notes_open = !state.notes_open
+            desktop.shell.Outcome.none()
+        }
+        .ShowNotes => {
+            state.announce = false
+            state.notes_open = true
+            cmds.send(desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Settings)))
+            desktop.shell.Outcome.none()
+        }
+        .CloseAnnouncement => {
+            state.announce = false
+            desktop.shell.Outcome.none()
+        }
         .ApplyNow => apply_now(mut state, ctx, mut cmds),
         .Service(answer) => {
             match answer {
@@ -145,6 +215,9 @@ priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
     let paths = paths_from_env()
     let saved = read_state_file(paths.state_file)
     state.last_checked_ms = saved.last_checked_ms
+    state.notes_version = saved.notes_version
+    state.notes = saved.notes
+    state.skipped_version = saved.skipped_version
 
     // A staged marker from an earlier run is still valid only while the installer matches its size.
     match read_pending(paths) {
@@ -179,9 +252,12 @@ priv fn boot(mut state: State) needs { std.sys.Fs, std.sys.Env } {
             match result.status {
                 "healthy" => {
                     state.phase = .Updated { version: result.version.clone() }
+                    state.announce = result.version == state.current_version
                 }
                 "rolled_back" => {
                     state.phase = .RolledBack { version: result.version.clone() }
+                    state.skipped_version = result.version.clone()
+                    persist(paths, state, "rolled_back", result.detail, "")
                 }
                 _ => {
                     state.phase = .Failed { detail: result.detail.clone() }
@@ -215,6 +291,9 @@ priv fn persist(paths: UpdatePaths, state: State, status: str, detail: str, avai
             .Some(s) => s.version.clone()
             .None => ""
         }
+        notes_version: state.notes_version.clone()
+        notes: state.notes.clone()
+        skipped_version: state.skipped_version.clone()
     }
     let _ = write_state_file(paths.state_file, saved)
 }
@@ -431,6 +510,11 @@ priv fn handle_signature(mut state: State, result: Result<music.HttpResponse, mu
         persist(paths, state, "up_to_date", detail, "")
         return 0u64
     }
+    if manifest.version == state.skipped_version {
+        state.phase = .RolledBack { version: manifest.version.clone() }
+        persist(paths, state, "rolled_back", "this version did not start before", "")
+        return 0u64
+    }
     if manifest.min_version.len() > 0u64 {
         if compare_versions(manifest.version, manifest.min_version) is .Some(c) && c < 0i32 {
             reject_state(mut state, paths, "manifest minimum_version is newer than the update version")
@@ -532,6 +616,8 @@ priv fn handle_installer(mut state: State, result: Result<music.HttpResponse, mu
         sha256: manifest.sha256.clone()
         size_bytes: resp.body.len()
     })
+    state.notes_version = manifest.version.clone()
+    state.notes = manifest.notes.clone()
     state.phase = .Staged { version: manifest.version.clone() }
     persist(paths, state, "staged", "", manifest.version)
     0u64

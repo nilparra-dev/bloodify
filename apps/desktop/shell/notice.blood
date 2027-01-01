@@ -9,10 +9,16 @@ pub enum NoticeKind {
     Offline
     SessionExpired
     PlayerStopped
+    RateLimited
     SetupRequired
     SignedOut
     SigningIn
+    Updated
 }
+
+/// A short rate limit is left to the page that asked; a wait this long or a quota failure gets
+/// the app-wide banner with its recovery time.
+pub const RATE_LIMIT_NOTICE_MS: u64 = 60_000u64
 
 /// Failure flags gathered from service answers. Each clears itself when a later answer shows
 /// the service recovered.
@@ -21,6 +27,9 @@ pub struct Notices {
     pub offline: bool = false
     pub session_expired: bool = false
     pub player_stopped: bool = false
+    /// Wall-clock milliseconds when a long rate limit or quota wait ends, or 0 when there is none.
+    pub rate_limited_until_ms: u64 = 0
+    pub rate_limit_quota: bool = false
 }
 
 pub fn Notices.new() -> Notices {
@@ -28,16 +37,49 @@ pub fn Notices.new() -> Notices {
 }
 
 /// Records a service failure. Transient or permanent service errors other than offline and an
-/// expired session are shown by the page that asked.
-pub fn Notices.problem(mut n: Notices, p: music.Problem) {
+/// expired session are shown by the page that asked unless they wait minutes or hours.
+pub fn Notices.problem(mut n: Notices, p: music.Problem, now_wall_ms: u64) {
     match p {
         .Offline { .. } => n.offline = true
         .SessionExpired => n.session_expired = true
-        .RateLimited { .. } => {}
+        .RateLimited { retry_after_ms } => {
+            if retry_after_ms >= RATE_LIMIT_NOTICE_MS {
+                let until = now_wall_ms.saturating_add(retry_after_ms)
+                if until > n.rate_limited_until_ms {
+                    n.rate_limited_until_ms = until
+                    n.rate_limit_quota = false
+                }
+            }
+        }
+        .QuotaExhausted { retry_after_ms } => {
+            let until = now_wall_ms.saturating_add(retry_after_ms)
+            if until >= n.rate_limited_until_ms {
+                n.rate_limited_until_ms = until
+                n.rate_limit_quota = true
+            }
+        }
         .NotAllowed { .. } => {}
         .NotFound { .. } => {}
         .Unexpected { .. } => {}
     }
+}
+
+/// Clears the long rate limit or quota notice after the gate opens again.
+pub fn Notices.clear_rate_limit(mut n: Notices) {
+    n.rate_limited_until_ms = 0u64
+    n.rate_limit_quota = false
+}
+
+/// Local `HH:MM` for a wall-clock deadline, or `""` when the deadline is unknown.
+pub fn clock_label(wall_ms: u64) -> str needs { std.sys.Clock } {
+    if wall_ms == 0u64 { return "" }
+    let ns = if wall_ms > 9_000_000_000_000u64 { 0u64 } else { wall_ms * 1_000_000u64 }
+    let ts = std.time.Timestamp { ns: ns.to_i64() }
+    let when = match try std.time.local(ts) {
+        .Ok(local) => local
+        .Err(_) => std.time.utc(ts)
+    }
+    std.time.format_civil(when, "%H:%M")
 }
 
 /// Any successful tagged answer proves the connection works and clears the offline notice.

@@ -28,12 +28,18 @@ pub struct App {
     pub pages_entered: bool
     pub session_requested: bool
     pub refreshed_account: str
+    pub cache_loaded: bool
     pub cached_base: music.CachedLibrary
     pub memory: MemorySync
     pub player_setup: music.PlayerSetup
     pub notices: Notices
+    /// Local `HH:MM` shown in the long rate-limit banner, built when the gate is saved or restored.
+    pub rate_limit_label: str
     pub live: bool
     pub windows_dark: bool
+    /// The language on screen, kept in step by [[App.sync_language]].
+    pub lang: music.Language
+    windows_language: music.Language
     /// The uploaded logo and the window scale it was made for.
     pub logo: Option<ui.ImageId>
     pub logo_scale: f32
@@ -97,12 +103,16 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         pages_entered: false
         session_requested: false
         refreshed_account: ""
+        cache_loaded: false
         cached_base: music.CachedLibrary {}
         memory: MemorySync {}
         player_setup: .NotInstalled
         notices: Notices.new()
+        rate_limit_label: ""
         live
         windows_dark
+        lang: .English
+        windows_language: music.Desktop.system_language()
         logo: .None
         logo_scale: 0.0
         pointer_down: false
@@ -128,6 +138,7 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         updates: desktop.updates.State.new()
         diagnostics: Diagnostics {}
     }
+    app.sync_language()
     let owner = app.background.shell_owner
     // the cache and preferences are what the first frame needs. In demo mode the player answers
     // cost nothing, so keep the five requests together; live mode starts the player queries after
@@ -143,6 +154,16 @@ pub fn App.new_for(live: bool) -> App needs { music.Player, music.Settings, musi
         app.background.expect(owner, 5u64)
     }
     app
+}
+
+/// Applies the language the preferences ask for, and writes again the text kept outside drawing:
+/// the sidebar's second lines and the tray menu. The launcher follows with the taskbar.
+pub fn App.sync_language(mut app: App) {
+    let next = app.preferences.language.resolve(app.windows_language)
+    if next == app.lang { return }
+    app.lang = next
+    app.sidebar.set_language(next)
+    sync_tray(mut app)
 }
 
 /// Starts the player's setup, playback and queue snapshot queries and tracks them under the
@@ -196,8 +217,9 @@ pub fn current_notice(s: App) -> Option<NoticeKind> {
     if s.notices.session_expired || s.session is .Expired { return .Some(.SessionExpired) }
     if s.notices.offline { return .Some(.Offline) }
     if s.notices.player_stopped { return .Some(.PlayerStopped) }
+    if s.notices.rate_limited_until_ms > 0u64 { return .Some(.RateLimited) }
     match s.session {
-        .Active { .. } => .None,
+        .Active { .. } => if s.updates.announce { .Some(.Updated) } else { .None },
         .SigningIn { .. } => if s.live { .Some(.SigningIn) } else { .None },
         .Expired => .Some(.SessionExpired),
         .NeedsClientId | .SignedOut => {
@@ -207,15 +229,32 @@ pub fn current_notice(s: App) -> Option<NoticeKind> {
     }
 }
 
-/// Records a service failure on the notice model.
-pub fn App.notice_problem(mut app: App, p: music.Problem) {
+/// Records a service failure on the notice model. A long gate from Spotify's services is saved
+/// to disk when `persist_gate` is true; Soloist and local services never close the Spotify gate.
+pub fn App.notice_problem(mut app: App, p: music.Problem, persist_gate: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if p is .SessionExpired {
         if app.session.is_active() || app.session is .Expired {
             app.notices.session_expired = true
         }
         return
     }
-    app.notices.problem(p)
+    let before = app.notices.rate_limited_until_ms
+    let now = wall_clock_ms()
+    app.notices.problem(p, now)
+    if persist_gate && app.live && app.notices.rate_limited_until_ms > before {
+        let until = app.notices.rate_limited_until_ms
+        storage.save_rate_gate(until)
+        let label = clock_label(until)
+        app.rate_limit_label = label.clone()
+        let kind = if app.notices.rate_limit_quota { "Spotify quota exhausted" } else { "Spotify rate limit" }
+        app.diagnostics.add(.Warn, "${kind}; requests pause until ${label}")
+    }
+}
+
+/// Wall-clock milliseconds since the Unix epoch, clamped to zero.
+pub fn wall_clock_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0i64 { 0u64 } else { (ns / 1_000_000i64).to_u64() }
 }
 
 /// Declares the window, its change callback, quit handling and the pump timer. The timer is
@@ -225,7 +264,7 @@ pub fn declare(s: App, mut sh: ui.app.Shell<ui.app.Main, desktop.Msg>) {
     let theme = if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let spec = ui.app.WindowSpec {
         kind: ui.app.WindowKind.Standard {
-            initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }
+            initial_size: ui.Size { w: s.placement.open_w, h: s.placement.open_h }
             min: .Some(ui.Size { w: design.WINDOW_MIN_W, h: design.WINDOW_MIN_H })
             close: ui.app.ClosePolicy.Ask
             visible: s.placement.visible
@@ -261,8 +300,8 @@ pub fn update(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>)
 
 priv fn update_impl(mut s: App, move msg: desktop.Msg, mut cmds: ui.Cmds<desktop.Msg>) -> ()
     needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, desktop.updates.Transport, music.Hashing, std.sys.Clock, std.sys.Process } {
-    let page_ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
-    let shell_ctx = Ctx { owner: s.background.shell_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
+    let page_ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live, lang: s.lang }
+    let shell_ctx = Ctx { owner: s.background.shell_owner, window_w: s.window_w, window_h: s.window_h, live: s.live, lang: s.lang }
     match msg {
         .Shell(m) => shell_message(mut s, move m, mut cmds),
         .Home(m) => { let o = desktop.home.on(mut s.home, move m, page_ctx, mut cmds); finish(mut s, page_ctx.owner, o, mut cmds) }
@@ -313,7 +352,7 @@ priv fn finish(mut s: App, owner: music.OwnerId, out: Outcome, mut cmds: ui.Cmds
 }
 
 priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match m {
         .Go(route) => {
             if s.nav.go(move route) { enter_route(mut s, mut cmds) }
@@ -353,7 +392,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
                 s.placement.reclamp_pending = true
             }
             if size_changed || scale_changed {
-                let ctx = Ctx { owner: s.nav.owner, window_w: w, window_h: h, live: s.live }
+                let ctx = Ctx { owner: s.nav.owner, window_w: w, window_h: h, live: s.live, lang: s.lang }
                 notify_resized(mut s, ctx, mut cmds)
             }
         }
@@ -421,7 +460,7 @@ priv fn shell_message(mut s: App, move m: desktop.ShellMsg, mut cmds: ui.Cmds<de
         }
         .OpenPalette => {
             let owner = s.background.shell_owner
-            let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
+            let ctx = Ctx { owner, window_w: s.window_w, window_h: s.window_h, live: s.live, lang: s.lang }
             s.palette.return_focus = s.last_focus
             let o = desktop.palette.on(mut s.palette, desktop.palette.Msg.Open, ctx, mut cmds)
             finish(mut s, owner, o, mut cmds)
@@ -575,7 +614,7 @@ pub fn sync_tray(mut app: App) {
     let ready = app.player_setup.is_ready() && !app.media.failed
     let playback = if ready { app.player.playback.clone() } else { music.Playback {} }
     let tooltip = tray_tooltip(playback, app.player_setup)
-    let menu = tray_menu(TrayState { playback, saved: app.player.saved, sleep: app.sleep.choice }, app.player_setup)
+    let menu = tray_menu(app.lang, TrayState { playback, saved: app.player.saved, sleep: app.sleep.choice }, app.player_setup)
     if app.tray.menu != menu || app.tray.tooltip != tooltip {
         app.tray.menu = menu
         app.tray.tooltip = tooltip
@@ -654,9 +693,18 @@ pub fn sync_integration(mut app: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn retry_notice(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let notice = current_notice(s)
     match move notice {
+        .Some(.RateLimited) => {
+            let until = s.notices.rate_limited_until_ms
+            if until == 0u64 || wall_clock_ms() >= until {
+                s.notices.clear_rate_limit()
+                s.rate_limit_label = ""
+                storage.clear_rate_gate()
+                enter_route(mut s, mut cmds)
+            }
+        }
         .Some(.PlayerStopped) => {
             let me = s.background.shell_owner
             let _ = music.Player.retry(me)
@@ -680,25 +728,20 @@ priv fn retry_notice(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 /// Follows a new account session: enters the initial page once the account is active, refreshes
 /// the shell library for an account, and keeps the notices in step.
 pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let previous = app.session.clone()
     let was_known = app.session_known
     app.session = session.clone()
     app.session_known = true
     app.notices.session(session)
     match session {
-        .Active { account_id, .. } => {
+        .Active { .. } => {
             if !app.pages_entered {
                 notify_entered(mut app, mut cmds)
             } else if was_known && !previous.is_active() {
                 cmds.send(desktop.Msg.Home(desktop.home.Msg.Reload))
             }
-            if app.refreshed_account != account_id {
-                app.refreshed_account = account_id.clone()
-                let me = app.background.shell_owner
-                let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
-                shell_started(mut app, 1u64, mut cmds)
-            }
+            if app.cache_loaded { refresh_sidebar_playlists(mut app, mut cmds) }
         }
         .Expired => {
             app.notices.session_expired = true
@@ -718,6 +761,22 @@ pub fn apply_session(mut app: App, session: music.Session, mut cmds: ui.Cmds<des
     }
 }
 
+/// Refreshes the sidebar playlists once per account unless the cached snapshot is still fresh.
+pub fn refresh_sidebar_playlists(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) needs { music.Catalog, std.sys.Clock } {
+    let account_id = match app.session {
+        .Active { account_id, .. } => account_id.clone(),
+        _ => return
+    }
+    if app.refreshed_account == account_id { return }
+    app.refreshed_account = account_id.clone()
+    let now = wall_clock_ms()
+    let fresh = app.cached_base.playlists_at_ms > 0u64 && now.saturating_sub(app.cached_base.playlists_at_ms) < desktop.home.PLAYLISTS_TTL_MS
+    if fresh { return }
+    let me = app.background.shell_owner
+    let _ = music.Catalog.playlists(me, music.PageCursor { offset: 0u64, limit: 50u64 })
+    shell_started(mut app, 1u64, mut cmds)
+}
+
 /// Records `count` requests the shell started and asks for a pump in the same turn.
 pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     if count == 0u64 { return }
@@ -728,9 +787,9 @@ pub fn shell_started(mut app: App, count: u64, mut cmds: ui.Cmds<desktop.Msg>) {
 
 /// Retires the old page owner, cancels its requests and tells the routed pages they were left.
 pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let old_owner = s.nav.owner
-    let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
+    let old_ctx = Ctx { owner: old_owner, window_w: s.window_w, window_h: s.window_h, live: s.live, lang: s.lang }
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
     let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
     let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Left), old_ctx, mut cmds); finish(mut s, old_owner, o, mut cmds)
@@ -756,16 +815,16 @@ pub fn enter_route(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
 }
 
 priv fn notify_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.pages_entered { return }
     s.pages_entered = true
     send_entered(mut s, mut cmds)
 }
 
 priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     s.diagnostics.add(.Info, "page: ${route_text(s.nav.current)}")
-    let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live }
+    let ctx = Ctx { owner: s.nav.owner, window_w: s.window_w, window_h: s.window_h, live: s.live, lang: s.lang }
     let route = s.nav.current.clone()
     let entered = PageMsg.Entered { owner: ctx.owner, route }
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
@@ -774,11 +833,12 @@ priv fn send_entered(mut s: App, mut cmds: ui.Cmds<desktop.Msg>)
     let o = desktop.artist.on(mut s.artist, desktop.artist.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.search.on(mut s.search, desktop.search.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.setup.on(mut s.setup, desktop.setup.Msg.Page(entered.clone()), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
+    if s.nav.current is .Settings && s.session_known { s.settings.show_known(s.preferences, s.session, s.player_setup) }
     let o = desktop.settings.on(mut s.settings, desktop.settings.Msg.Page(entered), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
 }
 
 priv fn notify_resized(mut s: App, ctx: Ctx, mut cmds: ui.Cmds<desktop.Msg>)
-    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env } {
+    needs { music.Catalog, music.Account, music.Player, music.Settings, music.LibraryCache, music.ArtworkStore, music.Desktop, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let o = desktop.home.on(mut s.home, desktop.home.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.library.on(mut s.library, desktop.library.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
     let o = desktop.collection.on(mut s.collection, desktop.collection.Msg.Page(PageMsg.Resized), ctx, mut cmds); finish(mut s, ctx.owner, o, mut cmds)
@@ -801,6 +861,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
     let pal = design.Palette {
         pointer_down: s.pointer_down
         keyboard: s.keyboard
+        lang: s.lang
         hair: if s.placement.scale > 0.0 { 1.0 / s.placement.scale } else { 1.0 }
         ..design.resolve(s.preferences.theme, s.windows_dark)
     }
@@ -825,7 +886,7 @@ pub fn draw(_win: ui.app.Main, s: App, mut v: ui.View<desktop.Msg>) {
                         draw_sidebar(s.sidebar, s.nav, pal, screen, mut v)
                         v.col("content_margin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.col("content_panel", ui.Box { w: .Fill, h: .Fill, style: panel_style }) { mut v =>
-                                draw_notice(mut v, notice, pal)
+                                draw_notice(mut v, notice, s.rate_limit_label, pal)
                                 draw_page(s, pal, page_screen, mut v)
                             }
                         }
@@ -883,18 +944,20 @@ pub fn now_playing(player: desktop.player.State) -> NowPlaying {
 }
 
 /// Draws the single app-wide notice banner above the routed page.
-priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal: design.Palette) {
+priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, rate_limit_label: str, pal: design.Palette) {
     let kind = match notice {
         .Some(k) => k,
         .None => return
     }
     let text = match kind {
-        .Offline => desktop.text.notice_offline()
-        .SessionExpired => desktop.text.notice_session_expired()
-        .PlayerStopped => desktop.text.notice_player_stopped()
-        .SetupRequired => desktop.text.notice_setup_required()
-        .SignedOut => desktop.text.notice_signed_out()
-        .SigningIn => desktop.text.notice_signing_in()
+        .Offline => desktop.text.notice_offline(pal.lang)
+        .SessionExpired => desktop.text.notice_session_expired(pal.lang)
+        .PlayerStopped => desktop.text.notice_player_stopped(pal.lang)
+        .RateLimited => desktop.text.notice_rate_limited(pal.lang, rate_limit_label)
+        .SetupRequired => desktop.text.notice_setup_required(pal.lang)
+        .SignedOut => desktop.text.notice_signed_out(pal.lang)
+        .SigningIn => desktop.text.notice_signing_in(pal.lang)
+        .Updated => desktop.text.notice_updated(pal.lang)
     }
     let banner_st = v.style(ui.Style {
         bg: .Some(pal.raised)
@@ -904,18 +967,22 @@ priv fn draw_notice(mut v: ui.View<desktop.Msg>, notice: Option<NoticeKind>, pal
     })
     let message_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
     v.row("notice", ui.Box { w: .Fill, h: .Fixed { pt: design.PAGE_HEADER_H }, align: .Center, gap: design.SPACE_3, style: banner_st }) { mut v =>
-        design.icon(mut v, "notice_icon", .Warning, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
+        design.icon(mut v, "notice_icon", if kind is .Updated { design.Icon.Check } else { design.Icon.Warning }, design.IconSpec { size: design.ICON_SM, color: pal.text_muted })
         v.text("notice_text", text, message_st)
         v.space()
         match kind {
-            .Offline => design.button(mut v, "notice_retry", desktop.text.action_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry)),
-            .SessionExpired => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
-            .SetupRequired => design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
-            .SignedOut => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
-            .SigningIn => design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .Offline | .RateLimited => design.button(mut v, "notice_retry", desktop.text.action_retry(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry)),
+            .SessionExpired => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .SetupRequired => design.button(mut v, "notice_setup", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .SignedOut => design.button(mut v, "notice_sign_in", desktop.text.action_sign_in(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .SigningIn => design.button(mut v, "notice_setup", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup))),
+            .Updated => {
+                design.button(mut v, "notice_close", desktop.text.action_close(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Updates(desktop.updates.Msg.CloseAnnouncement))
+                design.button(mut v, "notice_notes", desktop.text.action_whats_new(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Updates(desktop.updates.Msg.ShowNotes))
+            }
             .PlayerStopped => {
-                design.button(mut v, "notice_retry", desktop.text.action_retry(), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry))
-                design.button(mut v, "notice_setup", desktop.text.action_open_setup(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
+                design.button(mut v, "notice_retry", desktop.text.action_retry(pal.lang), design.ButtonSpec { kind: .Primary }, pal, desktop.Msg.Shell(desktop.ShellMsg.Retry))
+                design.button(mut v, "notice_setup", desktop.text.action_open_setup(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(Route.Setup)))
             }
         }
     }
@@ -930,7 +997,7 @@ fn draw_page(s: App, pal: design.Palette, screen: Screen, mut v: ui.View<desktop
         .Playlist { .. } | .Album { .. } | .LikedSongs => desktop.collection.draw(s.collection, pal, screen, mut v),
         .Artist { .. } => desktop.artist.draw(s.artist, pal, screen, mut v),
         .Setup => desktop.setup.draw(s.setup, pal, screen, mut v),
-        .Settings => desktop.settings.draw(s.settings, pal, screen, mut v),
+        .Settings => desktop.settings.draw(s.settings, s.updates, s.live, pal, screen, mut v),
     }
 }
 
@@ -1160,17 +1227,34 @@ pub fn launch(live: bool) -> u8
 /// Runs the desktop window until it closes or quits. Every service comes from the `provide`
 /// block in `main`.
 ///
+/// Reads the preferences before the window opens, so its first frame already has the user's place,
+/// size, theme and language instead of changing to them in sight.
+priv fn open_as_saved(mut state: App) needs { std.sys.Fs, std.sys.Env, windows_host.NativeSys } {
+    let .Some(prefs) = storage.saved_preferences() else { return }
+    state.preferences = prefs
+    state.sync_language()
+    if place_window(state.preferences, monitor_areas(windows_host.monitor_work_areas())) is .Some(placement) {
+        state.placement.open_w = placement.w.to_f32()
+        state.placement.open_h = placement.h.to_f32()
+        state.window_w = state.placement.open_w
+        state.window_h = state.placement.open_h
+        state.sidebar.resize(state.window_h)
+        windows_host.place_on_open(placement.pixels)
+    }
+}
+
 /// Live startup order, arranged so the cached library can reach the first frame with as little
 /// work ahead of it as possible:
 /// 1. Claim the single-instance lock and open the runner.
 /// 2. Register the bundled fonts before the first frame.
-/// 3. Build the state and submit only the two requests the first frame uses (preferences and
+/// 3. Build the state, read the preferences for the place, size, theme and language of the window, and
+///    submit only the two requests the first frame uses (preferences and
 ///    the cached library); the player snapshot queries start after the first frame.
 /// 4. Run the first turn, which declares and opens the window, draws and presents the first frame.
 /// 5. After that frame: print its timing, start the live player queries, mark the install healthy,
 ///    send the first updater tick and show the tray on the next loop pass. The cached library
 ///    answer is pumped by the 16 ms pump timer so the second frame shows the sidebar and page.
-/// 6. While the window is hidden to the tray, its 250 ms pump still drains playback, media and tray
+/// 6. While the window is hidden to the tray, its one-second pump still drains playback, media and tray
 ///    events and updates SMTC/tray, but draws build no nodes, geometry is not polled and artwork
 ///    uploads wait until the window is visible again. While visible, geometry is read on the
 ///    first turn, on resize, on the geometry timer and on pump ticks.
@@ -1196,6 +1280,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     let state_started = std.perf.now_ns()
     music.ArtworkStore.set_display_scale(sharpest_scale(monitor_areas(windows_host.monitor_work_areas())))
     let state = if live { App.new_live() } else { App.new() }
+    if live { open_as_saved(mut state) }
     state.diagnostics.debug = options.debug
     state.diagnostics.start(live, if live { storage.Logger.app().last_line() } else { .None })
     flush_diagnostics(mut state.diagnostics, live)
@@ -1208,6 +1293,7 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     if timings { print_timing("state", elapsed_ms(state_started, std.perf.now_ns())) }
     let healthy_marked = false
     let shown_taskbar = windows_host.TaskbarState {}
+    let tasks_lang: Option<music.Language> = .None
     let input = windows_host.InputState {}
     let first_frame_done = false
     let memory_release = MemoryRelease.new(std.perf.now_ns())
@@ -1242,7 +1328,6 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             if timings { print_timing("first-frame", elapsed_ms(started_ns, std.perf.now_ns())) }
             if live {
                 request_player_snapshots(mut state)
-                let _ = windows_host.set_taskbar_tasks(taskbar_tasks())
             }
         }
         // A service or a tray, media or launch event has news; ask every queue now.
@@ -1296,6 +1381,19 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
                 desktop.Msg.Shell(desktop.ShellMsg.GeometryTick),
                 { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
             )
+        }
+        if state.placement.visible && state.home.active {
+            let artists: Option<f32> = match runner.rect_of(ui.app.MAIN, desktop.home.artists_id()) { .Some(at) => .Some(at.y), .None => .None }
+            let playlists: Option<f32> = match runner.rect_of(ui.app.MAIN, desktop.home.playlists_id()) { .Some(at) => .Some(at.y), .None => .None }
+            let near = desktop.home.covers_near(state.home, artists, playlists, state.window_w, state.window_h)
+            if near != state.home.near {
+                let _ = runner.send(
+                    mut state,
+                    ui.app.MAIN,
+                    desktop.Msg.Home(desktop.home.Msg.CoversNear(near)),
+                    { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+                )
+            }
         }
         // Artwork uploads wait while hidden; the bounded queue keeps the newest bitmaps and they
         // upload on the first visible pass after restore.
@@ -1363,8 +1461,13 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
             state.placement.tray_available = shown.is_ok()
         }
 
+        if live && first_frame_done && tasks_lang != .Some(state.lang) {
+            let _ = windows_host.set_taskbar_tasks(taskbar_tasks(state.lang))
+            tasks_lang = .Some(state.lang)
+        }
+
         if live && state.placement.visible {
-            let bar = taskbar_state(state.player.playback, state.player.saved, state.player_setup)
+            let bar = taskbar_state(state.lang, state.player.playback, state.player.saved, state.player_setup)
             // Windows can refuse while the button is being made, so it is offered again next turn.
             if shown_taskbar != bar && windows_host.show_taskbar(windows_host.app_window(), bar) { shown_taskbar = bar }
         }
@@ -1434,6 +1537,12 @@ pub fn launch_with(live: bool, options: LaunchOptions, started_ns: u64) -> u8
     }
 
     timing.finish()
+    if live {
+        let stats = music.Catalog.stats()
+        if stats.requests > 0u64 || stats.cache_hits > 0u64 {
+            state.diagnostics.add(.Info, "Spotify requests: ${stats.requests}, cache hits: ${stats.cache_hits}")
+        }
+    }
     state.diagnostics.finish()
     flush_diagnostics(mut state.diagnostics, live)
     if state.placement.visible && observe_window(runner) is .Some(geometry) {

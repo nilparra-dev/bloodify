@@ -139,7 +139,10 @@ uint32_t       ui_text_shape_band(
     ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap, uint32_t frame_clips
 );
 bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
+// Only the rows that hold glyphs can be read.
 const uint8_t *ui_text_atlas(const UiText *t);
+// The same with every row readable, to copy it whole to the graphics card. NULL without memory.
+const uint8_t *ui_text_atlas_whole(UiText *t);
 // Changes when glyphs already drawn may have moved in the atlas.
 uint32_t ui_text_atlas_gen(const UiText *t);
 // Forces the entire atlas dirty (e.g., after D3D12 device-removed recovery rebuilds the GPU atlas).

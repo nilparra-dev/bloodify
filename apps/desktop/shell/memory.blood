@@ -37,6 +37,7 @@ pub fn remember_playback(mut app: App, mut cmds: ui.Cmds<desktop.Msg>) {
 pub fn adopt_preferences(mut app: App, prefs: music.Preferences, mut cmds: ui.Cmds<desktop.Msg>) {
     let mine = app.preferences.clone()
     app.preferences = prefs.clone()
+    app.sync_language()
     if copy_settings(mut app) { app.memory.prefs_dirty = true }
     if mine.window_placed {
         app.preferences.window_x = mine.window_x

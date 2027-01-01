@@ -1,513 +1,560 @@
-/// Every piece of interface text, in English. Views read from here; no other file writes user
-/// facing sentences.
+/// Every piece of interface text, in English and Spanish. Views read from here; no other file
+/// writes user facing sentences. Drawing takes the language from `Palette.lang` and message
+/// handling from `Ctx.lang`.
 namespace desktop.text
+
+priv fn es(lang: music.Language) -> bool { lang == .Spanish }
+
+/// A count with the thousands separator of the language: "10,000" or "10.000".
+priv fn count(lang: music.Language, n: u64) -> str {
+    let text = music.format_count(n)
+    if es(lang) { std.text.replace(text, ",", ".") } else { text }
+}
 
 /// Window title: the product name.
 pub fn window_title() -> str {
     music.product.NAME.clone()
 }
 
-/// Former stderr message for builds without live services; live mode now starts the app.
-pub fn need_demo() -> str {
-    "Bloodify: live services are not connected yet. Run with --demo to open the demo library."
-}
+// Navigation and sidebar
 
-// --- Navigation and sidebar ---
-
-pub fn nav_home() -> str { "Home" }
-pub fn nav_search() -> str { "Search" }
-pub fn nav_library() -> str { "Your Library" }
-pub fn nav_setup() -> str { "Set Up Playback" }
-pub fn nav_settings() -> str { "Settings" }
-pub fn nav_playlists() -> str { "Playlists" }
-pub fn search_clear() -> str { "Clear" }
-pub fn nav_find() -> str { "Quick find" }
+pub fn nav_home(lang: music.Language) -> str { if es(lang) { "Inicio" } else { "Home" } }
+pub fn nav_search(lang: music.Language) -> str { if es(lang) { "Buscar" } else { "Search" } }
+pub fn nav_library(lang: music.Language) -> str { if es(lang) { "Tu biblioteca" } else { "Your Library" } }
+pub fn nav_setup(lang: music.Language) -> str { if es(lang) { "Configurar reproducción" } else { "Set Up Playback" } }
+pub fn nav_settings(lang: music.Language) -> str { if es(lang) { "Ajustes" } else { "Settings" } }
+pub fn nav_playlists(lang: music.Language) -> str { if es(lang) { "Listas" } else { "Playlists" } }
+pub fn search_clear(lang: music.Language) -> str { if es(lang) { "Borrar" } else { "Clear" } }
+pub fn nav_find(lang: music.Language) -> str { if es(lang) { "Búsqueda rápida" } else { "Quick find" } }
 pub fn nav_find_keys() -> str { "Ctrl+K" }
-pub fn nav_back() -> str { "Back" }
-pub fn nav_forward() -> str { "Forward" }
+pub fn nav_back(lang: music.Language) -> str { if es(lang) { "Atrás" } else { "Back" } }
+pub fn nav_forward(lang: music.Language) -> str { if es(lang) { "Adelante" } else { "Forward" } }
 
-pub fn playlists_loading() -> str { "Loading playlists…" }
-pub fn playlists_empty() -> str { "No playlists yet" }
-pub fn playlists_failed() -> str { "Playlists could not be loaded" }
+pub fn playlists_loading(lang: music.Language) -> str { if es(lang) { "Cargando listas…" } else { "Loading playlists…" } }
+pub fn playlists_empty(lang: music.Language) -> str { if es(lang) { "Aún no hay listas" } else { "No playlists yet" } }
+pub fn playlists_failed(lang: music.Language) -> str { if es(lang) { "No se han podido cargar las listas" } else { "Playlists could not be loaded" } }
 
-// --- Home ---
+// Home
 
-pub fn home_empty_title() -> str { "Nothing played yet" }
-pub fn home_empty_body() -> str { "Songs you play show up here." }
+pub fn home_empty_title(lang: music.Language) -> str { if es(lang) { "Aún no has escuchado nada" } else { "Nothing played yet" } }
+pub fn home_empty_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones que escuches." } else { "Songs you play show up here." } }
 
-// --- Library ---
+// Collection (playlists, albums, liked songs)
 
-pub fn library_empty_title() -> str { "Your library is empty" }
-pub fn library_empty_body() -> str { "Playlists, albums and artists you save are listed here." }
-
-// --- Collection (playlists, albums, liked songs) ---
-
-pub fn collection_loading() -> str { "Loading songs…" }
-pub fn collection_empty_title() -> str { "This playlist is empty" }
-pub fn collection_empty_body() -> str { "Songs added to it appear here." }
-pub fn collection_unavailable_title() -> str { "Songs are not available" }
-pub fn collection_unavailable_body() -> str { "Spotify does not share the songs of this playlist." }
-pub fn collection_failed_title() -> str { "This playlist could not be loaded" }
+pub fn collection_empty_title(lang: music.Language) -> str { if es(lang) { "Esta lista está vacía" } else { "This playlist is empty" } }
+pub fn collection_empty_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones que añadas." } else { "Songs added to it appear here." } }
+pub fn collection_unavailable_title(lang: music.Language) -> str { if es(lang) { "Las canciones no están disponibles" } else { "Songs are not available" } }
+pub fn collection_unavailable_body(lang: music.Language) -> str { if es(lang) { "Spotify no comparte las canciones de esta lista." } else { "Spotify does not share the songs of this playlist." } }
 
 /// "1 song" or "10,000 songs".
-pub fn song_count(n: u64) -> str {
-    if n == 1u64 { "1 song" } else { "${music.format_count(n)} songs" }
+pub fn song_count(lang: music.Language, n: u64) -> str {
+    if es(lang) {
+        if n == 1u64 { "1 canción" } else { "${count(lang, n)} canciones" }
+    } else if n == 1u64 { "1 song" } else { "${count(lang, n)} songs" }
 }
 
-priv fn offline_sentence() -> str {
-    "No connection. Check your network and try again."
+priv fn offline_sentence(lang: music.Language) -> str {
+    if es(lang) { "Sin conexión. Comprueba la red e inténtalo de nuevo." } else { "No connection. Check your network and try again." }
 }
 
-priv fn rate_limited_sentence() -> str {
-    "Spotify asked to wait a moment. Wait a little, then try again."
+priv fn rate_limited_sentence(lang: music.Language) -> str {
+    if es(lang) { "Spotify pide esperar un momento. Espera un poco e inténtalo de nuevo." } else { "Spotify asked to wait a moment. Wait a little, then try again." }
+}
+
+priv fn quota_sentence(lang: music.Language) -> str {
+    if es(lang) { "Esta app ha agotado el límite de peticiones de Spotify. Espera a que se recupere e inténtalo de nuevo." } else { "Spotify's request limit for this app is used up. Wait until it recovers, then try again." }
 }
 
 /// A sentence for a failure, with a next step.
-pub fn problem_line(p: music.Problem) -> str {
+pub fn problem_line(lang: music.Language, p: music.Problem) -> str {
     match p {
-        .Offline { .. } => offline_sentence()
-        .RateLimited { .. } => rate_limited_sentence()
-        .NotAllowed { .. } => "This account is not on the app's allow list. Use the account that owns the app or ask its owner to add you."
-        .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
-        .NotFound { .. } => "Spotify does not have this item. Go back and pick another."
-        .Unexpected { .. } => "Something went wrong. Try again."
+        .Offline { .. } => offline_sentence(lang)
+        .RateLimited { .. } => rate_limited_sentence(lang)
+        .QuotaExhausted { .. } => quota_sentence(lang)
+        .NotAllowed { .. } => if es(lang) { "Esta cuenta no puede usar esta app de Spotify. Inicia sesión con la cuenta que la creó o pide a su dueño que te añada." } else { "This account can't use this Spotify app. Sign in with the account that created it, or ask its owner to add you." }
+        .SessionExpired => if es(lang) { "Tu sesión de Spotify ha caducado. Vuelve a iniciar sesión desde Configurar reproducción." } else { "Your Spotify session expired. Sign in again from Set Up Playback." }
+        .NotFound { .. } => if es(lang) { "Spotify no tiene este elemento. Vuelve atrás y elige otro." } else { "Spotify does not have this item. Go back and pick another." }
+        .Unexpected { .. } => if es(lang) { "Algo ha fallado. Inténtalo de nuevo." } else { "Something went wrong. Try again." }
     }
 }
 
-// --- Artist ---
+// Search
 
-pub fn artist_title() -> str { "Artist" }
-pub fn artist_empty_title() -> str { "Nothing here yet" }
-pub fn artist_empty_body() -> str { "Albums and singles by this artist are listed here." }
+pub fn search_empty_title(lang: music.Language) -> str { if es(lang) { "Busca tu música" } else { "Search your music" } }
+pub fn search_empty_body(lang: music.Language) -> str { if es(lang) { "Encuentra canciones, álbumes, artistas y listas." } else { "Find songs, albums, artists and playlists." } }
 
-// --- Search ---
+// Player bar
 
-pub fn search_empty_title() -> str { "Search your music" }
-pub fn search_empty_body() -> str { "Find songs, albums, artists and playlists." }
+pub fn player_nothing(lang: music.Language) -> str { if es(lang) { "No suena nada" } else { "Nothing playing" } }
+pub fn player_play(lang: music.Language) -> str { if es(lang) { "Reproducir" } else { "Play" } }
+pub fn player_pause(lang: music.Language) -> str { if es(lang) { "Pausar" } else { "Pause" } }
+pub fn player_prev(lang: music.Language) -> str { if es(lang) { "Anterior" } else { "Previous" } }
+pub fn player_next(lang: music.Language) -> str { if es(lang) { "Siguiente" } else { "Next" } }
+pub fn player_queue(lang: music.Language) -> str { if es(lang) { "Cola" } else { "Queue" } }
+pub fn player_unknown_artist(lang: music.Language) -> str { if es(lang) { "Artista desconocido" } else { "Unknown artist" } }
 
-// --- Player bar ---
+pub fn player_mute(lang: music.Language) -> str { if es(lang) { "Silenciar" } else { "Mute" } }
+pub fn player_unmute(lang: music.Language) -> str { if es(lang) { "Volver a activar el sonido" } else { "Turn sound back on" } }
+pub fn player_collapse(lang: music.Language) -> str { if es(lang) { "Cerrar la pantalla de reproducción" } else { "Close the now playing screen" } }
+pub fn player_playing_from(lang: music.Language, name: str) -> str { if es(lang) { "Suena desde ${name}" } else { "Playing from ${name}" } }
+pub fn play_list(lang: music.Language, name: str) -> str { if es(lang) { "Reproducir ${name}" } else { "Play ${name}" } }
+pub fn pause_list(lang: music.Language, name: str) -> str { if es(lang) { "Pausar ${name}" } else { "Pause ${name}" } }
 
-pub fn player_nothing() -> str { "Nothing playing" }
-pub fn player_play() -> str { "Play" }
-pub fn player_pause() -> str { "Pause" }
-pub fn player_prev() -> str { "Previous" }
-pub fn player_next() -> str { "Next" }
-pub fn player_queue() -> str { "Queue" }
-pub fn player_queue_hide() -> str { "Hide queue" }
-pub fn player_unknown_artist() -> str { "Unknown artist" }
+// Cover viewer
 
-pub fn player_mute() -> str { "Mute" }
-pub fn player_unmute() -> str { "Turn sound back on" }
-pub fn player_collapse() -> str { "Close the now playing screen" }
-pub fn player_go_album() -> str { "Open the album" }
-pub fn player_go_artist() -> str { "Open the artist" }
-pub fn player_playing_from(name: str) -> str { "Playing from ${name}" }
-pub fn play_list(name: str) -> str { "Play ${name}" }
-pub fn pause_list(name: str) -> str { "Pause ${name}" }
+pub fn viewer_open(lang: music.Language) -> str { if es(lang) { "Abrir la portada" } else { "Open the cover" } }
+pub fn viewer_close(lang: music.Language) -> str { if es(lang) { "Cerrar la portada" } else { "Close the cover" } }
+pub fn viewer_cover(lang: music.Language, title: str) -> str { if es(lang) { "Portada de ${title}" } else { "Cover of ${title}" } }
 
-// --- Cover viewer ---
+// Sidebar
 
-pub fn viewer_open() -> str { "Open the cover" }
-pub fn viewer_close() -> str { "Close the cover" }
-pub fn viewer_cover(title: str) -> str { "Cover of ${title}" }
-
-// --- Sidebar ---
-
-pub fn sidebar_playlist_detail(owner: str) -> str {
+pub fn sidebar_playlist_detail(lang: music.Language, owner: str) -> str {
     let name = owner.trim()
-    if name.is_empty() { "Playlist" } else { "Playlist · ${name}" }
+    let kind = palette_kind_playlist(lang)
+    if name.is_empty() { kind } else { "${kind} · ${name}" }
 }
 
-// --- Tray ---
+// Tray
 
-pub fn tray_open() -> str { "Open" }
-pub fn tray_quit() -> str { "Quit" }
-pub fn sleep_timer() -> str { "Sleep timer" }
-pub fn sleep_minutes(minutes: u64) -> str { "In ${minutes} minutes" }
-pub fn sleep_song() -> str { "When this song ends" }
-pub fn sleep_off() -> str { "Off" }
-pub fn task_play_pause() -> str { "Play or pause" }
-pub fn task_like() -> str { "Like or unlike this song" }
+pub fn tray_open(lang: music.Language) -> str { if es(lang) { "Abrir" } else { "Open" } }
+pub fn tray_quit(lang: music.Language) -> str { if es(lang) { "Salir" } else { "Quit" } }
+pub fn sleep_timer(lang: music.Language) -> str { if es(lang) { "Temporizador de apagado" } else { "Sleep timer" } }
+pub fn sleep_minutes(lang: music.Language, minutes: u64) -> str { if es(lang) { "Dentro de ${minutes} minutos" } else { "In ${minutes} minutes" } }
+pub fn sleep_song(lang: music.Language) -> str { if es(lang) { "Al acabar esta canción" } else { "When this song ends" } }
+pub fn sleep_off(lang: music.Language) -> str { if es(lang) { "Desactivado" } else { "Off" } }
+pub fn task_play_pause(lang: music.Language) -> str { if es(lang) { "Reproducir o pausar" } else { "Play or pause" } }
+pub fn task_like(lang: music.Language) -> str { if es(lang) { "Marcar o quitar Me gusta" } else { "Like or unlike this song" } }
 pub fn tray_now_playing(title: str, artist: str) -> str {
     if title.len() == 0u64 { artist.clone() }
     else if artist.len() == 0u64 { title.clone() }
     else { "${title} — ${artist}" }
 }
 
-// --- Queue panel ---
+// Queue panel
 
-pub fn queue_title() -> str { "Queue" }
-pub fn queue_empty_title() -> str { "The queue is empty" }
-pub fn queue_empty_body() -> str { "Songs you add to the queue show up here." }
+pub fn queue_title(lang: music.Language) -> str { if es(lang) { "Cola" } else { "Queue" } }
+pub fn queue_empty_title(lang: music.Language) -> str { if es(lang) { "La cola está vacía" } else { "The queue is empty" } }
+pub fn queue_empty_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones que añadas a la cola." } else { "Songs you add to the queue show up here." } }
 
-// --- Command palette ---
+// Command palette
 
-pub fn close() -> str { "Close" }
-pub fn palette_placeholder() -> str { "Search and commands" }
-pub fn palette_empty_title() -> str { "Type to search and run commands" }
-pub fn palette_empty_body() -> str { "Press Esc to close." }
+pub fn close(lang: music.Language) -> str { if es(lang) { "Cerrar" } else { "Close" } }
 
-// --- Setup ---
+// Settings
 
-pub fn setup_empty_title() -> str { "Connect Spotify and turn on playback" }
-pub fn setup_empty_body() -> str { "Sign in, add your Soloist key and choose this device." }
+pub fn settings_title(lang: music.Language) -> str { if es(lang) { "Ajustes" } else { "Settings" } }
 
-// --- Settings ---
-
-pub fn settings_title() -> str { "Settings" }
-pub fn settings_empty_title() -> str { "Nothing to change yet" }
-pub fn settings_empty_body() -> str { "Theme, account and player settings live here." }
-
-pub fn settings_appearance() -> str { "Appearance" }
-pub fn settings_playback() -> str { "Playback" }
-pub fn settings_account() -> str { "Account" }
-pub fn settings_theme() -> str { "Theme" }
-pub fn settings_player() -> str { "Soloist" }
-pub fn settings_quality() -> str { "Streaming quality" }
-pub fn quality_line(q: music.AudioQuality) -> str {
+pub fn settings_updates(lang: music.Language) -> str { if es(lang) { "Actualizaciones" } else { "Updates" } }
+pub fn action_check_updates(lang: music.Language) -> str { if es(lang) { "Buscar actualizaciones" } else { "Check for updates" } }
+pub fn action_restart_update(lang: music.Language) -> str { if es(lang) { "Reiniciar y actualizar" } else { "Restart and update" } }
+pub fn action_all_versions(lang: music.Language) -> str { if es(lang) { "Todas las versiones" } else { "All versions" } }
+pub fn action_whats_new(lang: music.Language) -> str { if es(lang) { "Ver novedades" } else { "What's new" } }
+pub fn action_close(lang: music.Language) -> str { if es(lang) { "Cerrar" } else { "Close" } }
+pub fn action_show(lang: music.Language) -> str { if es(lang) { "Mostrar" } else { "Show" } }
+pub fn action_hide(lang: music.Language) -> str { if es(lang) { "Ocultar" } else { "Hide" } }
+pub fn updates_history(lang: music.Language) -> str { if es(lang) { "Qué ha cambiado en cada versión" } else { "What changed in each version" } }
+pub fn updates_notes_title(lang: music.Language, version: str) -> str { if es(lang) { "Novedades de la versión ${version}" } else { "What's new in version ${version}" } }
+pub fn updates_demo(lang: music.Language) -> str { if es(lang) { "La demo no busca actualizaciones." } else { "The demo does not look for updates." } }
+pub fn updates_line(lang: music.Language, phase: desktop.updates.Phase) -> str {
+    if es(lang) {
+        match phase {
+            .Idle => "Bloodify busca una versión nueva una vez al día."
+            .Checking => "Buscando una versión nueva…"
+            .UpToDate => "Tienes la última versión."
+            .Downloading { version, .. } => "Descargando la versión ${version}…"
+            .Staged { version } => "La versión ${version} está lista. Se instalará la próxima vez que abras Bloodify."
+            .Deferred { version } => "Pausa la música para instalar la versión ${version}."
+            .Applying => "Cerrando para instalar la versión nueva…"
+            .Updated { version } => "Actualizado a la versión ${version}."
+            .RolledBack { version } => "La versión ${version} no arrancó, así que ha vuelto la anterior."
+            .Rejected { .. } => "La versión nueva no pasó las comprobaciones de seguridad y no se ha instalado."
+            .Failed { .. } => "No se ha podido actualizar. Comprueba la conexión e inténtalo más tarde."
+        }
+    } else {
+        match phase {
+            .Idle => "Bloodify looks for a new version once a day."
+            .Checking => "Looking for a new version…"
+            .UpToDate => "You have the latest version."
+            .Downloading { version, .. } => "Downloading version ${version}…"
+            .Staged { version } => "Version ${version} is ready. It installs the next time you open Bloodify."
+            .Deferred { version } => "Pause the music to install version ${version}."
+            .Applying => "Closing to install the new version…"
+            .Updated { version } => "Updated to version ${version}."
+            .RolledBack { version } => "Version ${version} did not start, so the previous one is back."
+            .Rejected { .. } => "The new version did not pass the security checks, so it was not installed."
+            .Failed { .. } => "Could not update. Check your connection and try again later."
+        }
+    }
+}
+pub fn settings_appearance(lang: music.Language) -> str { if es(lang) { "Apariencia" } else { "Appearance" } }
+pub fn settings_playback(lang: music.Language) -> str { if es(lang) { "Reproducción" } else { "Playback" } }
+pub fn settings_account(lang: music.Language) -> str { if es(lang) { "Cuenta" } else { "Account" } }
+pub fn settings_language(lang: music.Language) -> str { if es(lang) { "Idioma" } else { "Language" } }
+/// Each language is named in itself, so anyone finds their own.
+pub fn language_english() -> str { "English" }
+pub fn language_spanish() -> str { "Español" }
+pub fn settings_theme(lang: music.Language) -> str { if es(lang) { "Tema" } else { "Theme" } }
+pub fn settings_player(lang: music.Language) -> str { if es(lang) { "Soloist" } else { "Soloist" } }
+pub fn settings_quality(lang: music.Language) -> str { if es(lang) { "Calidad de sonido" } else { "Streaming quality" } }
+pub fn quality_line(lang: music.Language, q: music.AudioQuality) -> str {
     match q.tier {
-        .Low => "Low"
+        .Low => if es(lang) { "Baja" } else { "Low" }
         .Normal => "Normal"
-        .High => "High"
-        .VeryHigh => "Very high"
-        .Lossless => if q.source_bit_depth > 0u8 { "Lossless · ${q.source_bit_depth}-bit" } else { "Lossless" }
-        .Unknown => "Not reported yet"
+        .High => if es(lang) { "Alta" } else { "High" }
+        .VeryHigh => if es(lang) { "Muy alta" } else { "Very high" }
+        .Lossless => {
+            let name = if es(lang) { "Sin pérdidas" } else { "Lossless" }
+            if q.source_bit_depth == 0u8 { return name }
+            if es(lang) { "${name} · ${q.source_bit_depth} bits" } else { "${name} · ${q.source_bit_depth}-bit" }
+        }
+        .Unknown => if es(lang) { "Aún sin datos" } else { "Not reported yet" }
     }
 }
 /// Detail for the Streaming quality row: the tier Soloist reports and, when it is not lossless,
 /// where the device's quality is chosen.
-pub fn settings_quality_detail(setup: music.PlayerSetup, q: music.AudioQuality) -> str {
+pub fn settings_quality_detail(lang: music.Language, setup: music.PlayerSetup, q: music.AudioQuality) -> str {
     if !setup.is_ready() {
-        return "Shown while Soloist is ready."
+        return if es(lang) { "Se muestra cuando Soloist está listo." } else { "Shown while Soloist is ready." }
     }
+    let quality = quality_line(lang, q)
     match q.tier {
-        .Unknown => "Soloist has not reported the stream quality yet."
-        .Lossless => if q.source_bit_depth > 0u8 {
-            "Lossless · ${q.source_bit_depth}-bit. The best Spotify offers."
+        .Unknown => if es(lang) { "Soloist aún no ha indicado la calidad." } else { "Soloist has not reported the stream quality yet." }
+        .Lossless => if es(lang) { "${quality}. Lo mejor que ofrece Spotify." } else { "${quality}. The best Spotify offers." }
+        _ => if es(lang) {
+            "Calidad que ha elegido Spotify para este dispositivo: ${quality}. Para mejorarla, abre este dispositivo en la app de Spotify y elige Sin pérdidas o Muy alta."
         } else {
-            "Lossless. The best Spotify offers."
+            "Spotify picked ${quality} for this device. Open this device in the Spotify app and choose Lossless or Very high for the best quality."
         }
-        _ => "Spotify picked ${quality_line(q)} for this device. Open this device in the Spotify app and choose Lossless or Very high for the best quality."
     }
 }
-pub fn settings_client_id() -> str { "Client ID" }
-pub fn settings_client_id_hint() -> str { "32 hexadecimal characters from your Spotify developer dashboard." }
-pub fn settings_client_id_invalid() -> str { "That is not a 32-character hexadecimal client ID. Check the value and try again." }
-pub fn settings_client_id_saved() -> str { "Client ID saved." }
-pub fn settings_cache() -> str { "Storage" }
-pub fn settings_cache_artwork() -> str { "Artwork cache" }
-pub fn settings_about() -> str { "About" }
-pub fn settings_saved() -> str { "Saved." }
-pub fn settings_loading() -> str { "Loading settings…" }
-pub fn settings_load_failed() -> str { "Settings could not be loaded." }
-pub fn settings_start_with_windows() -> str { "Start with Windows" }
-pub fn settings_close_to_tray() -> str { "Close to tray" }
-pub fn settings_clear_cache() -> str { "Clear cache" }
-pub fn settings_clearing() -> str { "Clearing…" }
-pub fn settings_cache_loading() -> str { "Reading cache size…" }
-pub fn settings_cache_cleared() -> str { "Cache cleared." }
-pub fn settings_cache_failed() -> str { "Cache size could not be read." }
-pub fn settings_cache_usage(bytes: u64, limit: u64) -> str {
-    "Using ${rounded_mb(bytes)} MB of ${rounded_mb(limit)} MB."
+pub fn settings_client_id(lang: music.Language) -> str { if es(lang) { "ID de cliente" } else { "Client ID" } }
+pub fn settings_client_id_hint(lang: music.Language) -> str { if es(lang) { "El código de 32 caracteres de tu panel de desarrollador de Spotify." } else { "The 32-character code from your Spotify developer dashboard." } }
+pub fn settings_client_id_invalid(lang: music.Language) -> str { if es(lang) { "Eso no es un ID de cliente. Tiene 32 caracteres: números y letras de la a a la f." } else { "That is not a client ID. It has 32 characters: numbers and the letters a to f." } }
+pub fn settings_cache(lang: music.Language) -> str { if es(lang) { "Almacenamiento" } else { "Storage" } }
+pub fn settings_cache_artwork(lang: music.Language) -> str { if es(lang) { "Portadas guardadas" } else { "Artwork cache" } }
+pub fn settings_about(lang: music.Language) -> str { if es(lang) { "Acerca de" } else { "About" } }
+pub fn settings_saved(lang: music.Language) -> str { if es(lang) { "Guardado." } else { "Saved." } }
+pub fn settings_load_failed(lang: music.Language) -> str { if es(lang) { "No se han podido cargar los ajustes." } else { "Settings could not be loaded." } }
+pub fn settings_start_with_windows(lang: music.Language) -> str { if es(lang) { "Iniciar con Windows" } else { "Start with Windows" } }
+pub fn settings_close_to_tray(lang: music.Language) -> str { if es(lang) { "Al cerrar, seguir junto al reloj" } else { "Close to tray" } }
+pub fn settings_clear_cache(lang: music.Language) -> str { if es(lang) { "Borrar portadas" } else { "Clear cache" } }
+pub fn settings_clearing(lang: music.Language) -> str { if es(lang) { "Borrando…" } else { "Clearing…" } }
+pub fn settings_cache_loading(lang: music.Language) -> str { if es(lang) { "Calculando el espacio usado…" } else { "Reading cache size…" } }
+pub fn settings_cache_cleared(lang: music.Language) -> str { if es(lang) { "Portadas borradas." } else { "Cache cleared." } }
+pub fn settings_cache_usage(lang: music.Language, bytes: u64, limit: u64) -> str {
+    if es(lang) { "Usa ${rounded_mb(bytes)} MB de ${rounded_mb(limit)} MB." } else { "Using ${rounded_mb(bytes)} MB of ${rounded_mb(limit)} MB." }
 }
-pub fn settings_version() -> str { "Version ${music.product.VERSION}" }
-pub fn settings_licences_title() -> str { "Third-party notices" }
-pub fn settings_licences_body() -> str {
-    "Bloodify bundles Inter and OpenMono under the SIL Open Font License 1.1 and uses the Blood ui, zip and image packages. Full notices ship in THIRD-PARTY-NOTICES.md."
+pub fn settings_version(lang: music.Language) -> str { if es(lang) { "Versión ${music.product.VERSION}" } else { "Version ${music.product.VERSION}" } }
+pub fn settings_licences_title(lang: music.Language) -> str { if es(lang) { "Avisos de terceros" } else { "Third-party notices" } }
+pub fn settings_licences_body(lang: music.Language) -> str {
+    if es(lang) { "Bloodify incluye Inter y OpenMono con la licencia SIL Open Font License 1.1 y usa los paquetes ui, zip e image de Blood. Los avisos completos están en THIRD-PARTY-NOTICES.md." } else { "Bloodify bundles Inter and OpenMono under the SIL Open Font License 1.1 and uses the Blood ui, zip and image packages. Full notices ship in THIRD-PARTY-NOTICES.md." }
 }
 
 priv fn rounded_mb(bytes: u64) -> u64 {
     (bytes + 524_288u64) / 1_048_576u64
 }
 
-pub fn theme_dark() -> str { "Dark" }
-pub fn theme_light() -> str { "Light" }
-pub fn theme_follow_windows() -> str { "Follow Windows" }
+pub fn theme_dark(lang: music.Language) -> str { if es(lang) { "Oscuro" } else { "Dark" } }
+pub fn theme_light(lang: music.Language) -> str { if es(lang) { "Claro" } else { "Light" } }
+pub fn theme_follow_windows(lang: music.Language) -> str { if es(lang) { "Como Windows" } else { "Follow Windows" } }
 
-pub fn action_save() -> str { "Save" }
-pub fn action_sign_in() -> str { "Sign in" }
-pub fn action_sign_out() -> str { "Sign out" }
-pub fn action_open_setup() -> str { "Open Setup" }
-pub fn action_retry() -> str { "Try again" }
-pub fn action_try_again() -> str { "Try again" }
+pub fn action_save(lang: music.Language) -> str { if es(lang) { "Guardar" } else { "Save" } }
+pub fn action_sign_in(lang: music.Language) -> str { if es(lang) { "Iniciar sesión" } else { "Sign in" } }
+pub fn action_sign_out(lang: music.Language) -> str { if es(lang) { "Cerrar sesión" } else { "Sign out" } }
+pub fn action_open_setup(lang: music.Language) -> str { if es(lang) { "Abrir configuración" } else { "Open Setup" } }
+pub fn action_retry(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn action_try_again(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
 
-pub fn session_line(session: music.Session) -> str {
+pub fn session_line(lang: music.Language, session: music.Session) -> str {
     match session {
         .Active { display_name, account_id } => {
-            if display_name.len() > 0u64 { "Signed in as ${display_name}." } else { "Signed in as ${account_id}." }
+            let name = if display_name.len() > 0u64 { display_name } else { account_id }
+            if es(lang) { "Sesión iniciada como ${name}." } else { "Signed in as ${name}." }
         }
-        .SigningIn { .. } => "Signing in. Finish in your browser."
-        .Expired => "Your session expired. Sign in again."
-        .SignedOut => "Signed out."
-        .NeedsClientId => "Enter your client ID to sign in."
+        .SigningIn { .. } => if es(lang) { "Iniciando sesión. Termina en el navegador." } else { "Signing in. Finish in your browser." }
+        .Expired => if es(lang) { "Tu sesión ha caducado. Vuelve a iniciar sesión." } else { "Your session expired. Sign in again." }
+        .SignedOut => if es(lang) { "Sin sesión iniciada." } else { "Signed out." }
+        .NeedsClientId => if es(lang) { "Escribe tu ID de cliente para iniciar sesión." } else { "Enter your client ID to sign in." }
     }
 }
 
-pub fn player_setup_line(setup: music.PlayerSetup) -> str {
+pub fn player_setup_line(lang: music.Language, setup: music.PlayerSetup) -> str {
     match setup {
-        .NotInstalled => "Soloist is not installed yet."
-        .Downloading { .. } => "Downloading Soloist…"
-        .NeedsKey => "Add your Soloist API key."
-        .NeedsPairing { device_name } => "Pick ${device_name} in the Spotify app to pair."
-        .Starting => "Starting Soloist…"
-        .Ready => "Soloist is ready."
-        .BuildExpired => "Your Soloist build expired. Download a fresh one."
-        .Failed { problem } => "Playback stopped: ${problem_line(problem)}"
+        .NotInstalled => if es(lang) { "Soloist aún no está instalado." } else { "Soloist is not installed yet." }
+        .Downloading { .. } => setup_player_downloading(lang)
+        .NeedsKey => if es(lang) { "Añade tu clave de Soloist." } else { "Add your Soloist API key." }
+        .NeedsPairing { device_name } => if es(lang) { "Elige ${device_name} en la app de Spotify para emparejarlo." } else { "Pick ${device_name} in the Spotify app to pair." }
+        .Starting => setup_player_starting(lang)
+        .Ready => if es(lang) { "Soloist está listo." } else { "Soloist is ready." }
+        .BuildExpired => if es(lang) { "Tu versión de Soloist ha caducado. Descarga una nueva." } else { "Your Soloist version expired. Download a new one." }
+        .Failed { problem } => {
+            let line = problem_line(lang, problem)
+            if es(lang) { "La reproducción se ha detenido: ${line}" } else { "Playback stopped: ${line}" }
+        }
     }
 }
 
-// --- App-wide notices ---
+// App-wide notices
 
-pub fn notice_offline() -> str { offline_sentence() }
-pub fn notice_session_expired() -> str { "Your Spotify session expired. Sign in again." }
-pub fn notice_player_stopped() -> str { "Playback stopped. Try again or open Setup." }
-pub fn notice_setup_required() -> str { "Finish setting up Spotify and playback." }
-pub fn notice_signed_out() -> str { "You are signed out. Sign in from Set Up Playback." }
-pub fn notice_signing_in() -> str { "Finish signing in in your browser." }
+pub fn notice_offline(lang: music.Language) -> str { offline_sentence(lang) }
+pub fn notice_session_expired(lang: music.Language) -> str { if es(lang) { "Tu sesión de Spotify ha caducado. Vuelve a iniciar sesión." } else { "Your Spotify session expired. Sign in again." } }
+pub fn notice_player_stopped(lang: music.Language) -> str { if es(lang) { "La reproducción se ha detenido. Reinténtalo o abre la configuración." } else { "Playback stopped. Try again or open Setup." } }
+pub fn notice_rate_limited(lang: music.Language, until: str) -> str {
+    if es(lang) {
+        if until.len() == 0u64 { return "Esta app ha agotado el límite de peticiones de Spotify. Inténtalo más tarde." }
+        "Esta app ha agotado el límite de peticiones de Spotify. Debería volver a funcionar hacia las ${until}. Inténtalo entonces."
+    } else {
+        if until.len() == 0u64 { return "Spotify's request limit for this app is used up. Try again later." }
+        "Spotify's request limit for this app is used up. It should work again around ${until}. Try again then."
+    }
+}
+pub fn notice_updated(lang: music.Language) -> str { if es(lang) { "Bloodify se ha actualizado a la versión ${music.product.VERSION}." } else { "Bloodify was updated to version ${music.product.VERSION}." } }
+pub fn notice_setup_required(lang: music.Language) -> str { if es(lang) { "Termina de configurar Spotify y la reproducción." } else { "Finish setting up Spotify and playback." } }
+pub fn notice_signed_out(lang: music.Language) -> str { if es(lang) { "Has cerrado sesión. Inicia sesión desde Configurar reproducción." } else { "You are signed out. Sign in from Set Up Playback." } }
+pub fn notice_signing_in(lang: music.Language) -> str { if es(lang) { "Termina de iniciar sesión en el navegador." } else { "Finish signing in in your browser." } }
 
-// --- Home additions ---
+// Home additions
 
-pub fn home_recent_title() -> str { "Recently played" }
-pub fn home_playlists_title() -> str { "Your playlists" }
-pub fn home_top_title() -> str { "On repeat this month" }
-pub fn home_artists_title() -> str { "Your top artists" }
-pub fn home_recent_failed_title() -> str { "Recently played could not be loaded" }
-pub fn home_playlists_failed_title() -> str { "Playlists could not be loaded" }
-pub fn home_playlists_empty_title() -> str { "No playlists yet" }
-pub fn home_playlists_empty_body() -> str { "Playlists you create or follow show up here." }
-pub fn offline_title() -> str { "You're offline" }
+pub fn home_recent_title(lang: music.Language) -> str { if es(lang) { "Escuchado hace poco" } else { "Recently played" } }
+pub fn home_playlists_title(lang: music.Language) -> str { if es(lang) { "Tus listas" } else { "Your playlists" } }
+pub fn home_top_title(lang: music.Language) -> str { if es(lang) { "Lo que más repites este mes" } else { "On repeat this month" } }
+pub fn home_artists_title(lang: music.Language) -> str { if es(lang) { "Tus artistas favoritos" } else { "Your top artists" } }
+pub fn home_recent_failed_title(lang: music.Language) -> str { if es(lang) { "No se han podido cargar las canciones recientes" } else { "Recently played could not be loaded" } }
+pub fn home_playlists_failed_title(lang: music.Language) -> str { if es(lang) { "No se han podido cargar las listas" } else { "Playlists could not be loaded" } }
+pub fn home_playlists_empty_title(lang: music.Language) -> str { if es(lang) { "Aún no hay listas" } else { "No playlists yet" } }
+pub fn home_playlists_empty_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las listas que crees o sigas." } else { "Playlists you create or follow show up here." } }
+pub fn offline_title(lang: music.Language) -> str { if es(lang) { "No tienes conexión" } else { "You're offline" } }
 
-// --- player text ---
+// Player text
 
-pub fn player_artwork() -> str { "Album artwork" }
-pub fn player_save() -> str { "Save to Liked Songs" }
-pub fn player_saved() -> str { "Remove from Liked Songs" }
-pub fn player_shuffle_on() -> str { "Shuffle on" }
-pub fn player_shuffle_off() -> str { "Shuffle off" }
-pub fn player_repeat_off() -> str { "Repeat off" }
-pub fn player_repeat_context() -> str { "Repeat context" }
-pub fn player_repeat_track() -> str { "Repeat track" }
-pub fn player_seek() -> str { "Seek" }
-pub fn player_volume() -> str { "Volume" }
-pub fn player_setup_not_installed() -> str { "Playback is not set up yet." }
-pub fn player_setup_downloading() -> str { "Downloading playback…" }
-pub fn player_setup_needs_key() -> str { "Add your Soloist API key to turn on playback." }
-pub fn player_setup_needs_pairing() -> str { "Choose this device in the Spotify app to finish pairing." }
-pub fn player_setup_starting() -> str { "Starting playback…" }
-pub fn player_setup_build_expired() -> str { "The playback build expired. Download a new one in Set Up Playback." }
-pub fn player_devices() -> str { "Choose where to play" }
-pub fn player_devices_loading() -> str { "Looking for devices…" }
-pub fn player_devices_none() -> str { "No devices are online" }
-pub fn player_device_named(device: str) -> str { "Playing on ${device}" }
+pub fn player_artwork(lang: music.Language) -> str { if es(lang) { "Portada del álbum" } else { "Album artwork" } }
+pub fn player_save(lang: music.Language) -> str { if es(lang) { "Añadir a Canciones que te gustan" } else { "Save to Liked Songs" } }
+pub fn player_saved(lang: music.Language) -> str { if es(lang) { "Quitar de Canciones que te gustan" } else { "Remove from Liked Songs" } }
+pub fn player_shuffle_on(lang: music.Language) -> str { if es(lang) { "Aleatorio activado" } else { "Shuffle on" } }
+pub fn player_shuffle_off(lang: music.Language) -> str { if es(lang) { "Aleatorio desactivado" } else { "Shuffle off" } }
+pub fn player_repeat_off(lang: music.Language) -> str { if es(lang) { "Repetición desactivada" } else { "Repeat off" } }
+pub fn player_repeat_context(lang: music.Language) -> str { if es(lang) { "Repetir todo" } else { "Repeat context" } }
+pub fn player_repeat_track(lang: music.Language) -> str { if es(lang) { "Repetir la canción" } else { "Repeat track" } }
+pub fn player_seek(lang: music.Language) -> str { if es(lang) { "Posición de la canción" } else { "Seek" } }
+pub fn player_volume(lang: music.Language) -> str { if es(lang) { "Volumen" } else { "Volume" } }
+pub fn player_setup_not_installed(lang: music.Language) -> str { if es(lang) { "La reproducción aún no está configurada." } else { "Playback is not set up yet." } }
+pub fn player_setup_downloading(lang: music.Language) -> str { if es(lang) { "Descargando el reproductor…" } else { "Downloading playback…" } }
+pub fn player_setup_needs_key(lang: music.Language) -> str { if es(lang) { "Añade tu clave de Soloist para activar la reproducción." } else { "Add your Soloist API key to turn on playback." } }
+pub fn player_setup_needs_pairing(lang: music.Language) -> str { if es(lang) { "Elige este dispositivo en la app de Spotify para terminar." } else { "Choose this device in the Spotify app to finish pairing." } }
+pub fn player_setup_starting(lang: music.Language) -> str { if es(lang) { "Iniciando la reproducción…" } else { "Starting playback…" } }
+pub fn player_setup_build_expired(lang: music.Language) -> str { if es(lang) { "Tu versión de Soloist ha caducado. Descarga una nueva en Configurar reproducción." } else { "Your Soloist version expired. Download a new one in Set Up Playback." } }
+pub fn player_devices(lang: music.Language) -> str { if es(lang) { "Elegir dónde suena" } else { "Choose where to play" } }
+pub fn player_devices_loading(lang: music.Language) -> str { if es(lang) { "Buscando dispositivos…" } else { "Looking for devices…" } }
+pub fn player_devices_none(lang: music.Language) -> str { if es(lang) { "No hay dispositivos conectados" } else { "No devices are online" } }
+pub fn player_device_named(lang: music.Language, device: str) -> str { if es(lang) { "Suena en ${device}" } else { "Playing on ${device}" } }
 
-// --- queue text ---
+// Queue text
 
-pub fn queue_now_playing() -> str { "Now playing" }
-pub fn queue_previous() -> str { "Previous" }
-pub fn queue_up_next() -> str { "Next up" }
+pub fn queue_now_playing(lang: music.Language) -> str { if es(lang) { "Suena ahora" } else { "Now playing" } }
+pub fn queue_previous(lang: music.Language) -> str { if es(lang) { "Anteriores" } else { "Previous" } }
+pub fn queue_up_next(lang: music.Language) -> str { if es(lang) { "A continuación" } else { "Next up" } }
 
-// --- search text ---
+// Search text
 
-pub fn search_query_label() -> str { "Search songs, albums, artists and playlists" }
-pub fn search_loading() -> str { "Searching…" }
-pub fn search_failed_title() -> str { "Search could not be loaded" }
-pub fn search_retry() -> str { "Try again" }
-pub fn search_no_results_title(query: str) -> str { "No results for \"${query}\"" }
-pub fn search_no_results_body() -> str { "Check the spelling or try a shorter word." }
-pub fn search_section_songs() -> str { "Songs" }
-pub fn search_section_albums() -> str { "Albums" }
-pub fn search_section_artists() -> str { "Artists" }
-pub fn search_section_playlists() -> str { "Playlists" }
-pub fn search_load_more_songs() -> str { "Load more songs" }
-pub fn search_load_more_albums() -> str { "Load more albums" }
-pub fn search_load_more_artists() -> str { "Load more artists" }
-pub fn search_load_more_playlists() -> str { "Load more playlists" }
-pub fn search_loading_more() -> str { "Loading more…" }
-pub fn search_kind_artist() -> str { "Artist" }
-pub fn search_kind_playlist() -> str { "Playlist" }
+pub fn search_query_label(lang: music.Language) -> str { if es(lang) { "Buscar canciones, álbumes, artistas y listas" } else { "Search songs, albums, artists and playlists" } }
+pub fn search_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido hacer la búsqueda" } else { "Search could not be loaded" } }
+pub fn search_retry(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn search_no_results_title(lang: music.Language, query: str) -> str { if es(lang) { "No hay resultados para «${query}»" } else { "No results for \"${query}\"" } }
+pub fn search_no_results_body(lang: music.Language) -> str { if es(lang) { "Revisa cómo lo has escrito o prueba con una palabra más corta." } else { "Check the spelling or try a shorter word." } }
+pub fn search_section_songs(lang: music.Language) -> str { if es(lang) { "Canciones" } else { "Songs" } }
+pub fn search_section_albums(lang: music.Language) -> str { if es(lang) { "Álbumes" } else { "Albums" } }
+pub fn search_section_artists(lang: music.Language) -> str { if es(lang) { "Artistas" } else { "Artists" } }
+pub fn search_section_playlists(lang: music.Language) -> str { if es(lang) { "Listas" } else { "Playlists" } }
+pub fn search_load_more_songs(lang: music.Language) -> str { if es(lang) { "Cargar más canciones" } else { "Load more songs" } }
+pub fn search_load_more_albums(lang: music.Language) -> str { if es(lang) { "Cargar más álbumes" } else { "Load more albums" } }
+pub fn search_load_more_artists(lang: music.Language) -> str { if es(lang) { "Cargar más artistas" } else { "Load more artists" } }
+pub fn search_load_more_playlists(lang: music.Language) -> str { if es(lang) { "Cargar más listas" } else { "Load more playlists" } }
+pub fn search_loading_more(lang: music.Language) -> str { if es(lang) { "Cargando más…" } else { "Loading more…" } }
 
-// --- palette text ---
+// Palette text
 
-pub fn palette_field_label() -> str { "Search your library and Spotify, or run a command" }
-pub fn palette_no_results_title() -> str { "Nothing matches" }
-pub fn palette_no_results_body() -> str { "Try another word or command." }
-pub fn palette_hints() -> str { "Up/Down move, Enter plays or opens, Ctrl+Enter queues, Esc closes" }
-pub fn palette_kind_command() -> str { "Command" }
-pub fn palette_kind_song() -> str { "Song" }
-pub fn palette_kind_album() -> str { "Album" }
-pub fn palette_kind_artist() -> str { "Artist" }
-pub fn palette_kind_playlist() -> str { "Playlist" }
-pub fn palette_cmd_play() -> str { "Play" }
-pub fn palette_cmd_pause() -> str { "Pause" }
-pub fn palette_cmd_next() -> str { "Next song" }
-pub fn palette_cmd_shuffle_on() -> str { "Turn shuffle on" }
-pub fn palette_cmd_shuffle_off() -> str { "Turn shuffle off" }
-pub fn palette_cmd_theme_dark() -> str { "Use dark theme" }
-pub fn palette_cmd_theme_light() -> str { "Use light theme" }
-pub fn palette_cmd_theme_system() -> str { "Follow Windows theme" }
-pub fn palette_cmd_settings() -> str { "Open settings" }
-pub fn palette_cmd_setup() -> str { "Set up playback" }
-pub fn palette_cmd_sign_out() -> str { "Sign out" }
+pub fn palette_field_label(lang: music.Language) -> str { if es(lang) { "Busca en tu biblioteca y en Spotify, o ejecuta un comando" } else { "Search your library and Spotify, or run a command" } }
+pub fn palette_no_results_title(lang: music.Language) -> str { if es(lang) { "No hay coincidencias" } else { "Nothing matches" } }
+pub fn palette_no_results_body(lang: music.Language) -> str { if es(lang) { "Prueba con otra palabra u otro comando." } else { "Try another word or command." } }
+pub fn palette_hints(lang: music.Language) -> str { if es(lang) { "Arriba/Abajo mueve, Intro reproduce o abre, Ctrl+Intro añade a la cola, Esc cierra" } else { "Up/Down move, Enter plays or opens, Ctrl+Enter queues, Esc closes" } }
+pub fn palette_kind_command(lang: music.Language) -> str { if es(lang) { "Comando" } else { "Command" } }
+pub fn palette_kind_song(lang: music.Language) -> str { if es(lang) { "Canción" } else { "Song" } }
+pub fn palette_kind_album(lang: music.Language) -> str { if es(lang) { "Álbum" } else { "Album" } }
+pub fn palette_kind_artist(lang: music.Language) -> str { if es(lang) { "Artista" } else { "Artist" } }
+pub fn palette_kind_playlist(lang: music.Language) -> str { if es(lang) { "Lista" } else { "Playlist" } }
+pub fn palette_cmd_play(lang: music.Language) -> str { if es(lang) { "Reproducir" } else { "Play" } }
+pub fn palette_cmd_pause(lang: music.Language) -> str { if es(lang) { "Pausar" } else { "Pause" } }
+pub fn palette_cmd_next(lang: music.Language) -> str { if es(lang) { "Canción siguiente" } else { "Next song" } }
+pub fn palette_cmd_shuffle_on(lang: music.Language) -> str { if es(lang) { "Activar aleatorio" } else { "Turn shuffle on" } }
+pub fn palette_cmd_shuffle_off(lang: music.Language) -> str { if es(lang) { "Desactivar aleatorio" } else { "Turn shuffle off" } }
+pub fn palette_cmd_theme_dark(lang: music.Language) -> str { if es(lang) { "Usar el tema oscuro" } else { "Use dark theme" } }
+pub fn palette_cmd_theme_light(lang: music.Language) -> str { if es(lang) { "Usar el tema claro" } else { "Use light theme" } }
+pub fn palette_cmd_theme_system(lang: music.Language) -> str { if es(lang) { "Usar el tema de Windows" } else { "Follow Windows theme" } }
+pub fn palette_cmd_settings(lang: music.Language) -> str { if es(lang) { "Abrir ajustes" } else { "Open settings" } }
+pub fn palette_cmd_setup(lang: music.Language) -> str { if es(lang) { "Configurar la reproducción" } else { "Set up playback" } }
+pub fn palette_cmd_sign_out(lang: music.Language) -> str { if es(lang) { "Cerrar sesión" } else { "Sign out" } }
 
-// --- setup text ---
+// Setup text
 
-pub fn setup_loading() -> str { "Checking your setup…" }
-pub fn setup_load_failed_title() -> str { "Setup could not be loaded" }
-pub fn setup_load_failed_body() -> str { "Your saved settings could not be read. Try again." }
-pub fn setup_try_again() -> str { "Try again" }
-pub fn setup_step_of(n: u64, total: u64) -> str { "Step ${n} of ${total}" }
+pub fn setup_loading(lang: music.Language) -> str { if es(lang) { "Comprobando tu configuración…" } else { "Checking your setup…" } }
+pub fn setup_load_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido cargar la configuración" } else { "Setup could not be loaded" } }
+pub fn setup_load_failed_body(lang: music.Language) -> str { if es(lang) { "No se han podido leer tus ajustes guardados. Inténtalo de nuevo." } else { "Your saved settings could not be read. Try again." } }
+pub fn setup_try_again(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn setup_step_of(lang: music.Language, n: u64, total: u64) -> str { if es(lang) { "Paso ${n} de ${total}" } else { "Step ${n} of ${total}" } }
 
-pub fn setup_intro_title() -> str { "Before you start" }
-pub fn setup_intro_body() -> str { "Setup takes about five minutes. You open a few Spotify pages in your browser, and this guide walks you through each one." }
-pub fn setup_intro_needs_label() -> str { "You need:" }
-pub fn setup_intro_need_premium() -> str { "A Spotify Premium account. Free accounts cannot play through Soloist." }
-pub fn setup_intro_need_browser() -> str { "A web browser to sign in to Spotify and open your player key page." }
-pub fn setup_intro_need_app() -> str { "The Spotify app on a phone or computer on the same network as this PC, to pair this device." }
-pub fn setup_intro_continue() -> str { "Get started" }
+pub fn setup_intro_title(lang: music.Language) -> str { if es(lang) { "Antes de empezar" } else { "Before you start" } }
+pub fn setup_intro_body(lang: music.Language) -> str { if es(lang) { "Se tarda unos cinco minutos. Tendrás que abrir algunas páginas de Spotify en el navegador, y esta guía te acompaña en cada una." } else { "Setup takes about five minutes. You open a few Spotify pages in your browser, and this guide walks you through each one." } }
+pub fn setup_intro_needs_label(lang: music.Language) -> str { if es(lang) { "Necesitas:" } else { "You need:" } }
+pub fn setup_intro_need_premium(lang: music.Language) -> str { if es(lang) { "Una cuenta de Spotify Premium. Las cuentas gratuitas no pueden reproducir con Soloist." } else { "A Spotify Premium account. Free accounts cannot play through Soloist." } }
+pub fn setup_intro_need_browser(lang: music.Language) -> str { if es(lang) { "Un navegador para iniciar sesión en Spotify y abrir la página de tu clave." } else { "A web browser to sign in to Spotify and open your player key page." } }
+pub fn setup_intro_need_app(lang: music.Language) -> str { if es(lang) { "La app de Spotify en un móvil u ordenador de la misma red que este PC, para emparejar este dispositivo." } else { "The Spotify app on a phone or computer on the same network as this PC, to pair this device." } }
+pub fn setup_intro_continue(lang: music.Language) -> str { if es(lang) { "Empezar" } else { "Get started" } }
 
-pub fn setup_account_title() -> str { "Connect your account" }
-pub fn setup_account_intro() -> str { "Bloodify signs in through a free Spotify app that you create once." }
-pub fn setup_account_dashboard_step() -> str { "1. Create an app in the Spotify dashboard." }
-pub fn setup_account_open_dashboard() -> str { "Open dashboard" }
-pub fn setup_account_redirect_step() -> str { "2. Add this address to the app's Redirect URIs:" }
-pub fn setup_account_copy() -> str { "Copy address" }
-pub fn setup_account_copied() -> str { "Copied" }
-pub fn setup_account_copy_failed() -> str { "The address could not be copied. Select it and copy it yourself." }
-pub fn setup_account_client_step() -> str { "3. Copy the app's client ID and paste it here:" }
-pub fn setup_account_client_label() -> str { "Spotify client ID" }
-pub fn setup_account_client_hint() -> str { "It has 32 characters: numbers and the letters a to f." }
-pub fn setup_account_client_ready() -> str { "Client ID looks right. Sign in opens Spotify in your browser." }
-pub fn setup_account_shared_link() -> str { "Someone shared a client ID with me" }
-pub fn setup_account_sign_in() -> str { "Sign in with Spotify" }
-pub fn setup_account_shared_title() -> str { "Use a shared client ID" }
-pub fn setup_account_shared_intro() -> str { "Someone added your Spotify account to their Spotify app and gave you a client ID. Paste the client ID they sent you, then sign in with your own Spotify account." }
-pub fn setup_account_own_registration() -> str { "Create my own registration" }
-pub fn setup_account_client_missing() -> str { "Paste your client ID to continue." }
-pub fn setup_account_client_format() -> str { "A client ID is 32 hexadecimal characters (0-9, a-f). Check the value and paste it again." }
-pub fn setup_account_signing_title() -> str { "Finish signing in" }
-pub fn setup_account_opening() -> str { "Opening your browser to sign in…" }
-pub fn setup_account_signing_body() -> str { "Your browser is open. Sign in to Spotify there and approve access. This step finishes by itself." }
-pub fn setup_account_reopen() -> str { "Open the sign-in page again" }
-pub fn setup_account_cancel() -> str { "Cancel sign-in" }
-pub fn setup_account_cancelled() -> str { "Sign-in was cancelled. Press Sign in with Spotify to try again." }
-pub fn setup_account_expired() -> str { "Your session expired. Sign in again to continue." }
-pub fn setup_account_open_failed() -> str { "The browser could not be opened. Press the button again, or open the address in your browser yourself." }
-pub fn setup_account_not_allowed_shared() -> str { "This Spotify account is not on the app's allow list. Ask the person who shared the app to add your account, or use your own registration." }
-pub fn setup_account_not_allowed_own() -> str { "This Spotify account is not on the app's allow list. Sign in with the account that owns the app, add this account in the dashboard, or use your own registration." }
-pub fn setup_account_error_offline() -> str { offline_sentence() }
-pub fn setup_account_error_rate_limited() -> str { rate_limited_sentence() }
-pub fn setup_account_error_bad_client() -> str { "Spotify did not accept that client ID. Check the client ID in your dashboard, then try again." }
-pub fn setup_account_error_bad_client_shared() -> str { "Spotify did not accept that client ID. Check the client ID you were given, then try again." }
-pub fn setup_account_error_other() -> str { "Spotify could not finish sign-in. Check your client ID and redirect address, then try again." }
-pub fn setup_account_error_other_shared() -> str { "Spotify could not finish sign-in. Check the client ID you were given, then try again." }
+pub fn setup_account_title(lang: music.Language) -> str { if es(lang) { "Conecta tu cuenta" } else { "Connect your account" } }
+pub fn setup_account_intro(lang: music.Language) -> str { if es(lang) { "Bloodify inicia sesión a través de una app de Spotify gratuita que creas una sola vez." } else { "Bloodify signs in through a free Spotify app that you create once." } }
+pub fn setup_account_dashboard_step(lang: music.Language) -> str { if es(lang) { "1. Crea una app en el panel de Spotify." } else { "1. Create an app in the Spotify dashboard." } }
+pub fn setup_account_open_dashboard(lang: music.Language) -> str { if es(lang) { "Abrir panel" } else { "Open dashboard" } }
+pub fn setup_account_redirect_step(lang: music.Language) -> str { if es(lang) { "2. Añade esta dirección a los Redirect URIs de la app:" } else { "2. Add this address to the app's Redirect URIs:" } }
+pub fn setup_account_copy(lang: music.Language) -> str { if es(lang) { "Copiar dirección" } else { "Copy address" } }
+pub fn setup_account_copied(lang: music.Language) -> str { if es(lang) { "Copiada" } else { "Copied" } }
+pub fn setup_account_copy_failed(lang: music.Language) -> str { if es(lang) { "No se ha podido copiar la dirección. Selecciónala y cópiala tú." } else { "The address could not be copied. Select it and copy it yourself." } }
+pub fn setup_account_client_step(lang: music.Language) -> str { if es(lang) { "3. Copia el ID de cliente (Client ID) de la app y pégalo aquí:" } else { "3. Copy the app's client ID and paste it here:" } }
+pub fn setup_account_client_label(lang: music.Language) -> str { if es(lang) { "ID de cliente de Spotify" } else { "Spotify client ID" } }
+pub fn setup_account_client_hint(lang: music.Language) -> str { if es(lang) { "Tiene 32 caracteres: números y letras de la a a la f." } else { "It has 32 characters: numbers and the letters a to f." } }
+pub fn setup_account_client_ready(lang: music.Language) -> str { if es(lang) { "El ID de cliente parece correcto. Al iniciar sesión se abrirá Spotify en el navegador." } else { "Client ID looks right. Sign in opens Spotify in your browser." } }
+pub fn setup_account_shared_link(lang: music.Language) -> str { if es(lang) { "Alguien me ha pasado un ID de cliente" } else { "Someone shared a client ID with me" } }
+pub fn setup_account_sign_in(lang: music.Language) -> str { if es(lang) { "Iniciar sesión con Spotify" } else { "Sign in with Spotify" } }
+pub fn setup_account_shared_title(lang: music.Language) -> str { if es(lang) { "Usa un ID de cliente compartido" } else { "Use a shared client ID" } }
+pub fn setup_account_shared_intro(lang: music.Language) -> str { if es(lang) { "Alguien ha añadido tu cuenta de Spotify a su app y te ha dado un ID de cliente. Pégalo aquí y después inicia sesión con tu propia cuenta de Spotify." } else { "Someone added your Spotify account to their Spotify app and gave you a client ID. Paste the client ID they sent you, then sign in with your own Spotify account." } }
+pub fn setup_account_own_registration(lang: music.Language) -> str { if es(lang) { "Crear mi propia app de Spotify" } else { "Create my own Spotify app" } }
+pub fn setup_account_client_missing(lang: music.Language) -> str { if es(lang) { "Pega tu ID de cliente para continuar." } else { "Paste your client ID to continue." } }
+pub fn setup_account_client_format(lang: music.Language) -> str { if es(lang) { "Un ID de cliente tiene 32 caracteres: números y letras de la a a la f. Revísalo y pégalo de nuevo." } else { "A client ID has 32 characters: numbers and the letters a to f. Check it and paste it again." } }
+pub fn setup_account_signing_title(lang: music.Language) -> str { if es(lang) { "Termina de iniciar sesión" } else { "Finish signing in" } }
+pub fn setup_account_opening(lang: music.Language) -> str { if es(lang) { "Abriendo el navegador para iniciar sesión…" } else { "Opening your browser to sign in…" } }
+pub fn setup_account_signing_body(lang: music.Language) -> str { if es(lang) { "El navegador está abierto. Inicia sesión en Spotify y da tu permiso. Este paso termina solo." } else { "Your browser is open. Sign in to Spotify there and approve access. This step finishes by itself." } }
+pub fn setup_account_reopen(lang: music.Language) -> str { if es(lang) { "Abrir otra vez la página de inicio de sesión" } else { "Open the sign-in page again" } }
+pub fn setup_account_cancel(lang: music.Language) -> str { if es(lang) { "Cancelar inicio de sesión" } else { "Cancel sign-in" } }
+pub fn setup_account_cancelled(lang: music.Language) -> str { if es(lang) { "Has cancelado el inicio de sesión. Pulsa Iniciar sesión con Spotify para volver a intentarlo." } else { "Sign-in was cancelled. Press Sign in with Spotify to try again." } }
+pub fn setup_account_expired(lang: music.Language) -> str { if es(lang) { "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar." } else { "Your session expired. Sign in again to continue." } }
+pub fn setup_account_open_failed(lang: music.Language) -> str { if es(lang) { "No se ha podido abrir el navegador. Pulsa el botón otra vez o abre tú la dirección." } else { "The browser could not be opened. Press the button again, or open the address in your browser yourself." } }
+pub fn setup_account_not_allowed_shared(lang: music.Language) -> str { if es(lang) { "Esta cuenta no puede usar la app de Spotify compartida. Pide a quien la compartió que te añada, o crea la tuya." } else { "This account can't use the shared Spotify app. Ask the person who shared it to add you, or create your own." } }
+pub fn setup_account_not_allowed_own(lang: music.Language) -> str { if es(lang) { "Esta cuenta no puede usar esta app de Spotify. Inicia sesión con la cuenta que la creó o añade esta en el panel." } else { "This account can't use this Spotify app. Sign in with the account that created it, or add this one in the dashboard." } }
+pub fn setup_account_error_offline(lang: music.Language) -> str { offline_sentence(lang) }
+pub fn setup_account_error_rate_limited(lang: music.Language) -> str { rate_limited_sentence(lang) }
+pub fn setup_account_error_bad_client(lang: music.Language) -> str { if es(lang) { "Spotify no ha aceptado ese ID de cliente. Compruébalo en tu panel e inténtalo de nuevo." } else { "Spotify did not accept that client ID. Check the client ID in your dashboard, then try again." } }
+pub fn setup_account_error_bad_client_shared(lang: music.Language) -> str { if es(lang) { "Spotify no ha aceptado ese ID de cliente. Comprueba el que te dieron e inténtalo de nuevo." } else { "Spotify did not accept that client ID. Check the client ID you were given, then try again." } }
+pub fn setup_account_error_other(lang: music.Language) -> str { if es(lang) { "Spotify no ha podido completar el inicio de sesión. Comprueba tu ID de cliente y la dirección de redirección, e inténtalo de nuevo." } else { "Spotify could not finish sign-in. Check your client ID and redirect address, then try again." } }
+pub fn setup_account_error_other_shared(lang: music.Language) -> str { if es(lang) { "Spotify no ha podido completar el inicio de sesión. Comprueba el ID de cliente que te dieron e inténtalo de nuevo." } else { "Spotify could not finish sign-in. Check the client ID you were given, then try again." } }
 
-pub fn setup_player_title() -> str { "Turn on playback" }
-pub fn setup_player_intro() -> str { "Playback runs through Soloist, Spotify's player for this app. It needs Spotify Premium and your own free API key." }
-pub fn setup_player_preparing() -> str { "Preparing Soloist…" }
-pub fn setup_player_downloading() -> str { "Downloading Soloist…" }
-pub fn setup_player_downloading_unknown() -> str { "The download size is not known yet." }
-pub fn setup_player_download_percent(pct: u64) -> str { "${pct}% downloaded" }
-pub fn setup_player_downloading_note() -> str { "This runs in the background. Keep the app open." }
-pub fn setup_player_download() -> str { "Download Soloist" }
-pub fn setup_player_starting() -> str { "Starting Soloist…" }
-pub fn setup_player_starting_body() -> str { "This takes a moment." }
-pub fn setup_player_key_title() -> str { "Add your Soloist API key" }
-pub fn setup_player_key_body() -> str { "Soloist is installed. It needs your own free API key, which is different from the client ID." }
-pub fn setup_player_key_step_create() -> str { "1. Create a key on Spotify's key page." }
-pub fn setup_player_key_step_paste() -> str { "2. Copy the key and paste it here:" }
-pub fn setup_player_open_key_page() -> str { "Open key page" }
-pub fn setup_player_key_label() -> str { "Soloist API key" }
-pub fn setup_player_key_hint() -> str { "Soloist saves the key on this PC. Bloodify does not keep it." }
-pub fn setup_player_key_save() -> str { "Save key and start" }
-pub fn setup_player_key_missing() -> str { "Paste your Soloist API key to continue." }
-pub fn setup_player_premium_note() -> str { "Playback needs Spotify Premium. Without Premium, Soloist stops when it tries to play." }
-pub fn setup_player_expired_title() -> str { "Soloist needs an update" }
-pub fn setup_player_expired_body() -> str { "This Soloist build is past its 90-day limit. Download the current build to keep playing." }
-pub fn setup_player_update() -> str { "Download update" }
-pub fn setup_player_install_failed_title() -> str { "Soloist could not be installed" }
-pub fn setup_player_install_failed_body(p: music.Problem) -> str {
+pub fn setup_player_title(lang: music.Language) -> str { if es(lang) { "Activa la reproducción" } else { "Turn on playback" } }
+pub fn setup_player_intro(lang: music.Language) -> str { if es(lang) { "La música suena a través de Soloist, el reproductor de Spotify para esta app. Necesita Spotify Premium y tu propia clave gratuita." } else { "Playback runs through Soloist, Spotify's player for this app. It needs Spotify Premium and your own free API key." } }
+pub fn setup_player_downloading(lang: music.Language) -> str { if es(lang) { "Descargando Soloist…" } else { "Downloading Soloist…" } }
+pub fn setup_player_downloading_unknown(lang: music.Language) -> str { if es(lang) { "Aún no se sabe cuánto ocupa la descarga." } else { "The download size is not known yet." } }
+pub fn setup_player_download_percent(lang: music.Language, pct: u64) -> str { if es(lang) { "${pct} % descargado" } else { "${pct}% downloaded" } }
+pub fn setup_player_downloading_note(lang: music.Language) -> str { if es(lang) { "Se descarga en segundo plano. No cierres la app." } else { "This runs in the background. Keep the app open." } }
+pub fn setup_player_download(lang: music.Language) -> str { if es(lang) { "Descargar Soloist" } else { "Download Soloist" } }
+pub fn setup_player_starting(lang: music.Language) -> str { if es(lang) { "Iniciando Soloist…" } else { "Starting Soloist…" } }
+pub fn setup_player_starting_body(lang: music.Language) -> str { if es(lang) { "Tarda un momento." } else { "This takes a moment." } }
+pub fn setup_player_key_title(lang: music.Language) -> str { if es(lang) { "Añade tu clave de Soloist" } else { "Add your Soloist API key" } }
+pub fn setup_player_key_body(lang: music.Language) -> str { if es(lang) { "Soloist está instalado. Necesita tu propia clave gratuita, que es distinta del ID de cliente." } else { "Soloist is installed. It needs your own free API key, which is different from the client ID." } }
+pub fn setup_player_key_step_create(lang: music.Language) -> str { if es(lang) { "1. Crea una clave en la página de claves de Spotify." } else { "1. Create a key on Spotify's key page." } }
+pub fn setup_player_key_step_paste(lang: music.Language) -> str { if es(lang) { "2. Copia la clave y pégala aquí:" } else { "2. Copy the key and paste it here:" } }
+pub fn setup_player_open_key_page(lang: music.Language) -> str { if es(lang) { "Abrir página de claves" } else { "Open key page" } }
+pub fn setup_player_key_label(lang: music.Language) -> str { if es(lang) { "Clave de Soloist" } else { "Soloist API key" } }
+pub fn setup_player_key_hint(lang: music.Language) -> str { if es(lang) { "Soloist guarda la clave en este PC. Bloodify no la conserva." } else { "Soloist saves the key on this PC. Bloodify does not keep it." } }
+pub fn setup_player_key_save(lang: music.Language) -> str { if es(lang) { "Guardar clave e iniciar" } else { "Save key and start" } }
+pub fn setup_player_key_missing(lang: music.Language) -> str { if es(lang) { "Pega tu clave de Soloist para continuar." } else { "Paste your Soloist API key to continue." } }
+pub fn setup_player_premium_note(lang: music.Language) -> str { if es(lang) { "La reproducción necesita Spotify Premium. Sin él, Soloist se detiene al intentar reproducir." } else { "Playback needs Spotify Premium. Without Premium, Soloist stops when it tries to play." } }
+pub fn setup_player_expired_title(lang: music.Language) -> str { if es(lang) { "Soloist necesita actualizarse" } else { "Soloist needs an update" } }
+pub fn setup_player_expired_body(lang: music.Language) -> str { if es(lang) { "Cada versión de Soloist dura 90 días y esta ha caducado. Descarga una nueva para seguir escuchando." } else { "Soloist versions last 90 days and this one has expired. Download a new one to keep playing." } }
+pub fn setup_player_update(lang: music.Language) -> str { if es(lang) { "Descargar actualización" } else { "Download update" } }
+pub fn setup_player_install_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido instalar Soloist" } else { "Soloist could not be installed" } }
+pub fn setup_player_install_failed_body(lang: music.Language, p: music.Problem) -> str {
     match p {
-        .Offline { .. } => offline_sentence()
-        .RateLimited { .. } => rate_limited_sentence()
-        _ => "Your account is connected and you do not need a key yet. Try again to download Soloist."
+        .Offline { .. } => offline_sentence(lang)
+        .RateLimited { .. } => rate_limited_sentence(lang)
+        .QuotaExhausted { .. } => quota_sentence(lang)
+        _ => if es(lang) { "Tu cuenta está conectada y aún no necesitas una clave. Vuelve a intentar descargar Soloist." } else { "Your account is connected and you do not need a key yet. Try again to download Soloist." }
     }
 }
-pub fn setup_player_failed_detail(detail: str) -> str { "Details: ${detail}" }
-pub fn setup_player_failed_title() -> str { "Soloist could not start" }
-pub fn setup_player_failed_body(p: music.Problem) -> str {
+pub fn setup_player_failed_detail(lang: music.Language, detail: str) -> str { if es(lang) { "Detalles: ${detail}" } else { "Details: ${detail}" } }
+pub fn setup_player_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido iniciar Soloist" } else { "Soloist could not start" } }
+pub fn setup_player_failed_body(lang: music.Language, p: music.Problem) -> str {
     match p {
-        .Offline { .. } => offline_sentence()
-        .RateLimited { .. } => rate_limited_sentence()
-        .NotAllowed { .. } => "Spotify refused the request. Check that your account has Premium, then try again."
-        .SessionExpired => "Your Spotify session expired. Sign in again from Set Up Playback."
-        .NotFound { .. } => "Soloist is not installed. Try again to download it."
-        .Unexpected { .. } => "Soloist stopped before it was ready. Try again. If it keeps failing, paste your API key again below."
+        .Offline { .. } => offline_sentence(lang)
+        .RateLimited { .. } => rate_limited_sentence(lang)
+        .QuotaExhausted { .. } => quota_sentence(lang)
+        .NotAllowed { .. } => if es(lang) { "Spotify ha rechazado la petición. Comprueba que tu cuenta es Premium e inténtalo de nuevo." } else { "Spotify refused the request. Check that your account has Premium, then try again." }
+        .SessionExpired => problem_line(lang, p)
+        .NotFound { .. } => if es(lang) { "Soloist no está instalado. Vuelve a intentar descargarlo." } else { "Soloist is not installed. Try again to download it." }
+        .Unexpected { .. } => if es(lang) { "Soloist se ha detenido antes de estar listo. Inténtalo de nuevo. Si sigue fallando, pega otra vez tu clave aquí abajo." } else { "Soloist stopped before it was ready. Try again. If it keeps failing, paste your API key again below." }
     }
 }
 
-pub fn setup_pairing_title() -> str { "Connect the player" }
-pub fn setup_pairing_why() -> str { "Spotify asks you to approve a new player once, from its own app. After that you can close it, or even uninstall it." }
-pub fn setup_pairing_pc_open() -> str { "1. Open Spotify on this PC and sign in." }
-pub fn setup_pairing_open_spotify() -> str { "Open Spotify" }
-pub fn setup_pairing_pc_devices() -> str { "2. Click this icon, at the bottom right next to the volume." }
-pub fn setup_pairing_phone_open() -> str { "1. Open Spotify on your phone, on this PC's Wi-Fi, and play any song." }
-pub fn setup_pairing_phone_devices() -> str { "2. Tap this icon, at the bottom of the song." }
-pub fn setup_pairing_step_pick(name: str) -> str { "3. Choose ${name}; pick Lossless or Very high." }
-pub fn setup_pairing_waiting() -> str { "Waiting for you to choose it. This screen moves on by itself." }
-pub fn setup_pairing_phone_note() -> str { "This screen moves on by itself. If Bloodify is not listed, check that the phone uses this PC's network and close and reopen Spotify." }
-pub fn setup_pairing_use_phone() -> str { "Use my phone instead" }
-pub fn setup_pairing_use_pc() -> str { "Use this PC instead" }
-pub fn setup_pairing_no_spotify() -> str { "Spotify is not installed on this PC. Your phone works too." }
-pub fn setup_pairing_open_failed() -> str { "Spotify could not be opened. Open it yourself from the Start menu." }
-pub fn setup_pairing_not_now() -> str { "Not now" }
-pub fn setup_pairing_not_now_hint() -> str { "You can finish this later from Set Up Playback in the sidebar." }
+pub fn setup_pairing_title(lang: music.Language) -> str { if es(lang) { "Conecta el reproductor" } else { "Connect the player" } }
+pub fn setup_pairing_why(lang: music.Language) -> str { if es(lang) { "Spotify te pide aprobar una vez cada reproductor nuevo desde su propia app. Después puedes cerrarla o incluso desinstalarla." } else { "Spotify asks you to approve a new player once, from its own app. After that you can close it, or even uninstall it." } }
+pub fn setup_pairing_pc_open(lang: music.Language) -> str { if es(lang) { "1. Abre Spotify en este PC e inicia sesión." } else { "1. Open Spotify on this PC and sign in." } }
+pub fn setup_pairing_open_spotify(lang: music.Language) -> str { if es(lang) { "Abrir Spotify" } else { "Open Spotify" } }
+pub fn setup_pairing_pc_devices(lang: music.Language) -> str { if es(lang) { "2. Pulsa este icono, abajo a la derecha, junto al volumen." } else { "2. Click this icon, at the bottom right next to the volume." } }
+pub fn setup_pairing_phone_open(lang: music.Language) -> str { if es(lang) { "1. Abre Spotify en el móvil, con el mismo wifi que este PC y sin VPN, y pon una canción." } else { "1. Open Spotify on your phone, on this PC's Wi-Fi and without a VPN, and play a song." } }
+pub fn setup_pairing_phone_devices(lang: music.Language) -> str { if es(lang) { "2. Toca este icono, debajo de la canción." } else { "2. Tap this icon, at the bottom of the song." } }
+pub fn setup_pairing_step_pick(lang: music.Language, name: str) -> str { if es(lang) { "3. Elige ${name} y marca Sin pérdidas o Muy alta." } else { "3. Choose ${name}; pick Lossless or Very high." } }
+pub fn setup_pairing_waiting(lang: music.Language) -> str { if es(lang) { "Esperando a que lo elijas. Esta pantalla avanza sola." } else { "Waiting for you to choose it. This screen moves on by itself." } }
+pub fn setup_pairing_phone_help(lang: music.Language) -> str { if es(lang) { "¿No aparece ${music.product.NAME}? Revisa esto y vuelve a abrir Spotify:" } else { "${music.product.NAME} is not listed? Check this and reopen Spotify:" } }
+pub fn setup_pairing_phone_iphone(lang: music.Language) -> str { if es(lang) { "• iPhone: Ajustes > Privacidad y seguridad > Red local, y activa Spotify." } else { "• iPhone: Settings > Privacy & Security > Local Network, and turn on Spotify." } }
+pub fn setup_pairing_phone_windows(lang: music.Language) -> str { if es(lang) { "• Windows: marca el wifi como red privada y permite Soloist si lo pregunta." } else { "• Windows: set the Wi-Fi as private, and allow Soloist if it asks." } }
+pub fn setup_pairing_use_phone(lang: music.Language) -> str { if es(lang) { "Usar el móvil" } else { "Use my phone instead" } }
+pub fn setup_pairing_use_pc(lang: music.Language) -> str { if es(lang) { "Usar este PC" } else { "Use this PC instead" } }
+pub fn setup_pairing_no_spotify(lang: music.Language) -> str { if es(lang) { "Spotify no está instalado en este PC. También puedes usar el móvil." } else { "Spotify is not installed on this PC. Your phone works too." } }
+pub fn setup_pairing_open_failed(lang: music.Language) -> str { if es(lang) { "No se ha podido abrir Spotify. Ábrelo tú desde el menú Inicio." } else { "Spotify could not be opened. Open it yourself from the Start menu." } }
+pub fn setup_pairing_not_now(lang: music.Language) -> str { if es(lang) { "Ahora no" } else { "Not now" } }
 
-pub fn setup_done_title() -> str { "You're ready to play" }
-pub fn setup_done_body() -> str { "Spotify is connected and this device is paired. Pick a song in your library to start." }
-pub fn setup_done_ready_title() -> str { "Everything is ready" }
-pub fn setup_done_ready_body() -> str { "Your account, the Soloist key and this device are already set up." }
-pub fn setup_open_library() -> str { "Open your library" }
-pub fn setup_again() -> str { "Set up again" }
-pub fn setup_saving() -> str { "Saving your progress…" }
-pub fn setup_save_failed() -> str { "Your progress could not be saved. Try again." }
-pub fn setup_save_retry() -> str { "Save and continue" }
-pub fn setup_open_library_anyway() -> str { "Open the library anyway" }
+pub fn setup_done_title(lang: music.Language) -> str { if es(lang) { "Todo listo para escuchar" } else { "You're ready to play" } }
+pub fn setup_done_body(lang: music.Language) -> str { if es(lang) { "Spotify está conectado y este dispositivo, emparejado. Elige una canción de tu biblioteca para empezar." } else { "Spotify is connected and this device is paired. Pick a song in your library to start." } }
+pub fn setup_done_ready_title(lang: music.Language) -> str { if es(lang) { "Todo está listo" } else { "Everything is ready" } }
+pub fn setup_done_ready_body(lang: music.Language) -> str { if es(lang) { "Tu cuenta, la clave de Soloist y este dispositivo ya están configurados." } else { "Your account, the Soloist key and this device are already set up." } }
+pub fn setup_open_library(lang: music.Language) -> str { if es(lang) { "Abrir tu biblioteca" } else { "Open your library" } }
+pub fn setup_again(lang: music.Language) -> str { if es(lang) { "Configurar de nuevo" } else { "Set up again" } }
+pub fn setup_saving(lang: music.Language) -> str { if es(lang) { "Guardando tu progreso…" } else { "Saving your progress…" } }
+pub fn setup_save_failed(lang: music.Language) -> str { if es(lang) { "No se ha podido guardar tu progreso. Inténtalo de nuevo." } else { "Your progress could not be saved. Try again." } }
+pub fn setup_save_retry(lang: music.Language) -> str { if es(lang) { "Guardar y continuar" } else { "Save and continue" } }
+pub fn setup_open_library_anyway(lang: music.Language) -> str { if es(lang) { "Abrir la biblioteca de todos modos" } else { "Open the library anyway" } }
 
-// --- library text ---
+// Library text
 
-pub fn library_tab_playlists() -> str { "Playlists" }
-pub fn library_tab_albums() -> str { "Albums" }
-pub fn library_tab_artists() -> str { "Artists" }
-pub fn library_tab_liked() -> str { "Liked" }
-pub fn library_filter_label() -> str { "Filter library" }
-pub fn library_sort_added() -> str { "Added" }
-pub fn library_sort_name() -> str { "Name" }
-pub fn library_sort_owner() -> str { "Owner" }
-pub fn library_sort_artist() -> str { "Artist" }
-pub fn library_new_playlist() -> str { "New playlist" }
-pub fn library_create_title() -> str { "New playlist" }
-pub fn library_create_label() -> str { "Playlist name" }
-pub fn library_create_confirm() -> str { "Create" }
-pub fn library_cancel() -> str { "Cancel" }
-pub fn library_name_required() -> str { "Enter a name for the playlist." }
-pub fn library_retry() -> str { "Try again" }
-pub fn library_failed_title() -> str { "This list could not be loaded" }
-pub fn library_no_matches() -> str { "Nothing matches this filter. Try another name." }
-pub fn library_load_more() -> str { "Load more" }
-pub fn library_liked_title() -> str { "Liked Songs" }
-pub fn library_empty_playlists_title() -> str { "No playlists yet" }
-pub fn library_empty_playlists_body() -> str { "Playlists you create show up here." }
-pub fn library_empty_albums_title() -> str { "No saved albums" }
-pub fn library_empty_albums_body() -> str { "Albums you save show up here." }
-pub fn library_empty_artists_title() -> str { "No followed artists" }
-pub fn library_empty_artists_body() -> str { "Artists you follow show up here." }
-pub fn library_empty_liked_title() -> str { "No liked songs" }
-pub fn library_empty_liked_body() -> str { "Songs you like show up here." }
+pub fn library_tab_playlists(lang: music.Language) -> str { if es(lang) { "Listas" } else { "Playlists" } }
+pub fn library_tab_albums(lang: music.Language) -> str { if es(lang) { "Álbumes" } else { "Albums" } }
+pub fn library_tab_artists(lang: music.Language) -> str { if es(lang) { "Artistas" } else { "Artists" } }
+pub fn library_tab_liked(lang: music.Language) -> str { if es(lang) { "Me gusta" } else { "Liked" } }
+pub fn library_filter_label(lang: music.Language) -> str { if es(lang) { "Filtrar la biblioteca" } else { "Filter library" } }
+pub fn library_sort_added(lang: music.Language) -> str { if es(lang) { "Añadido" } else { "Added" } }
+pub fn library_sort_name(lang: music.Language) -> str { if es(lang) { "Nombre" } else { "Name" } }
+pub fn library_sort_owner(lang: music.Language) -> str { if es(lang) { "Autor" } else { "Owner" } }
+pub fn library_sort_artist(lang: music.Language) -> str { if es(lang) { "Artista" } else { "Artist" } }
+pub fn library_new_playlist(lang: music.Language) -> str { if es(lang) { "Nueva lista" } else { "New playlist" } }
+pub fn library_create_title(lang: music.Language) -> str { if es(lang) { "Nueva lista" } else { "New playlist" } }
+pub fn library_create_label(lang: music.Language) -> str { if es(lang) { "Nombre de la lista" } else { "Playlist name" } }
+pub fn library_create_confirm(lang: music.Language) -> str { if es(lang) { "Crear" } else { "Create" } }
+pub fn library_cancel(lang: music.Language) -> str { if es(lang) { "Cancelar" } else { "Cancel" } }
+pub fn library_name_required(lang: music.Language) -> str { if es(lang) { "Escribe un nombre para la lista." } else { "Enter a name for the playlist." } }
+pub fn library_retry(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn library_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido cargar" } else { "This list could not be loaded" } }
+pub fn library_no_matches(lang: music.Language) -> str { if es(lang) { "Nada coincide con este filtro. Prueba con otro nombre." } else { "Nothing matches this filter. Try another name." } }
+pub fn library_load_more(lang: music.Language) -> str { if es(lang) { "Cargar más" } else { "Load more" } }
+pub fn library_liked_title(lang: music.Language) -> str { if es(lang) { "Canciones que te gustan" } else { "Liked Songs" } }
+pub fn library_empty_playlists_title(lang: music.Language) -> str { if es(lang) { "Aún no hay listas" } else { "No playlists yet" } }
+pub fn library_empty_playlists_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las listas que crees." } else { "Playlists you create show up here." } }
+pub fn library_empty_albums_title(lang: music.Language) -> str { if es(lang) { "No hay álbumes guardados" } else { "No saved albums" } }
+pub fn library_empty_albums_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán los álbumes que guardes." } else { "Albums you save show up here." } }
+pub fn library_empty_artists_title(lang: music.Language) -> str { if es(lang) { "No sigues a ningún artista" } else { "No followed artists" } }
+pub fn library_empty_artists_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán los artistas que sigas." } else { "Artists you follow show up here." } }
+pub fn library_empty_liked_title(lang: music.Language) -> str { if es(lang) { "Aún no hay canciones" } else { "No liked songs" } }
+pub fn library_empty_liked_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones que te gusten." } else { "Songs you like show up here." } }
 
 /// Playlist subtitle in the library list. Falls back to "Playlist" when the owner is unknown.
-pub fn library_meta_owner(owner: str) -> str {
+pub fn library_meta_owner(lang: music.Language, owner: str) -> str {
     let name = owner.trim()
-    if name.is_empty() { "Playlist" } else { name.clone() }
+    if name.is_empty() { palette_kind_playlist(lang) } else { name.clone() }
 }
 
 /// Album subtitle in the library list: artist and release year when known.
@@ -522,46 +569,44 @@ pub fn library_meta_album(artist: str, year: u32) -> str {
 }
 
 /// "1 follower" or "12,000 followers".
-pub fn library_meta_followers(n: u64) -> str {
+pub fn library_meta_followers(lang: music.Language, n: u64) -> str {
     // Personal apps get no follower counts.
-    if n == 0u64 { "Artist" } else if n == 1u64 { "1 follower" } else { "${music.format_count(n)} followers" }
+    if n == 0u64 { return palette_kind_artist(lang) }
+    if es(lang) {
+        if n == 1u64 { "1 seguidor" } else { "${count(lang, n)} seguidores" }
+    } else if n == 1u64 { "1 follower" } else { "${count(lang, n)} followers" }
 }
 
-/// Row subtitle of a liked song: its album, or its artist when no album is known.
-pub fn library_meta_track(album: str, artist: str) -> str {
-    if album.is_empty() { artist.clone() } else { album.clone() }
-}
+// Collection text
 
-// --- collection text ---
-
-pub fn collection_play() -> str { "Play" }
-pub fn collection_shuffle() -> str { "Shuffle" }
-pub fn collection_save_album() -> str { "Save to Your Library" }
-pub fn collection_unsave_album() -> str { "Remove from Your Library" }
-pub fn collection_filter() -> str { "Find in this list" }
-pub fn collection_column_title() -> str { "Title" }
-pub fn collection_column_artist() -> str { "Artist" }
-pub fn collection_column_album() -> str { "Album" }
-pub fn collection_column_added() -> str { "Added" }
-pub fn collection_column_time() -> str { "Time" }
-pub fn collection_sort_by(column: str) -> str { "Sort by ${column}" }
+pub fn collection_play(lang: music.Language) -> str { if es(lang) { "Reproducir" } else { "Play" } }
+pub fn collection_shuffle(lang: music.Language) -> str { if es(lang) { "Aleatorio" } else { "Shuffle" } }
+pub fn collection_save_album(lang: music.Language) -> str { if es(lang) { "Guardar en tu biblioteca" } else { "Save to Your Library" } }
+pub fn collection_unsave_album(lang: music.Language) -> str { if es(lang) { "Quitar de tu biblioteca" } else { "Remove from Your Library" } }
+pub fn collection_filter(lang: music.Language) -> str { if es(lang) { "Buscar aquí" } else { "Find in this list" } }
+pub fn collection_column_title(lang: music.Language) -> str { if es(lang) { "Título" } else { "Title" } }
+pub fn collection_column_artist(lang: music.Language) -> str { if es(lang) { "Artista" } else { "Artist" } }
+pub fn collection_column_album(lang: music.Language) -> str { if es(lang) { "Álbum" } else { "Album" } }
+pub fn collection_column_added(lang: music.Language) -> str { if es(lang) { "Añadido" } else { "Added" } }
+pub fn collection_column_time(lang: music.Language) -> str { if es(lang) { "Duración" } else { "Time" } }
+pub fn collection_sort_by(lang: music.Language, column: str) -> str { if es(lang) { "Ordenar por ${column}" } else { "Sort by ${column}" } }
 /// Shown while a filter or sort has not seen every song.
-pub fn collection_partial(loaded: u64, total: u64) -> str { "${music.format_count(loaded)} of ${music.format_count(total)} songs" }
-pub fn collection_rename() -> str { "Rename" }
-pub fn collection_rename_title() -> str { "Rename playlist" }
-pub fn collection_rename_label() -> str { "Playlist name" }
-pub fn collection_save() -> str { "Save" }
-pub fn collection_cancel() -> str { "Cancel" }
-pub fn collection_retry() -> str { "Try again" }
-pub fn collection_name_required() -> str { "Enter a name for the playlist." }
-pub fn collection_failed_generic() -> str { "This could not be loaded" }
-pub fn collection_kind_playlist() -> str { "Playlist" }
-pub fn collection_kind_album() -> str { "Album" }
-pub fn collection_kind_liked() -> str { "Collection" }
-pub fn collection_empty_album_title() -> str { "This album is empty" }
-pub fn collection_empty_album_body() -> str { "Songs on this album appear here." }
-pub fn collection_empty_liked_title() -> str { "No liked songs yet" }
-pub fn collection_empty_liked_body() -> str { "Songs you like show up here." }
+pub fn collection_partial(lang: music.Language, loaded: u64, total: u64) -> str { if es(lang) { "${count(lang, loaded)} de ${count(lang, total)} canciones" } else { "${count(lang, loaded)} of ${count(lang, total)} songs" } }
+pub fn collection_rename(lang: music.Language) -> str { if es(lang) { "Renombrar" } else { "Rename" } }
+pub fn collection_rename_title(lang: music.Language) -> str { if es(lang) { "Renombrar lista" } else { "Rename playlist" } }
+pub fn collection_rename_label(lang: music.Language) -> str { if es(lang) { "Nombre de la lista" } else { "Playlist name" } }
+pub fn collection_save(lang: music.Language) -> str { if es(lang) { "Guardar" } else { "Save" } }
+pub fn collection_cancel(lang: music.Language) -> str { if es(lang) { "Cancelar" } else { "Cancel" } }
+pub fn collection_retry(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn collection_name_required(lang: music.Language) -> str { if es(lang) { "Escribe un nombre para la lista." } else { "Enter a name for the playlist." } }
+pub fn collection_failed_generic(lang: music.Language) -> str { if es(lang) { "No se ha podido cargar" } else { "This could not be loaded" } }
+pub fn collection_kind_playlist(lang: music.Language) -> str { if es(lang) { "Lista" } else { "Playlist" } }
+pub fn collection_kind_album(lang: music.Language) -> str { if es(lang) { "Álbum" } else { "Album" } }
+pub fn collection_kind_liked(lang: music.Language) -> str { if es(lang) { "Colección" } else { "Collection" } }
+pub fn collection_empty_album_title(lang: music.Language) -> str { if es(lang) { "Este álbum está vacío" } else { "This album is empty" } }
+pub fn collection_empty_album_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones de este álbum." } else { "Songs on this album appear here." } }
+pub fn collection_empty_liked_title(lang: music.Language) -> str { if es(lang) { "Aún no hay canciones" } else { "No liked songs yet" } }
+pub fn collection_empty_liked_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán las canciones que te gusten." } else { "Songs you like show up here." } }
 pub fn collection_meta_owner_count(owner: str, count: str) -> str {
     let name = owner.trim()
     if name.is_empty() { count.clone() } else { "${name} · ${count}" }
@@ -575,50 +620,49 @@ pub fn collection_meta_album(artist: str, year: u32, count: str) -> str {
         "${artist} · ${year} · ${count}"
     }
 }
-pub fn collection_menu_play() -> str { "Play" }
-pub fn collection_menu_queue() -> str { "Add to queue" }
-pub fn collection_menu_save() -> str { "Save to Liked Songs" }
-pub fn collection_menu_unsave() -> str { "Remove from Liked Songs" }
-pub fn collection_menu_add_to_playlist() -> str { "Add to playlist" }
-pub fn collection_menu_go_album() -> str { "Go to album" }
-pub fn collection_menu_go_artist() -> str { "Go to artist" }
-pub fn collection_menu_remove() -> str { "Remove from this playlist" }
-pub fn collection_menu_move_up() -> str { "Move up" }
-pub fn collection_menu_move_down() -> str { "Move down" }
-pub fn collection_menu_copy() -> str { "Copy link" }
-pub fn collection_added_to_queue() -> str { "Added to queue" }
-pub fn collection_link_copied() -> str { "Link copied" }
-pub fn collection_unplayable() -> str { "This song can't be played." }
-pub fn collection_unavailable_tag() -> str { "unavailable" }
-pub fn collection_removed(name: str) -> str { "Removed ${name}" }
-pub fn collection_added(name: str) -> str { "Added to ${name}" }
-pub fn collection_undo() -> str { "Undo" }
-pub fn collection_dismiss() -> str { "Dismiss" }
-pub fn collection_picker_title() -> str { "Add to playlist" }
-pub fn collection_picker_empty() -> str { "No playlists you own yet. Create one from Your Library." }
-pub fn collection_queue_failed(problem: str) -> str { problem.clone() }
+pub fn collection_menu_play(lang: music.Language) -> str { if es(lang) { "Reproducir" } else { "Play" } }
+pub fn collection_menu_queue(lang: music.Language) -> str { if es(lang) { "Añadir a la cola" } else { "Add to queue" } }
+pub fn collection_menu_save(lang: music.Language) -> str { if es(lang) { "Añadir a Canciones que te gustan" } else { "Save to Liked Songs" } }
+pub fn collection_menu_unsave(lang: music.Language) -> str { if es(lang) { "Quitar de Canciones que te gustan" } else { "Remove from Liked Songs" } }
+pub fn collection_menu_add_to_playlist(lang: music.Language) -> str { if es(lang) { "Añadir a una lista" } else { "Add to playlist" } }
+pub fn collection_menu_go_album(lang: music.Language) -> str { if es(lang) { "Ir al álbum" } else { "Go to album" } }
+pub fn collection_menu_go_artist(lang: music.Language) -> str { if es(lang) { "Ir al artista" } else { "Go to artist" } }
+pub fn collection_menu_remove(lang: music.Language) -> str { if es(lang) { "Quitar de esta lista" } else { "Remove from this playlist" } }
+pub fn collection_menu_move_up(lang: music.Language) -> str { if es(lang) { "Subir" } else { "Move up" } }
+pub fn collection_menu_move_down(lang: music.Language) -> str { if es(lang) { "Bajar" } else { "Move down" } }
+pub fn collection_menu_copy(lang: music.Language) -> str { if es(lang) { "Copiar enlace" } else { "Copy link" } }
+pub fn collection_added_to_queue(lang: music.Language) -> str { if es(lang) { "Añadida a la cola" } else { "Added to queue" } }
+pub fn collection_link_copied(lang: music.Language) -> str { if es(lang) { "Enlace copiado" } else { "Link copied" } }
+pub fn collection_unplayable(lang: music.Language) -> str { if es(lang) { "Esta canción no se puede reproducir." } else { "This song can't be played." } }
+pub fn collection_unavailable_tag(lang: music.Language) -> str { if es(lang) { "no disponible" } else { "unavailable" } }
+pub fn collection_removed(lang: music.Language, name: str) -> str { if es(lang) { "Has quitado ${name}" } else { "Removed ${name}" } }
+pub fn collection_added(lang: music.Language, name: str) -> str { if es(lang) { "Añadida a ${name}" } else { "Added to ${name}" } }
+pub fn collection_undo(lang: music.Language) -> str { if es(lang) { "Deshacer" } else { "Undo" } }
+pub fn collection_dismiss(lang: music.Language) -> str { if es(lang) { "Cerrar" } else { "Dismiss" } }
+pub fn collection_picker_title(lang: music.Language) -> str { if es(lang) { "Añadir a una lista" } else { "Add to playlist" } }
+pub fn collection_picker_empty(lang: music.Language) -> str { if es(lang) { "Aún no tienes listas propias. Crea una desde Tu biblioteca." } else { "No playlists you own yet. Create one from Your Library." } }
 
-// --- artist text ---
+// Artist text
 
-pub fn artist_follow() -> str { "Follow" }
-pub fn artist_songs_title() -> str { "Songs" }
-pub fn artist_releases_title() -> str { "Discography" }
-pub fn artist_filter_all() -> str { "All" }
-pub fn artist_filter_albums() -> str { "Albums" }
-pub fn artist_filter_singles() -> str { "Singles" }
-pub fn artist_unfollow() -> str { "Unfollow" }
-pub fn artist_retry() -> str { "Try again" }
-pub fn artist_failed_title() -> str { "This artist could not be loaded" }
-pub fn artist_no_albums_title() -> str { "No albums or singles yet" }
-pub fn artist_no_albums_body() -> str { "Releases by this artist are listed here." }
-pub fn artist_album_kind(kind: music.AlbumKind) -> str {
+pub fn artist_follow(lang: music.Language) -> str { if es(lang) { "Seguir" } else { "Follow" } }
+pub fn artist_songs_title(lang: music.Language) -> str { if es(lang) { "Canciones" } else { "Songs" } }
+pub fn artist_releases_title(lang: music.Language) -> str { if es(lang) { "Discografía" } else { "Discography" } }
+pub fn artist_filter_all(lang: music.Language) -> str { if es(lang) { "Todo" } else { "All" } }
+pub fn artist_filter_albums(lang: music.Language) -> str { if es(lang) { "Álbumes" } else { "Albums" } }
+pub fn artist_filter_singles(lang: music.Language) -> str { if es(lang) { "Singles" } else { "Singles" } }
+pub fn artist_unfollow(lang: music.Language) -> str { if es(lang) { "Dejar de seguir" } else { "Unfollow" } }
+pub fn artist_retry(lang: music.Language) -> str { if es(lang) { "Reintentar" } else { "Try again" } }
+pub fn artist_failed_title(lang: music.Language) -> str { if es(lang) { "No se ha podido cargar este artista" } else { "This artist could not be loaded" } }
+pub fn artist_no_albums_title(lang: music.Language) -> str { if es(lang) { "Aún no hay álbumes ni singles" } else { "No albums or singles yet" } }
+pub fn artist_no_albums_body(lang: music.Language) -> str { if es(lang) { "Aquí aparecerán los lanzamientos de este artista." } else { "Releases by this artist are listed here." } }
+pub fn artist_album_kind(lang: music.Language, kind: music.AlbumKind) -> str {
     match kind {
-        .Album => "Album"
+        .Album => palette_kind_album(lang)
         .Single => "Single"
-        .Compilation => "Compilation"
+        .Compilation => if es(lang) { "Recopilatorio" } else { "Compilation" }
     }
 }
-pub fn artist_album_meta(kind: music.AlbumKind, year: u32) -> str {
-    let label = artist_album_kind(kind)
+pub fn artist_album_meta(lang: music.Language, kind: music.AlbumKind, year: u32) -> str {
+    let label = artist_album_kind(lang, kind)
     if year == 0u32 { label } else { "${label} · ${year}" }
 }

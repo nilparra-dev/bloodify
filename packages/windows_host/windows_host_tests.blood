@@ -562,6 +562,7 @@ test "desktop refuses bad schemes, checks signatures and validates media and tra
         assert music.Desktop.open_url("") is .Err(p) && (p is .Unexpected { .. })
 
         let _ = music.Desktop.system_prefers_dark()
+        let _ = music.Desktop.system_language()
         assert music.Desktop.poll_events(8u64).is_empty()
 
         let dir = std.test.TempDir.with_prefix("bloodify-wh-desktop")?

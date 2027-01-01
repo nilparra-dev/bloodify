@@ -31,6 +31,11 @@ pub fn panel_inner_w(window_w: f32) -> f32 {
     if w < 0.0 { 0.0 } else { w }
 }
 
+/// The panel every page is drawn in, as `draw` nests it.
+pub fn page_id() -> ui.Id {
+    ui.key("root").child("window").child("stage").child("main").child("content_margin").child("content_panel")
+}
+
 /// Visible height of a collection page's song list: the panel interior minus the page header.
 pub fn collection_list_h(window_h: f32) -> f32 {
     let h = content_h(window_h) - design.PAGE_HEADER_H

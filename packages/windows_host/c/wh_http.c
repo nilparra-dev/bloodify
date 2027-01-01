@@ -120,6 +120,15 @@ uint32_t wh_http_cancel(uint64_t req_id) {
     return hit;
 }
 
+/// Requests that hold a slot: waiting, running or not copied out yet.
+uint32_t wh_http_active(void) {
+    uint32_t count = 0u;
+    AcquireSRWLockExclusive(&g_http_lock);
+    for (size_t i = 0u; i < WH_HTTP_MAX_SLOTS; i++) if (g_http_slots[i].used) count++;
+    ReleaseSRWLockExclusive(&g_http_lock);
+    return count;
+}
+
 /// Cancels every active slot. Used when the layer shuts down.
 void wh_http_cancel_all(void) {
     HINTERNET handles[WH_HTTP_MAX_SLOTS];
@@ -225,9 +234,7 @@ uint64_t wh_http_copy_body(uint64_t req_id, uint8_t *out, uint64_t cap) {
     return copied;
 }
 
-// ---------------------------------------------------------------------------
 // Request helpers
-// ---------------------------------------------------------------------------
 
 typedef struct WhReqHeader {
     const char *name;
@@ -368,9 +375,7 @@ static bool http_resolve_redirect(const char *base, const char *loc, size_t loc_
     return http_url_bytes_valid(out, (size_t)n);
 }
 
-// ---------------------------------------------------------------------------
 // WinHTTP exchange
-// ---------------------------------------------------------------------------
 
 static uint32_t http_outcome_for(const WhHttpSlot *s) {
     AcquireSRWLockExclusive(&g_http_lock);

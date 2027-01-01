@@ -11,13 +11,14 @@
 ;   %LOCALAPPDATA%\Programs\Bloodify\unins000.exe          (and unins000.dat)
 ;
 ; User data stays in %LOCALAPPDATA%\Bloodify and is never touched by install.
-; The uninstaller removes Soloist and the cache there, then asks whether to
-; also remove settings, update state and the Credential Manager tokens.
+; The uninstaller removes the Soloist program and the cache there, then asks whether
+; to also remove settings, update state, the player setup and the Credential Manager tokens.
 ;
 ; Compile with installer\build-installer.ps1, which reads packages\music\product.blood
 ; and passes:
 ;   /DAppName=<NAME> /DAppVersion=<VERSION> /DAppId=<APP_ID>
 ;   /DDataDirName=<DATA_DIR_NAME> /DCredentialTarget=<SPOTIFY_CREDENTIAL_TARGET>
+;   /DRepositoryUrl=<repository page, taken from RELEASES_URL>
 ;   /DSignToolName=<name> /S<name>=<command>   (only when signing is configured)
 ; Output defaults to ..\build\installer\Bloodify-<VERSION>-setup.exe.
 
@@ -36,6 +37,9 @@
 #ifndef CredentialTarget
   #error Pass /DCredentialTarget=<product.SPOTIFY_CREDENTIAL_TARGET>
 #endif
+#ifndef RepositoryUrl
+  #error Pass /DRepositoryUrl=<repository page>
+#endif
 #ifndef OutputDir
   #define OutputDir "..\build\installer"
 #endif
@@ -47,6 +51,11 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppName}
+AppPublisherURL={#RepositoryUrl}
+AppSupportURL={#RepositoryUrl}/issues
+AppUpdatesURL={#RepositoryUrl}/releases
+AppCopyright=Copyright (c) 2026 Bloodify contributors
+VersionInfoVersion={#AppVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
@@ -54,7 +63,8 @@ MinVersion=10.0
 DefaultDirName={localappdata}\Programs\{#AppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
+; The first page says what will happen, so nothing is copied before the user agrees.
+DisableReadyPage=no
 DisableWelcomePage=yes
 WizardStyle=modern
 UninstallDisplayName={#AppName}
@@ -71,6 +81,11 @@ RestartApplications=no
 SignTool={#SignToolName}
 SignedUninstaller=yes
 #endif
+
+[Messages]
+ReadyLabel1={#AppName} is ready to install.
+ReadyLabel2a=Click Install to continue.
+ReadyLabel2b=Click Install to continue.
 
 [Files]
 Source: "..\build\Bloodify.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -116,7 +131,8 @@ begin
     RegDeleteValue(HKCU, RunKey, '{#AppName}');
 end;
 
-{ Removes Soloist and cached files. Settings, backups and update state stay. }
+{ Removes the Soloist program and cached files. Settings, update state and Soloist's own folder,
+  with its key and the approval from the Spotify app, stay for a future install. }
 procedure RemoveRuntimeFiles();
 var
   Data: String;
@@ -126,10 +142,9 @@ begin
   DeleteFile(Data + '\soloist.exe.new');
   DeleteFile(Data + '\soloist.exe.old');
   DeleteFile(Data + '\soloist.zip');
-  DeleteFile(Data + '\soloist.key.saved');
   DeleteFile(Data + '\library.cache');
+  DeleteFile(Data + '\rate-gate');
   DeleteFile(Data + '\bloodify.log');
-  DelTree(Data + '\soloist', True, True, True);
   DelTree(Data + '\soloist-cache', True, True, True);
   DelTree(Data + '\artwork', True, True, True);
 end;
@@ -141,9 +156,9 @@ begin
     Result := ExpandConstant('{param:REMOVEDATA|0}') = '1'
   else
     Result := MsgBox(
-      'Also remove your Bloodify settings and saved Spotify sign-in?' + #13#10#13#10 +
-      'Choose No to keep settings, update state and the ' + '{#CredentialTarget}' +
-      ' credential for a future install. Choose Yes to remove them.',
+      'Also remove your Bloodify settings, Spotify sign-in and player setup?' + #13#10#13#10 +
+      'Choose No to keep them for a future install, so you do not have to set up Bloodify again. ' +
+      'Choose Yes to remove everything.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = idYes;
 end;
 
@@ -153,6 +168,18 @@ var
 begin
   { cmdkey returns non-zero when the target is already absent; that is not an uninstall failure. }
   Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:{#CredentialTarget}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+{ What the first page shows. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result :=
+    'Folder:' + NewLine + Space + ExpandConstant('{app}') + NewLine + NewLine +
+    'Only for your Windows user, without administrator rights.' + NewLine +
+    'If {#AppName} is open, it will be closed.' + NewLine +
+    'To remove it, use Apps in Windows Settings.' + NewLine + NewLine +
+    'Source code:' + NewLine + Space + '{#RepositoryUrl}';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

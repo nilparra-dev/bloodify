@@ -3899,6 +3899,23 @@ static const UiSoftImage *soft_image(void *ctx, uint32_t id) {
     return &out;
 }
 
+// The window can be half a pixel larger than its rounded size in points. Plain rectangles that end at
+// its right or bottom edge go on past it, so the last pixels do not show the clear colour.
+static void soft_reach_edges(UiGpu *g, uint32_t n) {
+    for (uint32_t i = 0u; i < n; i++) {
+        QuadInst *q = &g->quads[i];
+        float rect[4];
+        memcpy(rect, &q->rect, sizeof(rect));
+        uint64_t radii = 0uLL, border = 0uLL;
+        memcpy(&radii, &q->radii, 8u);
+        memcpy(&border, &q->border, 8u);
+        if (q->kind != 0u || radii != 0uLL || border != 0uLL) continue;
+        if (rect[0] + rect[2] == (float)g->width_pt) rect[2] += 1.0f;
+        if (rect[1] + rect[3] == (float)g->height_pt) rect[3] += 1.0f;
+        memcpy(&q->rect, rect, sizeof(rect));
+    }
+}
+
 // Lists one layer's instances in the order draw_layer draws them.
 static uint32_t soft_layer(
     const UiGpu *g, UiSoftRange *out, uint32_t n, uint32_t max_band, const uint32_t mask[UI_BAND_MASK_WORDS],
@@ -4152,10 +4169,15 @@ uint64_t ui_gpu_render(
     g->prev_clip_count = cn;
 
     if (g->soft) {
-        float sx = (g->width_pt > 0u) ? ((float)g->px_w / (float)g->width_pt) : 0.0f;
-        float sy = (g->height_pt > 0u) ? ((float)g->px_h / (float)g->height_pt) : 0.0f;
-        if (qn > 0u) snap_hairline_quads(g->quads, qn, sx, sy);
-        if (in_n > 0u) snap_1to1_images(g, g->imgs, in_n, sx, sy);
+        // The size in points is rounded, so pixels / points is not quite the scale and would stretch the
+        // picture: text off its pixels, and a scrolled list moved by 30.02 pixels instead of 30, which
+        // the renderer cannot copy.
+        const float sx = g->scale;
+        if (qn > 0u) {
+            soft_reach_edges(g, qn);
+            snap_hairline_quads(g->quads, qn, sx, sx);
+        }
+        if (in_n > 0u) snap_1to1_images(g, g->imgs, in_n, sx, sx);
         const StrokeInst *lines = strokes_sorted ? strokes : g->strokes;
         lf->base_s_band_n = collect_stroke_bands(lines, 0u, base_s, base_max_band, lf->base_s_bands);
         lf->ov_s_band_n = collect_stroke_bands(lines, base_s, ov_s, ov_max_band, lf->ov_s_bands);
@@ -4176,7 +4198,7 @@ uint64_t ui_gpu_render(
             .clip_count = cn, .ranges = ranges, .range_count = rn,
             .atlas = ui_text_atlas(g->text), .atlas_gen = ui_text_atlas_gen(g->text),
             .image = soft_image, .image_ctx = g,
-            .px_w = g->px_w, .px_h = g->px_h, .width_pt = (float)g->width_pt, .height_pt = (float)g->height_pt, .scale = g->scale,
+            .px_w = g->px_w, .px_h = g->px_h, .width_pt = (float)g->px_w / sx, .height_pt = (float)g->px_h / sx, .scale = sx,
             .clear = { clear_rgba[0], clear_rgba[1], clear_rgba[2] },
         };
         uint64_t began = now_us();
@@ -4324,6 +4346,11 @@ uint64_t ui_gpu_render(
     // Upload dirty glyph atlas rows (2048 and 2048*4 are multiples of 256B pitch and 512B placement).
     uint32_t dy0 = 0u, dy1 = 0u;
     bool need_r8 = ui_text_take_dirty(g->text, &dy0, &dy1) && dy1 > dy0;
+    const uint8_t *r8 = need_r8 ? ui_text_atlas_whole(g->text) : NULL;
+    if (need_r8 && !r8) {
+        ui_text_mark_dirty_range(g->text, dy0, dy1);
+        need_r8 = false;
+    }
     uint32_t cy0 = 0u, cy1 = 0u;
     bool need_ct = false;
     bool ct_ready = false;
@@ -4353,7 +4380,7 @@ uint64_t ui_gpu_render(
     }
     if (need_r8) {
         uint32_t rows = dy1 - dy0;
-        memcpy(g->atlas_upload_ptr + (size_t)dy0 * UI_ATLAS_DIM, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
+        memcpy(g->atlas_upload_ptr + (size_t)dy0 * UI_ATLAS_DIM, r8 + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
         barrier_transition(g->cmd, g->atlas_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_TEXTURE_COPY_LOCATION dst_loc = {
             .pResource = g->atlas_tex,

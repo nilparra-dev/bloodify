@@ -44,6 +44,7 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
 #define SHAPE_CALL_GLYPH_MAX  65535u
 #define SHAPE_CHUNK_U16       16384u
 #define GLYPH_MAX_PX          256u
+#define ATLAS_ROW_STEP        64u
 #define FAMILY_CAP            128u
 #define PATH_CAP              1024u
 #define SCRIPT_CAP            128u
@@ -150,6 +151,7 @@ struct UiText {
     uint16_t               next_face_id;
     GlyphEntry             glyphs[GLYPH_CAP];
     uint8_t               *atlas;
+    uint32_t               atlas_rows;  // Rows of the atlas that have memory
     uint8_t               *atlas_rgba;  // Lazily allocated UI_ATLAS_DIM^2 * 4 ClearType 3x1 atlas
     uint8_t               *scratch;     // GLYPH_MAX_PX * GLYPH_MAX_PX
     uint8_t               *scratch_rgb; // Lazily allocated GLYPH_MAX_PX * GLYPH_MAX_PX * 3
@@ -474,11 +476,22 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
     return id;
 }
 
+// The atlas reserves room for its full size and takes memory only for the rows that hold glyphs.
+static bool commit_atlas_rows(UiText *t, uint32_t rows) {
+    if (rows <= t->atlas_rows) return true;
+    rows = (rows + ATLAS_ROW_STEP - 1u) / ATLAS_ROW_STEP * ATLAS_ROW_STEP;
+    if (rows > UI_ATLAS_DIM) rows = UI_ATLAS_DIM;
+    uint8_t *from = t->atlas + (size_t)t->atlas_rows * UI_ATLAS_DIM;
+    if (!VirtualAlloc(from, (size_t)(rows - t->atlas_rows) * UI_ATLAS_DIM, MEM_COMMIT, PAGE_READWRITE)) return false;
+    t->atlas_rows = rows;
+    return true;
+}
+
 static void forget_glyphs(UiText *t) {
     t->atlas_gen++;
     clear_shape_cache(t);
     memset(t->glyphs, 0, sizeof(t->glyphs));
-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
+    memset(t->atlas, 0, (size_t)t->atlas_rows * UI_ATLAS_DIM);
     if (t->atlas_rgba) {
         memset(t->atlas_rgba, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM * 4u);
         t->ct_dirty_y0 = 0u;
@@ -944,7 +957,7 @@ static bool init_default_sans_slot(UiText *t, uint32_t slot, DWRITE_FONT_WEIGHT 
 UiText *ui_text_create(float scale) {
     UiText *t = calloc(1, sizeof(UiText));
     if (!t) return NULL;
-    t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1u);
+    t->atlas = VirtualAlloc(NULL, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, MEM_RESERVE, PAGE_READWRITE);
     t->scratch = calloc((size_t)GLYPH_MAX_PX * GLYPH_MAX_PX, 1u);
     t->sc_entries = calloc(SHAPE_CACHE_SLOTS, sizeof(ShapeCacheEntry));
     if (!t->atlas || !t->scratch || !t->sc_entries) {
@@ -1051,7 +1064,7 @@ void ui_text_destroy(UiText *t) {
     free(t->scratch_rgb);
     free(t->scratch);
     free(t->atlas_rgba);
-    free(t->atlas);
+    if (t->atlas) VirtualFree(t->atlas, 0u, MEM_RELEASE);
     free(t);
 }
 
@@ -1163,7 +1176,7 @@ static bool ensure_ct_atlas(UiText *t) {
         // Backfill any already-cached grayscale-only (icon/PUA) rows as neutral R == G == B.
         if (t->shelf_x > 1u || t->shelf_y > 1u || t->shelf_h > 0u) {
             uint32_t used_y = t->shelf_y + t->shelf_h;
-            if (used_y > UI_ATLAS_DIM) used_y = UI_ATLAS_DIM;
+            if (used_y > t->atlas_rows) used_y = t->atlas_rows;
             size_t npx = (size_t)used_y * UI_ATLAS_DIM;
             for (size_t i = 0u; i < npx; i++) {
                 uint8_t v = t->atlas[i];
@@ -1323,6 +1336,7 @@ static const GlyphEntry *raster_glyph(
         t->atlas_full = true;
         return NULL;
     }
+    if (!commit_atlas_rows(t, t->shelf_y + uh)) return NULL;
     uint32_t ax = t->shelf_x, ay = t->shelf_y;
     uint32_t dx_g = (uint32_t)(bounds.left - u_left);
     uint32_t dy_g = (uint32_t)(bounds.top - u_top);
@@ -2082,6 +2096,10 @@ uint32_t ui_text_atlas_gen(const UiText *t) { return t ? t->atlas_gen : 0u; }
 
 const uint8_t *ui_text_atlas(const UiText *t) {
     return t ? t->atlas : NULL;
+}
+
+const uint8_t *ui_text_atlas_whole(UiText *t) {
+    return t && commit_atlas_rows(t, UI_ATLAS_DIM) ? t->atlas : NULL;
 }
 
 void ui_text_mark_all_dirty(UiText *t) {

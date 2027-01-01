@@ -62,9 +62,7 @@ static SRWLOCK g_instance_lock = SRWLOCK_INIT;
 static HANDLE g_instance_mutex = NULL;
 static HANDLE g_show_event = NULL;
 
-// ---------------------------------------------------------------------------
 // Waking the interface thread
-// ---------------------------------------------------------------------------
 
 static HWND volatile g_wake_hwnd = NULL; // set and cleared by the thread that owns the window
 static LONG volatile g_wake_pending = 0;
@@ -105,9 +103,7 @@ void wh_desktop_push_event(uint32_t kind, const char *id, size_t id_len) {
     wh_desktop_wake();
 }
 
-// ---------------------------------------------------------------------------
 // Hidden message window and tray
-// ---------------------------------------------------------------------------
 
 static void tray_remove_icon(HWND hwnd) {
     if (!g_tray_added || hwnd == NULL) return;
@@ -337,9 +333,7 @@ static HWND ensure_host(void) {
     return h;
 }
 
-// ---------------------------------------------------------------------------
 // Monitors and window geometry
-// ---------------------------------------------------------------------------
 
 typedef struct WhMonitorEnumCtx {
     int64_t *out;
@@ -437,6 +431,31 @@ uint64_t wh_desktop_place_window(uint64_t window, int64_t x, int64_t y, int64_t 
     return SetWindowPos(hwnd, NULL, (int)x, (int)y, (int)width + frame_w, (int)height + frame_h, keep) ? 1u : 0u;
 }
 
+// The rectangle waiting for the window to open. Used only on the thread that opens it.
+static HHOOK g_open_hook = NULL;
+static int64_t g_open_rect[4];
+
+static LRESULT CALLBACK open_hook_proc(int code, WPARAM wp, LPARAM lp) {
+    const CWPSTRUCT *m = (const CWPSTRUCT *)lp;
+    if (code == HC_ACTION && m->message == WM_SHOWWINDOW && m->wParam != 0u && g_open_hook != NULL &&
+        GetWindow(m->hwnd, GW_OWNER) == NULL && (GetWindowLongPtrW(m->hwnd, GWL_STYLE) & WS_THICKFRAME) != 0) {
+        (void)UnhookWindowsHookEx(g_open_hook);
+        g_open_hook = NULL;
+        (void)wh_desktop_place_window((uint64_t)(uintptr_t)m->hwnd, g_open_rect[0], g_open_rect[1], g_open_rect[2], g_open_rect[3]);
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+/// Places the next resizable window this thread opens, just before it is seen. The toolkit always
+/// opens it in the middle of the screen, so moving it afterwards shows a jump.
+void wh_desktop_place_on_open(int64_t x, int64_t y, int64_t width, int64_t height) {
+    g_open_rect[0] = x;
+    g_open_rect[1] = y;
+    g_open_rect[2] = width;
+    g_open_rect[3] = height;
+    if (g_open_hook == NULL) g_open_hook = SetWindowsHookExW(WH_CALLWNDPROC, open_hook_proc, NULL, GetCurrentThreadId());
+}
+
 static BOOL CALLBACK app_window_cb(HWND hwnd, LPARAM lp) {
     if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) return TRUE;
@@ -451,9 +470,7 @@ uint64_t wh_desktop_app_window(void) {
     return (uint64_t)(uintptr_t)found;
 }
 
-// ---------------------------------------------------------------------------
 // Title bar controls
-// ---------------------------------------------------------------------------
 
 // Written and read only on the thread that owns the window.
 static HWND g_titlebar_hwnd = NULL;
@@ -526,9 +543,7 @@ uint32_t wh_desktop_input_state(uint32_t *presses) {
     return (g_pointer_down ? 1u : 0u) | (g_keyboard_nav ? 2u : 0u);
 }
 
-// ---------------------------------------------------------------------------
 // Simple desktop actions
-// ---------------------------------------------------------------------------
 
 /// 1 while the window is minimized, hidden or gone, so nobody can see it.
 uint32_t wh_desktop_window_out_of_sight(uint64_t window) {
@@ -559,6 +574,11 @@ uint32_t wh_desktop_system_prefers_dark(void) {
                               L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size);
     if (st != ERROR_SUCCESS) return 0u;
     return value == 0u ? 1u : 0u;
+}
+
+/// 1 when Windows shows its own interface in Spanish, from any country.
+uint32_t wh_desktop_system_is_spanish(void) {
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_SPANISH ? 1u : 0u;
 }
 
 /// Opens an https URL in the default browser. Returns 0 on success, 2 for a refused URL, 1 when
@@ -786,9 +806,7 @@ uint32_t wh_desktop_verify_authenticode(const uint8_t *path, uint64_t len) {
     return 2u;
 }
 
-// ---------------------------------------------------------------------------
 // Tray API
-// ---------------------------------------------------------------------------
 
 /// Parses the encoded menu blob and shows or updates the tray icon. Returns 0 on success, 1 for
 /// an invalid menu or tooltip, 2 when the tray host could not start.
@@ -920,9 +938,7 @@ uint32_t wh_desktop_next_event(uint32_t *kind_out, uint8_t *id_out, uint64_t id_
     return 1u;
 }
 
-// ---------------------------------------------------------------------------
 // Media API entry points forwarded to the media module after making sure a window exists.
-// ---------------------------------------------------------------------------
 
 uint32_t wh_desktop_update_media(const uint8_t *title, uint64_t title_len,
                                  const uint8_t *artist, uint64_t artist_len,

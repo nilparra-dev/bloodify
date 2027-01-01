@@ -27,8 +27,6 @@ test "token contrast keeps red text off low-contrast surfaces" {
     assert design.is_dark(.Dark, false) && !design.is_dark(.Light, true)
 }
 
-// --- Icon ---
-
 @derive(Copy, Eq, Show)
 priv enum IconMsg { None }
 
@@ -53,8 +51,6 @@ test "icon with a label is an image and an unlabeled icon is decorative" {
     assert w.a11y.speak(ui.key("root").child("named")) == "Play, image"
     assert w.a11y.node(ui.key("root").child("deco")) is .None
 }
-
-// --- Button ---
 
 @derive(Copy, Eq, Show)
 priv enum ButtonMsg { Hit, Off }
@@ -105,8 +101,6 @@ test "button activates from the keyboard and disabled buttons stay inert" {
     assert app.hits == 2u64
 }
 
-// --- Switch ---
-
 @derive(Copy, Eq, Show)
 priv enum SwitchMsg { Toggle }
 
@@ -148,8 +142,6 @@ test "switch toggles by keyboard and exposes its role and checked state" {
     assert !app.checked
 }
 
-// --- Search field ---
-
 @derive(Eq, Show)
 priv enum FindMsg { Typed(str), Up, Down }
 
@@ -188,8 +180,6 @@ test "escape empties a search field but leaves a search line to its panel" {
     w.input_with(mut app, .Key { key: .Escape }, find_app_draw, find_app_on)
     assert app.text == ""
 }
-
-// --- Song row ---
 
 @derive(Copy, Eq, Show)
 priv enum RowMsg { Hit(u64) }
@@ -237,8 +227,6 @@ test "song rows name static rows and expose disabled rows as inert buttons" {
     w.input_with(mut app, .Activate { id: playable }, row_app_draw, row_app_on)
     assert app.hits == 1u64
 }
-
-// --- Seek bar ---
 
 @derive(Copy, Eq, Show)
 priv enum SeekMsg { Seek(design.SeekEvent) }
@@ -310,8 +298,6 @@ test "seek bar follows the pointer and commits once on release" {
     let _ = w.step_with(app, mut sh, text, seek_app_draw)
     assert w.a11y.speak(action) == "Seek, button, 75"
 }
-
-// --- Cover colour ---
 
 test "the colour of a cover stands out from its greys and never hides the text on it" {
     // Three grey pixels and one vivid red one.

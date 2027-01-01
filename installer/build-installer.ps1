@@ -90,6 +90,12 @@ try {
     $dataDirName = Get-ProductConst $product "DATA_DIR_NAME"
     $credentialTarget = Get-ProductConst $product "SPOTIFY_CREDENTIAL_TARGET"
 
+    $releasesUrl = Get-ProductConst $product "RELEASES_URL"
+    if ($releasesUrl -notmatch '^https://api\.github\.com/repos/([^/]+/[^/]+)/releases$') {
+        throw "RELEASES_URL is not a GitHub release feed: $releasesUrl"
+    }
+    $repositoryUrl = "https://github.com/$($Matches[1])"
+
     $issPath = Join-Path $PSScriptRoot "bloodify.iss"
     $exe = Join-Path $root "build\Bloodify.exe"
     $outDir = Join-Path $root "build\installer"
@@ -155,7 +161,8 @@ try {
         "/DAppVersion=$appVersion",
         "/DAppId=$appId",
         "/DDataDirName=$dataDirName",
-        "/DCredentialTarget=$credentialTarget"
+        "/DCredentialTarget=$credentialTarget",
+        "/DRepositoryUrl=$repositoryUrl"
     )
     if ($signConfigured) {
         $isccArgs += "/DSignToolName=bloodifysign"

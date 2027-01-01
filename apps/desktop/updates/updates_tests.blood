@@ -377,6 +377,7 @@ test "verified update downloads in the background and writes a staged marker" {
                 assert marker.sha256 == sha && marker.size_bytes == 4u64 && marker.installer_path == staged_path
                 let saved = read_state_file(paths.state_file)
                 assert saved.last_status == "staged" && saved.staged_version == "1.1.0"
+                assert saved.notes_version == "1.1.0" && saved.notes == "test notes" && state.has_notes()
                 assert saved.last_checked_ms == 1_700_000_000_000u64
 
                 std.sync.Shared.with_mutex(transport, |mut st: ScriptedTransportState| {
@@ -443,6 +444,13 @@ test "daily check runs once, survives a restart and repeats after a day" {
                 assert get_calls(transport) == 2u64
                 pump_tick(mut restarted, ctx)
                 assert restarted.phase is .UpToDate
+
+                // The button does not wait for the next day, and a second click starts nothing.
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let _ = on_impl(mut restarted, Msg.CheckNow, ctx, mut cmds)
+                let _ = on_impl(mut restarted, Msg.CheckNow, ctx, mut cmds)
+                assert restarted.phase is .Checking
+                assert get_calls(transport) == 3u64
             }
         }
     }
@@ -498,6 +506,100 @@ test "apply waits while playing and defers until the next launch" {
 
                 // The gate itself is a simple check of the latest snapshot.
                 assert !(state.playing == false)
+            }
+        }
+    }
+}
+
+test "the notes of an installed update survive the restart and are announced once" {
+    let lines = note_lines("Intro\r\n\r\n### Fixed\n\n- Press `Esc` to close.\n")
+    assert lines.len() == 3u64
+    assert lines[1] == NoteLine { heading: true, text: "Fixed" }
+    assert lines[2] == NoteLine { heading: false, text: "• Press Esc to close." }
+
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-notes-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let transport = scripted_transport([])
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                // Quotes and line ends double in JSON, so the longest notes need the larger file.
+                let notes = ""
+                for _ in 0..MAX_NOTES_BYTES / 2u64 { notes.push("\"\n") }
+                let paths = paths_from_env()
+                assert write_state_file(paths.state_file, SavedState { last_checked_ms: 1_700_000_000_000u64, notes_version: music.product.VERSION.clone(), notes: notes.clone() }) is .Ok(())
+                assert write_result(paths, ApplyResult { status: RESULT_HEALTHY.clone(), version: music.product.VERSION.clone() }) is .Ok(())
+
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                pump_tick(mut state, ctx)
+                assert state.announce && state.has_notes() && state.notes == notes
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let _ = on_impl(mut state, Msg.ShowNotes, ctx, mut cmds)
+                assert !state.announce && state.notes_open
+
+                let restarted = new_state_impl()
+                pump_tick(mut restarted, ctx)
+                assert !restarted.announce && restarted.has_notes()
+            }
+        }
+    }
+}
+
+test "a version that did not start is not installed again until the user asks" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Test,
+        std.sys.Clock.Test,
+        std.sys.Process.Test,
+    } {
+        set_root("C:\\updates-skip-test")
+        std.sys.Clock.Test.advance(std.time.millis(1_700_000_000_000i64))
+        let base = "https://github.com/nilparra-dev/bloodify/releases/download/v1.1.0"
+        let manifest = manifest_json("1.1.0", "${base}/Bloodify-Setup-1.1.0.exe", all_sha(0xa5u8), 4u64, "")
+        let responses: Vec<ScriptedResponse> = []
+        for _ in 0..2u64 {
+            responses.push(text_response(release_feed("v1.1.0", "2026-12-30T00:00:00Z", base, false, false)))
+            responses.push(text_response(manifest))
+            responses.push(text_response(sig_hex()))
+        }
+        responses.push(ok(std.bytes.of_str("exe!")))
+        let transport = scripted_transport(responses)
+        defer std.sync.Shared.release_mutex(move transport)
+        let hashing = scripted_hashing(1u8, 0xa5u8)
+        defer std.sync.Shared.release_mutex(move hashing)
+        {
+            provide {
+                ScriptedTransport(transport),
+                ScriptedHashing(hashing),
+            } {
+                let paths = paths_from_env()
+                assert write_result(paths, ApplyResult { status: RESULT_ROLLED_BACK.clone(), version: "1.1.0" }) is .Ok(())
+                let ctx = live_ctx()
+                let state = new_state_impl()
+                for _ in 0..5u64 { pump_tick(mut state, ctx) }
+                assert state.phase is .RolledBack { version } && version == "1.1.0"
+                assert get_calls(transport) == 3u64 && state.staged is .None
+
+                // Another launch still remembers it, and the button tries again.
+                let restarted = new_state_impl()
+                pump_tick(mut restarted, ctx)
+                assert restarted.skipped_version == "1.1.0" && get_calls(transport) == 3u64
+                let cmds = ui.Cmds.new<desktop.Msg>()
+                let _ = on_impl(mut restarted, Msg.CheckNow, ctx, mut cmds)
+                for _ in 0..4u64 { pump_tick(mut restarted, ctx) }
+                assert restarted.phase is .Staged { version } && version == "1.1.0"
             }
         }
     }

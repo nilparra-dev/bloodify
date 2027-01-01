@@ -310,6 +310,8 @@ priv fn run_sign_out_job(mut ctx: WorkerCtx, ticket: u64) needs { std.sys.Net, s
     }
     store_tokens(ctx.state, empty_tokens())
     std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| { st.song_releases.clear() })
+    read_cache_clear(ctx.state)
+    presence_cache_clear(ctx.state)
     set_session_state(ctx.state, music.Session.SignedOut)
     let deleted = host_secret_delete(mut ctx, music.product.SPOTIFY_CREDENTIAL_TARGET.clone())
     match deleted {
@@ -445,10 +447,7 @@ priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> Sto
         .Response(r) => r
         .Problem(p) => {
             let mapped = transport_problem(p)
-            match mapped {
-                .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
-                _ => ()
-            }
+            hold_gate(ctx.state, mapped)
             fail CallErr.Problem(mapped)
         }
         .Cancelled => fail CallErr.Cancelled
@@ -458,11 +457,11 @@ priv fn exchange_sign_in_code(mut ctx: WorkerCtx, ticket: u64, code: str) -> Sto
             fail CallErr.Problem(music.Problem.Unexpected { detail: "sign-in code was rejected" })
         }
         if resp.status == 429u16 {
-            let wait_ms = retry_after_ms(resp.headers.clone(), now_wall_ms())
-            set_gate(ctx.state, wait_ms)
-            fail CallErr.Problem(music.Problem.RateLimited { retry_after_ms: wait_ms })
+            let mapped = status_problem(429u16, resp.headers.clone(), now_wall_ms(), resp.body.view_of())
+            hold_gate(ctx.state, mapped)
+            fail CallErr.Problem(mapped)
         }
-        fail CallErr.Problem(status_problem(resp.status, resp.headers.clone(), now_wall_ms()))
+        fail CallErr.Problem(status_problem(resp.status, resp.headers.clone(), now_wall_ms(), resp.body.view_of()))
     }
     let grant = match parse_token_grant(resp.body.view_of()) {
         .Ok(g) => g
@@ -498,9 +497,9 @@ priv fn get_me_with_token(mut ctx: WorkerCtx, ticket: u64, token: str) -> music.
         .Cancelled => fail CallErr.Cancelled
     }
     if resp.status >= 200u16 && resp.status < 300u16 { return resp }
-    let mapped = status_problem(resp.status, resp.headers.clone(), now_wall_ms())
+    let mapped = status_problem(resp.status, resp.headers.clone(), now_wall_ms(), resp.body.view_of())
     match mapped {
-        .RateLimited { retry_after_ms } => set_gate(ctx.state, retry_after_ms)
+        .RateLimited { .. } | .QuotaExhausted { .. } => hold_gate(ctx.state, mapped)
         _ => ()
     }
     fail CallErr.Problem(mapped)
@@ -521,6 +520,8 @@ priv fn complete_sign_in(mut ctx: WorkerCtx, ticket: u64, code: str) needs { std
                         let account_id = tokens.account_id.clone()
                         let display_name = tokens.display_name.clone()
                         store_tokens(ctx.state, move tokens)
+                        read_cache_clear(ctx.state)
+                        presence_cache_clear(ctx.state)
                         let session = music.Session.Active { account_id, display_name }
                         set_session_state(ctx.state, session.clone())
                         std.sync.Shared.with_mutex<CoreState, ()>(ctx.state, |mut st: CoreState| {

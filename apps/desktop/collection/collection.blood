@@ -41,8 +41,9 @@ const DAY_COL_W: f32 = 92.0
 /// Rows of the list before the first song: the header.
 const LEAD_ROWS: u64 = 1
 
-/// URIs checked for liked state per `Catalog.library_contains` call.
-pub const SAVE_BATCH: u64 = 50
+/// URIs checked for liked state per `Catalog.library_contains` call. Spotify accepts 40 per
+/// request, so this fills one request without splitting a batch in two.
+pub const SAVE_BATCH: u64 = 40
 
 /// Most saved/unsaved flags remembered for one page visit.
 pub const MAX_SAVED_KNOWN: u64 = 4096
@@ -218,8 +219,6 @@ pub struct State {
     pub menu_ix: u64
     /// Whether each song checked so far is in Liked Songs, by address.
     saved: std.Map<str, bool>
-    /// Every song before this one is in `saved`, so the next check starts here.
-    saved_from: u64
     pub save_pending: Vec<SavePending>
     pub rename_open: bool
     pub rename_text: str
@@ -336,7 +335,6 @@ pub fn State.new() -> State {
         menu_open: false
         menu_ix: 0u64
         saved: std.Map.new<str, bool>()
-        saved_from: 0u64
         save_pending: []
         rename_open: false
         rename_text: ""
@@ -418,12 +416,12 @@ pub fn draw(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut
                 draw_skeleton(pal, screen.win_h, mut v)
             } else if !has_metadata(state) {
                 design.error_state(mut v, "collection_failed", design.ErrorState {
-                    title: desktop.text.collection_failed_generic()
+                    title: desktop.text.collection_failed_generic(pal.lang)
                     body: match state.status {
-                        .Failed { problem } => desktop.text.problem_line(problem)
+                        .Failed { problem } => desktop.text.problem_line(pal.lang, problem)
                         _ => ""
                     }
-                    retry_label: desktop.text.collection_retry()
+                    retry_label: desktop.text.collection_retry(pal.lang)
                 }, pal, .Some(desktop.Msg.Collection(Msg.Retry)))
             } else {
                 // The list draws the header itself, as its first row.
@@ -528,28 +526,28 @@ priv fn draw_header(state: State, pal: design.Palette, win_h: f32, mut v: ui.Vie
             description: state.hd_desc
             image
             artwork_size: design.header_artwork(win_h)
-        }, desktop.text.viewer_open(), pal, opens)
+        }, desktop.text.viewer_open(pal.lang), pal, opens)
     })
 }
 
 /// Builds the header strings that depend on collection metadata, its count or kind. Called at
 /// the end of `on` only when one of those changed.
-priv fn refresh_header(mut state: State) {
+priv fn refresh_header(lang: music.Language, mut state: State) {
     let kind_label = match state.kind {
-        .Playlist => desktop.text.collection_kind_playlist()
-        .Album => desktop.text.collection_kind_album()
-        .Liked => desktop.text.collection_kind_liked()
+        .Playlist => desktop.text.collection_kind_playlist(lang)
+        .Album => desktop.text.collection_kind_album(lang)
+        .Liked => desktop.text.collection_kind_liked(lang)
     }
     let title = match state.kind {
         .Playlist => match state.playlist {
             .Some(info) => info.name.clone()
-            .None => desktop.text.collection_kind_playlist()
+            .None => desktop.text.collection_kind_playlist(lang)
         }
         .Album => match state.album {
             .Some(info) => info.name.clone()
-            .None => desktop.text.collection_kind_album()
+            .None => desktop.text.collection_kind_album(lang)
         }
-        .Liked => desktop.text.library_liked_title()
+        .Liked => desktop.text.library_liked_title(lang)
     }
     let count = if state.total > 0u64 {
         state.total
@@ -560,7 +558,7 @@ priv fn refresh_header(mut state: State) {
             .Liked => 0u64
         }
     }
-    let count_text = if state.contents_unavailable { "" } else { desktop.text.song_count(count) }
+    let count_text = if state.contents_unavailable { "" } else { desktop.text.song_count(lang, count) }
     // The length is only right once every song has arrived.
     if state.total > 0u64 && state.tracks.len() >= state.total {
         let length_ms = 0u64
@@ -571,7 +569,7 @@ priv fn refresh_header(mut state: State) {
         .Playlist => match state.playlist {
             .Some(info) => {
                 if count_text.len() == 0u64 {
-                    desktop.text.library_meta_owner(info.owner_name)
+                    desktop.text.library_meta_owner(lang, info.owner_name)
                 } else {
                     desktop.text.collection_meta_owner_count(info.owner_name, count_text)
                 }
@@ -601,25 +599,25 @@ priv fn draw_actions(state: State, pal: design.Palette, now: desktop.shell.NowPl
     let editing = state.edit_req is .Some(_)
     v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: ACTIONS_H }, align: .Center, gap: design.SPACE_3 }, |mut v| {
         let playing = state.uri is .Some(uri) && now.plays_list(uri)
-        let play_label = if playing { desktop.text.player_pause() } else { desktop.text.collection_play() }
+        let play_label = if playing { desktop.text.player_pause(pal.lang) } else { desktop.text.collection_play(pal.lang) }
         design.play_button(mut v, "play", play_label, design.PlaySpec { playing, disabled: !ready }, pal, desktop.Msg.Collection(Msg.PlayContext))
-        design.icon_button(mut v, "shuffle", desktop.text.collection_shuffle(), .Shuffle, design.IconButtonSpec { size: .Lg, disabled: !ready }, pal, desktop.Msg.Collection(Msg.Shuffle))
+        design.icon_button(mut v, "shuffle", desktop.text.collection_shuffle(pal.lang), .Shuffle, design.IconButtonSpec { size: .Lg, disabled: !ready }, pal, desktop.Msg.Collection(Msg.Shuffle))
         if state.kind == .Album {
-            let label = if state.album_saved { desktop.text.collection_unsave_album() } else { desktop.text.collection_save_album() }
+            let label = if state.album_saved { desktop.text.collection_unsave_album(pal.lang) } else { desktop.text.collection_save_album(pal.lang) }
             let heart: design.Icon = if state.album_saved { .HeartFilled } else { .Heart }
             design.icon_button(mut v, "save_album", label, heart, design.IconButtonSpec { size: .Lg, accent: state.album_saved, disabled: state.album_save_req is .Some(_) }, pal, desktop.Msg.Collection(Msg.ToggleAlbumSaved))
         }
         if is_owned(state) {
-            design.button(mut v, "rename", desktop.text.collection_rename(), design.ButtonSpec { kind: .Secondary, disabled: editing }, pal, desktop.Msg.Collection(Msg.RenameOpen))
+            design.button(mut v, "rename", desktop.text.collection_rename(pal.lang), design.ButtonSpec { kind: .Secondary, disabled: editing }, pal, desktop.Msg.Collection(Msg.RenameOpen))
         }
         v.space()
         if ready && state.kind != .Album {
             if is_arranged(state) && state.tracks.len() < state.total {
                 let note_st = v.style(ui.Style { font: design.font(design.TYPE_XS, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-                v.text("partial", desktop.text.collection_partial(state.tracks.len(), state.total), note_st)
+                v.text("partial", desktop.text.collection_partial(pal.lang, state.tracks.len(), state.total), note_st)
             }
             v.col("filter_box", ui.Box { w: .Fixed { pt: FILTER_W }, h: .Hug }, |mut v| {
-                design.search_field(mut v, "filter", desktop.text.collection_filter(), state.filter, desktop.text.search_clear(), pal, |move text| desktop.Msg.Collection(Msg.Filter(text)))
+                design.search_field(mut v, "filter", desktop.text.collection_filter(pal.lang), state.filter, desktop.text.search_clear(pal.lang), pal, |move text| desktop.Msg.Collection(Msg.Filter(text)))
             })
         }
     })
@@ -656,22 +654,22 @@ priv fn draw_columns(state: State, pal: design.Palette, row_w: f32, mut v: ui.Vi
         })
         if state.kind != .Album { v.spacer("cover", .Fixed { pt: design.ARTWORK_ROW_SIZE }, .Fixed { pt: 1.0 }) }
         v.row("song", ui.Box { w: .Fixed { pt: cols.title }, h: .Hug, gap: design.SPACE_3 }, |mut v| {
-            draw_column(state, pal, "title", desktop.text.collection_column_title(), .Title, mut v)
-            draw_column(state, pal, "artist", desktop.text.collection_column_artist(), .Artist, mut v)
+            draw_column(state, pal, "title", desktop.text.collection_column_title(pal.lang), .Title, mut v)
+            draw_column(state, pal, "artist", desktop.text.collection_column_artist(pal.lang), .Artist, mut v)
         })
         if cols.album > 0.0 {
             v.row("album", ui.Box { w: .Fixed { pt: cols.album }, h: .Hug }, |mut v| {
-                draw_column(state, pal, "album", desktop.text.collection_column_album(), .Album, mut v)
+                draw_column(state, pal, "album", desktop.text.collection_column_album(pal.lang), .Album, mut v)
             })
         }
         if cols.day > 0.0 {
             v.row("day", ui.Box { w: .Fixed { pt: cols.day }, h: .Hug }, |mut v| {
-                draw_column(state, pal, "added", desktop.text.collection_column_added(), .Added, mut v)
+                draw_column(state, pal, "added", desktop.text.collection_column_added(pal.lang), .Added, mut v)
             })
         }
         v.spacer("heart", .Fixed { pt: design.ICON_SM }, .Fixed { pt: 1.0 })
         v.row("length", ui.Box { w: .Fixed { pt: DURATION_COL_W }, h: .Hug, justify: .End }, |mut v| {
-            draw_column(state, pal, "duration", desktop.text.collection_column_time(), .Duration, mut v)
+            draw_column(state, pal, "duration", desktop.text.collection_column_time(pal.lang), .Duration, mut v)
         })
     })
 }
@@ -690,7 +688,7 @@ priv fn draw_column(state: State, pal: design.Palette, key: str, label: str, col
     })
     let shown = if !active { label.clone() } else if state.sort_desc { "${label} ↓" } else { "${label} ↑" }
     v.button_box(key, shown, if column == .Position { .Fill } else { .Hug }, .Fixed { pt: COLUMNS_H }, st, desktop.Msg.Collection(Msg.Sort(column)))
-    v.describe_label(desktop.text.collection_sort_by(label))
+    v.describe_label(desktop.text.collection_sort_by(pal.lang, label))
 }
 
 priv fn draw_body(state: State, pal: design.Palette, row_w: f32, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
@@ -700,21 +698,21 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, screen: desktop
         }
         .Empty => {
             let title = if state.contents_unavailable {
-                desktop.text.collection_unavailable_title()
+                desktop.text.collection_unavailable_title(pal.lang)
             } else {
                 match state.kind {
-                    .Playlist => desktop.text.collection_empty_title()
-                    .Album => desktop.text.collection_empty_album_title()
-                    .Liked => desktop.text.collection_empty_liked_title()
+                    .Playlist => desktop.text.collection_empty_title(pal.lang)
+                    .Album => desktop.text.collection_empty_album_title(pal.lang)
+                    .Liked => desktop.text.collection_empty_liked_title(pal.lang)
                 }
             }
             let body = if state.contents_unavailable {
-                desktop.text.collection_unavailable_body()
+                desktop.text.collection_unavailable_body(pal.lang)
             } else {
                 match state.kind {
-                    .Playlist => desktop.text.collection_empty_body()
-                    .Album => desktop.text.collection_empty_album_body()
-                    .Liked => desktop.text.collection_empty_liked_body()
+                    .Playlist => desktop.text.collection_empty_body(pal.lang)
+                    .Album => desktop.text.collection_empty_album_body(pal.lang)
+                    .Liked => desktop.text.collection_empty_liked_body(pal.lang)
                 }
             }
             let icon: design.Icon = match state.kind {
@@ -726,16 +724,16 @@ priv fn draw_body(state: State, pal: design.Palette, row_w: f32, screen: desktop
         }
         .Failed { problem } => {
             design.error_state(mut v, "collection_failed", design.ErrorState {
-                title: desktop.text.collection_failed_generic()
-                body: desktop.text.problem_line(problem)
-                retry_label: desktop.text.collection_retry()
+                title: desktop.text.collection_failed_generic(pal.lang)
+                body: desktop.text.problem_line(pal.lang, problem)
+                retry_label: desktop.text.collection_retry(pal.lang)
             }, pal, .Some(desktop.Msg.Collection(Msg.Retry)))
         }
         .Ready => {
             if row_count(state) == 0u64 {
                 let st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
                 v.col("no_matches", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
-                    v.text("text", desktop.text.library_no_matches(), st)
+                    v.text("text", desktop.text.library_no_matches(pal.lang), st)
                 })
                 return
             }
@@ -853,7 +851,7 @@ priv fn draw_track_row(state: State, row: u64, ix: u64, pal: design.Palette, col
 
 priv fn draw_menu(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     if !state.menu_open { return }
-    let model = build_menu(state)
+    let model = build_menu(pal.lang, state)
     design.menu(mut v, "song_menu", true, model.items, .End, pal, |i| desktop.Msg.Collection(Msg.MenuPick(i)), desktop.Msg.Collection(Msg.MenuClose))
 }
 
@@ -861,16 +859,16 @@ priv fn draw_rename_dialog(state: State, pal: design.Palette, mut v: ui.View<des
     if !state.rename_open { return }
     let caption = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let error_st = v.style(ui.Style { font: design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
-    design.dialog(mut v, "rename_dialog", true, desktop.text.collection_rename_title(), pal, desktop.Msg.Collection(Msg.DismissRename), |mut v| {
-        v.text("caption", desktop.text.collection_rename_label(), caption)
-        design.text_field(mut v, "rename_text", desktop.text.collection_rename_label(), state.rename_text, pal, false, |move text| desktop.Msg.Collection(Msg.RenameText(text)))
+    design.dialog(mut v, "rename_dialog", true, desktop.text.collection_rename_title(pal.lang), pal, desktop.Msg.Collection(Msg.DismissRename), |mut v| {
+        v.text("caption", desktop.text.collection_rename_label(pal.lang), caption)
+        design.text_field(mut v, "rename_text", desktop.text.collection_rename_label(pal.lang), state.rename_text, pal, false, |move text| desktop.Msg.Collection(Msg.RenameText(text)))
         if state.rename_error.len() > 0u64 {
             v.text("error", state.rename_error, error_st)
         }
         v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: design.SPACE_2, justify: .End }, |mut v| {
             let pending = state.edit_req is .Some(_)
-            design.button(mut v, "cancel", desktop.text.collection_cancel(), design.ButtonSpec { kind: .Ghost, disabled: pending }, pal, desktop.Msg.Collection(Msg.DismissRename))
-            design.button(mut v, "save", desktop.text.collection_save(), design.ButtonSpec { kind: .Primary, disabled: pending }, pal, desktop.Msg.Collection(Msg.RenameConfirm))
+            design.button(mut v, "cancel", desktop.text.collection_cancel(pal.lang), design.ButtonSpec { kind: .Ghost, disabled: pending }, pal, desktop.Msg.Collection(Msg.DismissRename))
+            design.button(mut v, "save", desktop.text.collection_save(pal.lang), design.ButtonSpec { kind: .Primary, disabled: pending }, pal, desktop.Msg.Collection(Msg.RenameConfirm))
         })
     })
 }
@@ -880,13 +878,13 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
     let body_st = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_REGULAR), color: .Some(pal.text_muted) })
     let row_title = v.style(ui.Style { font: design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM), color: .Some(pal.text) })
     let title_font = design.font(design.TYPE_BODY, design.WEIGHT_MEDIUM)
-    design.dialog(mut v, "picker_dialog", true, desktop.text.collection_picker_title(), pal, desktop.Msg.Collection(Msg.DismissPicker), |mut v| {
+    design.dialog(mut v, "picker_dialog", true, desktop.text.collection_picker_title(pal.lang), pal, desktop.Msg.Collection(Msg.DismissPicker), |mut v| {
         if state.picker_pending && state.picker_playlists.is_empty() {
             design.skeleton_lines(mut v, "picker_loading", 3, design.SKELETON_LINE_H, design.SPACE_3, pal)
         } else if state.picker_playlists.is_empty() {
-            v.text("empty", desktop.text.collection_picker_empty(), body_st)
+            v.text("empty", desktop.text.collection_picker_empty(pal.lang), body_st)
             v.row("actions", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| {
-                design.button(mut v, "close", desktop.text.collection_cancel(), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Collection(Msg.DismissPicker))
+                design.button(mut v, "close", desktop.text.collection_cancel(pal.lang), design.ButtonSpec { kind: .Secondary }, pal, desktop.Msg.Collection(Msg.DismissPicker))
             })
         } else {
             let at = state.picker_list.shown()
@@ -921,7 +919,7 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
                 _ => ui.Reply.Pass
             } })
             v.row("actions", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| {
-                design.button(mut v, "cancel", desktop.text.collection_cancel(), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Collection(Msg.DismissPicker))
+                design.button(mut v, "cancel", desktop.text.collection_cancel(pal.lang), design.ButtonSpec { kind: .Ghost }, pal, desktop.Msg.Collection(Msg.DismissPicker))
             })
         }
     })
@@ -929,13 +927,13 @@ priv fn draw_picker_dialog(state: State, pal: design.Palette, mut v: ui.View<des
 
 priv fn draw_toast(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     if state.toast_message.len() == 0u64 { return }
-    let action_label = if state.toast_undo { desktop.text.collection_undo() } else { "" }
+    let action_label = if state.toast_undo { desktop.text.collection_undo(pal.lang) } else { "" }
     v.row("toast_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center, pad: ui.Insets.xy(0.0, design.SPACE_4) }, |mut v| {
         let on_action: Option<desktop.Msg> = if state.toast_undo { .Some(desktop.Msg.Collection(Msg.ToastUndo)) } else { .None }
         design.toast(mut v, "collection_toast", design.ToastSpec {
             message: state.toast_message.clone()
             action_label
-            dismiss_label: desktop.text.collection_dismiss()
+            dismiss_label: desktop.text.collection_dismiss(pal.lang)
         }, pal, on_action, .Some(desktop.Msg.Collection(Msg.ToastDismiss)))
     })
 }
@@ -948,14 +946,15 @@ pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.
     let was_picker = state.picker_open
     let was_picker_rows = state.picker_playlists.len()
     let out = on_impl(mut state, move msg, ctx, mut cmds)
-    resolve_modals(was_menu, was_rename, was_picker, was_picker_rows, state, mut cmds)
-    if state.header_dirty { refresh_header(mut state) }
+    resolve_modals(ctx.lang, was_menu, was_rename, was_picker, was_picker_rows, state, mut cmds)
+    if state.header_dirty { refresh_header(ctx.lang, mut state) }
     out
 }
 
 /// Keeps the player bar's window shortcuts quiet while a collection dialog or menu is open,
 /// moves focus into a newly opened dialog and returns it to the row or button that opened it.
 priv fn resolve_modals(
+    lang: music.Language,
     was_menu: bool,
     was_rename: bool,
     was_picker: bool,
@@ -975,7 +974,7 @@ priv fn resolve_modals(
     } else if was_picker && !state.picker_open {
         cmds.focus(song_row_id(row_of(state, state.menu_ix)))
     } else if !was_menu && state.menu_open {
-        cmds.focus(menu_item_id(first_enabled_menu_item(state)))
+        cmds.focus(menu_item_id(first_enabled_menu_item(lang, state)))
     } else if was_menu && !state.menu_open {
         cmds.focus(song_row_id(row_of(state, state.menu_ix)))
     }
@@ -990,8 +989,8 @@ priv fn resolve_modals(
     }
 }
 
-priv fn first_enabled_menu_item(state: State) -> u64 {
-    let model = build_menu(state)
+priv fn first_enabled_menu_item(lang: music.Language, state: State) -> u64 {
+    let model = build_menu(lang, state)
     let i = 0u64
     while i < model.items.len() {
         if !model.items[i].disabled { return i }
@@ -1054,20 +1053,21 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             note_shown(mut state)
             let n1 = ensure_visible_art(mut state, ctx)
             let n2 = load_more(mut state, ctx)
-            desktop.shell.Outcome.requested(n1 + n2)
+            let n3 = refresh_saved(mut state, ctx)
+            desktop.shell.Outcome.requested(n1 + n2 + n3)
         }
         .RowClick { ix, ctrl, shift, double } => {
             if ix >= state.total { return desktop.shell.Outcome.none() }
             apply_click(mut state, ix, ctrl, shift)
             if double {
-                play_track(mut state, ix, mut cmds)
+                play_track(ctx.lang, mut state, ix, mut cmds)
             }
             desktop.shell.Outcome.none()
         }
         .KeyUp => desktop.shell.Outcome.requested(move_selection(mut state, -1i64, ctx)),
         .KeyDown => desktop.shell.Outcome.requested(move_selection(mut state, 1i64, ctx)),
         .KeyEnter => {
-            if state.sel_anchor is .Some(ix) { play_track(mut state, ix, mut cmds) }
+            if state.sel_anchor is .Some(ix) { play_track(ctx.lang, mut state, ix, mut cmds) }
             desktop.shell.Outcome.none()
         }
         .KeyMenu => {
@@ -1093,7 +1093,7 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
         }
         .MenuPick(index) => desktop.shell.Outcome.requested(menu_pick(mut state, index, ctx, mut cmds)),
         .Retry => desktop.shell.Outcome.requested(retry(mut state, ctx)),
-        .PlayContext => desktop.shell.Outcome.requested(play_context(mut state, mut cmds)),
+        .PlayContext => desktop.shell.Outcome.requested(play_context(ctx.lang, mut state, mut cmds)),
         .Shuffle => desktop.shell.Outcome.requested(shuffle(mut state, ctx, mut cmds)),
         .ToggleAlbumSaved => desktop.shell.Outcome.requested(toggle_album_saved(mut state, ctx)),
         .Filter(text) => {
@@ -1116,7 +1116,7 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             if ix < state.tracks.len() && state.playback.item is .Some(item) && item.uri == state.tracks[ix].uri {
                 cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayPause))
             } else {
-                play_track(mut state, ix, mut cmds)
+                play_track(ctx.lang, mut state, ix, mut cmds)
             }
             desktop.shell.Outcome.none()
         }
@@ -1131,7 +1131,7 @@ priv fn on_impl(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmd
             desktop.shell.Outcome.none()
         }
         .PlayTrack(ix) => {
-            play_track(mut state, ix, mut cmds)
+            play_track(ctx.lang, mut state, ix, mut cmds)
             desktop.shell.Outcome.none()
         }
         .ToggleSave(ix) => desktop.shell.Outcome.requested(toggle_save(mut state, ix, ctx)),
@@ -1255,7 +1255,6 @@ priv fn reset_common(mut state: State, owner: music.OwnerId, ctx: desktop.shell.
     state.menu_open = false
     state.menu_ix = 0u64
     state.saved.clear()
-    state.saved_from = 0u64
     state.save_pending.clear()
     state.rename_open = false
     state.rename_text = ""
@@ -1482,7 +1481,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                     state.picker_list = build_picker_list(state.picker_playlists.len())
                 }
                 .Err(problem) => {
-                    state.toast_message = desktop.text.problem_line(problem)
+                    state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                     state.toast_undo = false
                     if state.picker_playlists.is_empty() { state.picker_open = false }
                 }
@@ -1501,7 +1500,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
                 .Ok(_) => {}
                 .Err(problem) => {
                     set_saved(mut state, uri, !saved)
-                    state.toast_message = desktop.text.problem_line(problem)
+                    state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                     state.toast_undo = false
                 }
             }
@@ -1512,7 +1511,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
             state.album_save_req = .None
             if outcome is .Err(problem) {
                 state.album_saved = !saved
-                state.toast_message = desktop.text.problem_line(problem)
+                state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                 state.toast_undo = false
             }
             0u64
@@ -1544,7 +1543,7 @@ priv fn receive_catalog(mut state: State, move ev: music.CatalogEvent, ctx: desk
         .PlaylistChanged { request, playlist, outcome } => {
             if state.edit_req == .Some(request) {
                 state.edit_req = .None
-                return apply_edit_answer(mut state, move outcome);
+                return apply_edit_answer(ctx.lang, mut state, move outcome);
             }
             if state.add_req == .Some(request) {
                 state.add_req = .None
@@ -1565,7 +1564,7 @@ priv fn handle_page_answer(mut state: State, request: music.RequestId, move outc
         .Ok(page) => {
             if state.contents_unavailable { return 0u64 }
             let total = page.total
-            for item in move page.items { push_track(mut state, move item) }
+            for item in move page.items { push_track(ctx.lang, mut state, move item) }
             state.total = total
             state.header_dirty = true
             state.status = if total == 0u64 { .Empty } else { .Ready }
@@ -1586,7 +1585,7 @@ priv fn handle_page_answer(mut state: State, request: music.RequestId, move outc
             if state.tracks.is_empty() {
                 state.status = .Failed { problem: problem.clone() }
             } else {
-                state.toast_message = desktop.text.problem_line(problem)
+                state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                 state.toast_undo = false
             }
             0u64
@@ -1608,11 +1607,11 @@ priv fn receive_player(mut state: State, move ev: music.PlayerEvent, ctx: deskto
                         state.queue_req = .None
                         match outcome {
                             .Ok(_) => {
-                                state.toast_message = desktop.text.collection_added_to_queue()
+                                state.toast_message = desktop.text.collection_added_to_queue(ctx.lang)
                                 state.toast_undo = false
                             }
                             .Err(problem) => {
-                                state.toast_message = desktop.text.problem_line(problem)
+                                state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                                 state.toast_undo = false
                             }
                         }
@@ -1723,7 +1722,7 @@ priv fn rearrange(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music
     state.selected.clear()
     state.sel_anchor = .None
     rebuild_list(mut state, false)
-    ensure_visible_art(mut state, ctx) + load_more(mut state, ctx)
+    ensure_visible_art(mut state, ctx) + load_more(mut state, ctx) + refresh_saved(mut state, ctx)
 }
 
 /// Fills `order` from the loaded songs.
@@ -1803,10 +1802,10 @@ priv fn scroll_row_into_view(mut state: State, ix: u64) {
     note_shown(mut state)
 }
 
-priv fn play_track(mut state: State, ix: u64, mut cmds: ui.Cmds<desktop.Msg>) {
+priv fn play_track(lang: music.Language, mut state: State, ix: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     if ix >= state.tracks.len() { return }
     if !state.tracks[ix].is_playable() {
-        state.toast_message = desktop.text.collection_unplayable()
+        state.toast_message = desktop.text.collection_unplayable(lang)
         state.toast_undo = false
         return
     }
@@ -1827,18 +1826,18 @@ priv fn play_track(mut state: State, ix: u64, mut cmds: ui.Cmds<desktop.Msg>) {
     cmds.send(desktop.Msg.Player(desktop.player.Msg.PlayFrom { start, track }))
 }
 
-priv fn play_context(mut state: State, mut cmds: ui.Cmds<desktop.Msg>) -> u64 {
+priv fn play_context(lang: music.Language, mut state: State, mut cmds: ui.Cmds<desktop.Msg>) -> u64 {
     if !(state.status is .Ready) || state.total == 0u64 { return 0u64 }
     if state.kind == .Liked || is_arranged(state) {
         for row in 0..row_count(state) {
             let ix = track_at(state, row)
             if ix >= state.tracks.len() { break }
             if state.tracks[ix].is_playable() {
-                play_track(mut state, ix, mut cmds)
+                play_track(lang, mut state, ix, mut cmds)
                 return 0u64
             }
         }
-        state.toast_message = desktop.text.collection_unplayable()
+        state.toast_message = desktop.text.collection_unplayable(lang)
         state.toast_undo = false
         return 0u64
     }
@@ -1856,14 +1855,14 @@ priv fn shuffle(mut state: State, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desk
         if state.tracks[ix].is_playable() { playable.push(ix) }
     }
     if playable.is_empty() {
-        state.toast_message = desktop.text.collection_unplayable()
+        state.toast_message = desktop.text.collection_unplayable(ctx.lang)
         state.toast_undo = false
         return 0u64
     }
     let _ = music.Player.set_shuffle(ctx.owner, true)
     cmds.send(desktop.Msg.Player(desktop.player.Msg.ShuffleStarted))
     let pick = std.perf.now_ns() / 1000u64 % playable.len()
-    play_track(mut state, playable[pick], mut cmds)
+    play_track(ctx.lang, mut state, playable[pick], mut cmds)
     1u64
 }
 
@@ -1881,7 +1880,7 @@ priv fn menu_track(state: State) -> Option<music.Track> {
     if state.menu_ix < state.tracks.len() { .Some(state.tracks[state.menu_ix].clone()) } else { .None }
 }
 
-priv fn build_menu(state: State) -> MenuModel {
+priv fn build_menu(lang: music.Language, state: State) -> MenuModel {
     let items: Vec<design.MenuItem> = []
     let actions: Vec<MenuAction> = []
     let track = match menu_track(state) {
@@ -1898,37 +1897,37 @@ priv fn build_menu(state: State) -> MenuModel {
     let can_up = !is_arranged(state) && state.menu_ix > 0u64
     let can_down = !is_arranged(state) && state.menu_ix + 1u64 < state.tracks.len() && state.menu_ix + 1u64 < state.total
 
-    items.push(design.MenuItem { label: desktop.text.collection_menu_play(), icon: .Some(.Play), disabled: !playable })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_play(lang), icon: .Some(.Play), disabled: !playable })
     actions.push(.Play)
-    items.push(design.MenuItem { label: desktop.text.collection_menu_queue(), icon: .Some(.Queue), disabled: !playable })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_queue(lang), icon: .Some(.Queue), disabled: !playable })
     actions.push(.Queue)
     items.push(design.MenuItem {
-        label: if saved { desktop.text.collection_menu_unsave() } else { desktop.text.collection_menu_save() }
+        label: if saved { desktop.text.collection_menu_unsave(lang) } else { desktop.text.collection_menu_save(lang) }
         icon: .Some(if saved { .HeartFilled } else { .Heart })
     })
     actions.push(.ToggleSave)
-    items.push(design.MenuItem { label: desktop.text.collection_menu_add_to_playlist(), icon: .Some(.Plus) })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_add_to_playlist(lang), icon: .Some(.Plus) })
     actions.push(.AddToPlaylist)
-    items.push(design.MenuItem { label: desktop.text.collection_menu_go_album(), icon: .Some(.Album), disabled: !can_album })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_go_album(lang), icon: .Some(.Album), disabled: !can_album })
     actions.push(.GoAlbum)
-    items.push(design.MenuItem { label: desktop.text.collection_menu_go_artist(), icon: .Some(.Artist), disabled: !can_artist })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_go_artist(lang), icon: .Some(.Artist), disabled: !can_artist })
     actions.push(.GoArtist)
     if owned {
-        items.push(design.MenuItem { label: desktop.text.collection_menu_remove(), icon: .Some(.Close), disabled: editing })
+        items.push(design.MenuItem { label: desktop.text.collection_menu_remove(lang), icon: .Some(.Close), disabled: editing })
         actions.push(.Remove)
-        items.push(design.MenuItem { label: desktop.text.collection_menu_move_up(), disabled: editing || !can_up })
+        items.push(design.MenuItem { label: desktop.text.collection_menu_move_up(lang), disabled: editing || !can_up })
         actions.push(.MoveUp)
-        items.push(design.MenuItem { label: desktop.text.collection_menu_move_down(), disabled: editing || !can_down })
+        items.push(design.MenuItem { label: desktop.text.collection_menu_move_down(lang), disabled: editing || !can_down })
         actions.push(.MoveDown)
     }
-    items.push(design.MenuItem { label: desktop.text.collection_menu_copy(), icon: .Some(.Copy) })
+    items.push(design.MenuItem { label: desktop.text.collection_menu_copy(lang), icon: .Some(.Copy) })
     actions.push(.CopyLink)
     MenuModel { items, actions }
 }
 
 priv fn menu_pick(mut state: State, index: u64, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> u64
     needs { music.Catalog, music.Player, music.Desktop } {
-    let model = build_menu(state)
+    let model = build_menu(ctx.lang, state)
     if index >= model.actions.len() { state.menu_open = false; return 0u64 }
     let action = model.actions[index]
     if model.items[index].disabled { return 0u64 }
@@ -1936,7 +1935,7 @@ priv fn menu_pick(mut state: State, index: u64, ctx: desktop.shell.Ctx, mut cmds
     let ix = state.menu_ix
     match action {
         .Play => {
-            play_track(mut state, ix, mut cmds)
+            play_track(ctx.lang, mut state, ix, mut cmds)
             0u64
         }
         .Queue => {
@@ -1977,11 +1976,11 @@ priv fn menu_pick(mut state: State, index: u64, ctx: desktop.shell.Ctx, mut cmds
                 let text = state.tracks[ix].uri.text()
                 match music.Desktop.set_clipboard(text) {
                     .Ok(_) => {
-                        state.toast_message = desktop.text.collection_link_copied()
+                        state.toast_message = desktop.text.collection_link_copied(ctx.lang)
                         state.toast_undo = false
                     }
                     .Err(problem) => {
-                        state.toast_message = desktop.text.problem_line(problem)
+                        state.toast_message = desktop.text.problem_line(ctx.lang, problem)
                         state.toast_undo = false
                     }
                 }
@@ -2013,23 +2012,21 @@ priv fn set_saved(mut state: State, uri: music.Uri, value: bool) {
     if state.saved.len() < MAX_SAVED_KNOWN || is_known(state, uri) { state.saved.insert(uri.text(), value) }
 }
 
-/// Rows from `at` changed place, so the next saved check starts no later than there.
-priv fn recheck_from(mut state: State, at: u64) {
-    if at < state.saved_from { state.saved_from = at }
-}
-
+/// Checks the liked state of the rows currently on screen, at most one request per call.
 priv fn refresh_saved(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { music.Catalog } {
     if state.contains_req is .Some(_) { return 0u64 }
     if state.saved.len() >= MAX_SAVED_KNOWN { return 0u64 }
-    while state.saved_from < state.tracks.len() && is_known(state, state.tracks[state.saved_from].uri) { state.saved_from += 1u64 }
+    let (first, end) = shown_rows(state)
     let batch: Vec<music.Uri> = []
-    let i = state.saved_from
-    while i < state.tracks.len() && batch.len() < SAVE_BATCH {
-        let uri = state.tracks[i].uri
+    let row = first
+    while row < end && batch.len() < SAVE_BATCH {
+        let ix = track_at(state, row)
+        if ix >= state.tracks.len() { break }
+        let uri = state.tracks[ix].uri
         if !is_known(state, uri) && !in_uris(batch, uri) {
             batch.push(uri.clone())
         }
-        i += 1u64
+        row += 1u64
     }
     if batch.is_empty() { return 0u64 }
     let req = music.Catalog.library_contains(ctx.owner, batch)
@@ -2057,7 +2054,6 @@ priv fn remove_track(mut state: State, ix: u64, ctx: desktop.shell.Ctx) -> u64 n
     state.edit_track = .Some(track.clone())
     state.edit_pos = at
     let _ = state.tracks.try_remove(at)
-    recheck_from(mut state, at)
     let _ = state.row_labels.try_remove(at)
     let _ = state.row_art_urls.try_remove(at)
     let _ = state.row_days.try_remove(at)
@@ -2105,7 +2101,7 @@ priv fn move_track(mut state: State, from: u64, to: u64, ctx: desktop.shell.Ctx)
     1u64
 }
 
-priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist, music.Problem>) -> u64 {
+priv fn apply_edit_answer(lang: music.Language, mut state: State, move outcome: Result<music.Playlist, music.Problem>) -> u64 {
     let kind = state.edit_kind
     state.edit_kind = .None
     match move outcome {
@@ -2120,7 +2116,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                     state.undo_track = removed_track
                     state.undo_pos = pos
                     state.undo_playlist = playlist_uri
-                    state.toast_message = desktop.text.collection_removed(removed_name)
+                    state.toast_message = desktop.text.collection_removed(lang, removed_name)
                     state.toast_undo = true
                 }
             }
@@ -2132,7 +2128,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
             match kind {
                 .Remove => {
                     if state.edit_track is .Some(track) {
-                        insert_row(mut state, state.edit_pos, track.clone())
+                        insert_row(lang, mut state, state.edit_pos, track.clone())
                         state.total += 1u64
                     }
                     state.header_dirty = true
@@ -2143,7 +2139,6 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                 .Add => {
                     if state.edit_pos < state.tracks.len() {
                         let _ = state.tracks.try_remove(state.edit_pos)
-                        recheck_from(mut state, state.edit_pos)
                         let _ = state.row_labels.try_remove(state.edit_pos)
                         let _ = state.row_art_urls.try_remove(state.edit_pos)
                         let _ = state.row_days.try_remove(state.edit_pos)
@@ -2178,7 +2173,7 @@ priv fn apply_edit_answer(mut state: State, move outcome: Result<music.Playlist,
                 .None => {}
             }
             state.edit_track = .None
-            state.toast_message = desktop.text.problem_line(problem)
+            state.toast_message = desktop.text.problem_line(lang, problem)
             state.toast_undo = false
             0u64
         }
@@ -2202,21 +2197,21 @@ priv fn apply_add_answer(mut state: State, playlist: music.Uri, move outcome: Re
                 state.playlist = .Some(info.clone())
                 state.header_dirty = true
                 if all_loaded {
-                    if track is .Some(t) { push_track(mut state, move t) }
+                    if track is .Some(t) { push_track(ctx.lang, mut state, move t) }
                 }
                 state.total = new_total
                 rebuild_list(mut state, true)
                 let n = ensure_visible_art(mut state, ctx)
-                state.toast_message = desktop.text.collection_added(name)
+                state.toast_message = desktop.text.collection_added(ctx.lang, name)
                 state.toast_undo = false
                 return n
             }
-            state.toast_message = desktop.text.collection_added(name)
+            state.toast_message = desktop.text.collection_added(ctx.lang, name)
             state.toast_undo = false
             0u64
         }
         .Err(problem) => {
-            state.toast_message = desktop.text.problem_line(problem)
+            state.toast_message = desktop.text.problem_line(ctx.lang, problem)
             state.toast_undo = false
             0u64
         }
@@ -2227,7 +2222,7 @@ priv fn rename_confirm(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { 
     if !is_owned(state) || state.edit_req is .Some(_) { return 0u64 }
     let name = state.rename_text.trim()
     if name.len() == 0u64 {
-        state.rename_error = desktop.text.collection_name_required()
+        state.rename_error = desktop.text.collection_name_required(ctx.lang)
         return 0u64
     }
     let uri = match state.uri { .Some(u) => u.clone(), .None => return 0u64 }
@@ -2299,7 +2294,7 @@ priv fn toast_undo(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
     let pos = state.undo_pos
     let req = music.Catalog.add_to_playlist(ctx.owner, uri, track.uri, .Some(pos))
     let at = if pos <= state.tracks.len() { pos } else { state.tracks.len() }
-    insert_row(mut state, at, track.clone())
+    insert_row(ctx.lang, mut state, at, track.clone())
     state.total += 1u64
     state.header_dirty = true
     rebuild_list(mut state, true)
@@ -2315,30 +2310,28 @@ priv fn toast_undo(mut state: State, ctx: desktop.shell.Ctx) -> u64 needs { musi
 }
 
 /// Screen-reader label for one row, built once when the track enters the page.
-priv fn track_label(track: music.Track) -> str {
+priv fn track_label(lang: music.Language, track: music.Track) -> str {
     let base = if track.artist_names.len() > 0u64 { "${track.name}, ${track.artist_names}" } else { track.name.clone() }
-    if track.is_playable() { base } else { "${base}, ${desktop.text.collection_unavailable_tag()}" }
+    if track.is_playable() { base } else { "${base}, ${desktop.text.collection_unavailable_tag(lang)}" }
 }
 
-priv fn push_track(mut state: State, move track: music.Track) {
+priv fn push_track(lang: music.Language, mut state: State, move track: music.Track) {
     let at = state.tracks.len()
-    insert_row(mut state, at, move track)
+    insert_row(lang, mut state, at, move track)
 }
 
 /// Adds a song and its prepared texts at `wanted`, or at the end when that is past it.
-priv fn insert_row(mut state: State, wanted: u64, move track: music.Track) {
+priv fn insert_row(lang: music.Language, mut state: State, wanted: u64, move track: music.Track) {
     let at = std.num.min<u64>(wanted, state.tracks.len())
-    recheck_from(mut state, at)
-    let day = music.format_day(track.added_on)
+    let day = music.format_day(lang, track.added_on)
     if day.len() > 0u64 { state.has_days = true }
-    state.row_labels.insert(at, track_label(track)) ?? ()
+    state.row_labels.insert(at, track_label(lang, track)) ?? ()
     state.row_art_urls.insert(at, artwork_url(track.artwork, ROW_ART_PX)) ?? ()
     state.row_days.insert(at, day) ?? ()
     state.tracks.insert(at, move track) ?? ()
 }
 
 priv fn swap_rows(mut state: State, a: u64, b: u64) {
-    recheck_from(mut state, std.num.min<u64>(a, b))
     state.row_labels.swap(a, b)
     state.row_art_urls.swap(a, b)
     state.row_days.swap(a, b)

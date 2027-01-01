@@ -411,7 +411,7 @@ test "palette overlay blocks playback keys and escape closes it" {
         let shell = ui.FakeShell {}
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         let panel = ui.key("root").child("palette").child("palette_center").child("palette_panel")
-        assert scene.a11y.speak(panel).contains(desktop.text.palette_field_label())
+        assert scene.a11y.speak(panel).contains(desktop.text.palette_field_label(music.Language.English))
         scene.input_with(mut app, ui.Input.Key { key: .Space, mods: ui.Mods {} }, shell_draw, shell_on)
         assert app.player.playback.status == .Paused
         scene.input_with(mut app, ui.Input.Key { key: .Escape, mods: ui.Mods {} }, shell_draw, shell_on)

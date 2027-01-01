@@ -41,7 +41,7 @@ test "create dialog focuses its field, blocks playback keys and returns focus on
         let _ = scene.step_with(app, mut shell, ui.OutlineText {}, shell_draw)
         let dialog_panel = ui.key("root").child("window").child("stage").child("main").child("content_margin")
             .child("content_panel").child("library_root").child("library_create").child("center").child("middle").child("panel")
-        assert scene.a11y.speak(dialog_panel).contains(desktop.text.library_create_title())
+        assert scene.a11y.speak(dialog_panel).contains(desktop.text.library_create_title(music.Language.English))
 
         // Opening puts keyboard focus in the name field, so typing lands there.
         scene.input_with(mut app, ui.Input.Commit { text: "Road tripping" }, shell_draw, shell_on)
@@ -71,23 +71,19 @@ test "library loads its tabs, filters folded names, sorts and opens a new playli
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Pump))
         deliver(mut app, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Library)))
         assert app.library.playlist_meta.status is .Ready
-        assert app.library.playlists.len() == PAGE_SIZE
-        assert app.library.playlist_meta.total == 40u64
-        assert app.library.album_meta.status is .Ready
-        assert app.library.albums.len() == 10u64
-        assert app.library.artist_meta.status is .Ready
-        assert app.library.artists.len() == 5u64
-        assert app.library.liked_meta.status is .Ready
-        assert app.library.liked.len() == PAGE_SIZE
-        assert app.library.liked_meta.total == music.demo.LIKED_COUNT
-        assert app.library.view.len() == PAGE_SIZE
-
-        deliver(mut app, desktop.Msg.Library(Msg.LoadMore))
         assert app.library.playlists.len() == 40u64
+        assert app.library.playlist_meta.total == 40u64
+        // Only the visible tab is asked for until another tab is opened.
+        assert app.library.album_meta.status is .Loading && app.library.albums.is_empty()
+        assert app.library.artist_meta.status is .Loading && app.library.artists.is_empty()
+        assert app.library.liked_meta.status is .Loading && app.library.liked.is_empty()
         assert app.library.view.len() == 40u64
 
         deliver(mut app, desktop.Msg.Library(Msg.Tab(3u64)))
         assert app.library.tab == 3u64
+        assert app.library.liked_meta.status is .Ready
+        assert app.library.liked.len() == PAGE_SIZE
+        assert app.library.liked_meta.total == music.demo.LIKED_COUNT
         assert app.library.view.len() == PAGE_SIZE + 1u64
         assert app.library.view[0] == LIKED_ENTRY
 

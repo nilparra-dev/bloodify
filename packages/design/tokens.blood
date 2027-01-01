@@ -55,6 +55,8 @@ pub struct Palette {
     pub pointer_down: bool = false
     /// True while the person moves with Tab. Focus rings show only then, never after a click.
     pub keyboard: bool = false
+    /// The language of the text drawn with this palette, which reaches every view anyway.
+    pub lang: music.Language = .English
 }
 
 /// `id` when keyboard focus should be drawn around it, or nothing.
@@ -148,8 +150,6 @@ pub fn resolve(mode: music.ThemeMode, windows_is_dark: bool) -> Palette {
     if is_dark(mode, windows_is_dark) { dark() } else { light() }
 }
 
-// --- Cover colour ---
-
 /// Most of a cover's colour the top of a page takes.
 const TINT_MAX: f32 = 0.62
 
@@ -205,8 +205,6 @@ pub fn tone_color(tone: u32) -> Option<ui.Color> {
     .Some(ui.Color.srgb(((tone >> 16u32) & 255u32).to_u8(), ((tone >> 8u32) & 255u32).to_u8(), (tone & 255u32).to_u8(), 1.0))
 }
 
-// --- Type ---
-
 /// Interface text scale, 1.0 by default. Type sizes and the fixed heights that hold them
 /// multiply by this factor together so larger text does not clip inside controls, rows or page
 /// headers.
@@ -233,8 +231,8 @@ pub const WEIGHT_REGULAR: u16 = 440
 pub const WEIGHT_MEDIUM: u16 = 530
 pub const WEIGHT_BOLD: u16 = 670
 
-/// The one token that names the font used for times and durations. The owner may replace it
-/// with Inter; nothing else in the repository names OpenMono.
+/// The one token that names the font used for times and durations. Nothing else
+/// names OpenMono.
 pub const font_numbers: str = "OpenMono"
 
 /// Typeface registered for everything except times and durations.
@@ -338,8 +336,6 @@ pub fn system_font(size: f32, weight: u16) -> ui.Font {
     ui.Font.sized(size, system_face(weight))
 }
 
-// --- Spacing ---
-
 /// The 4 px spacing unit.
 pub const SPACE_UNIT: f32 = 4.0
 pub const SPACE_1: f32 = 4.0
@@ -357,14 +353,10 @@ pub fn space(steps: u64) -> f32 {
     steps.to_f32() * SPACE_UNIT
 }
 
-// --- Radii ---
-
 pub const RADIUS_SM: f32 = 4.0
 pub const RADIUS_MD: f32 = 6.0
 pub const RADIUS_LG: f32 = 8.0
 pub const RADIUS_XL: f32 = 12.0
-
-// --- Layout ---
 
 /// Strip along the top that replaces the Windows title bar: the app name, Back and Forward on
 /// the left and the window buttons on the right. Matches the drag region `ui` gives a unified
@@ -395,8 +387,6 @@ pub const WINDOW_MIN_W: f32 = 880.0
 pub const WINDOW_MIN_H: f32 = 560.0
 /// Below this window width the queue covers the content instead of sitting beside it.
 pub const QUEUE_BREAKPOINT: f32 = 1040.0
-
-// --- Motion ---
 
 /// A press goes down at once and comes back with a slight overshoot.
 pub const PRESS_MOTION: motion.Token = motion.Token {
@@ -436,8 +426,6 @@ pub fn on_accent() -> ui.Color {
     ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
 }
 
-// --- Icons ---
-
 /// Icon sizes in points.
 pub const ICON_XS: f32 = 12.0
 pub const ICON_SM: f32 = 16.0
@@ -446,8 +434,6 @@ pub const ICON_XL: f32 = 26.0
 /// Stroke widths for the canvas icons at 16 and 20 px.
 pub const ICON_STROKE_SM: f32 = 1.5
 pub const ICON_STROKE_LG: f32 = 1.75
-
-// --- Artwork ---
 
 /// Artwork corner radii: 4 px on small artwork and 8 px on large.
 pub const ARTWORK_RADIUS_SM: f32 = 4.0
@@ -480,8 +466,6 @@ pub const COVER_DIM: f32 = 0.55
 pub const LOGO_LG: f32 = 128.0
 pub const LOGO_SM: f32 = 64.0
 pub const LOGO_ROUND: f32 = 0.2
-
-// --- Controls ---
 
 /// Room layouts leave for an edge. Edges themselves are drawn [`Palette.hair`] wide.
 pub const BORDER_W: f32 = 1.0
@@ -574,6 +558,9 @@ pub const DIALOG_PAD: f32 = 20.0
 pub const TOOLTIP_PAD_X: f32 = 8.0
 pub const TOOLTIP_PAD_Y: f32 = 4.0
 
+/// How long a toast that only confirms something stays.
+pub const TOAST_SHOWN_MS: i64 = 4000i64
+
 /// Toast maximum width and padding.
 pub const TOAST_W: f32 = 380.0
 pub const TOAST_PAD_X: f32 = 14.0
@@ -597,8 +584,6 @@ pub const CONTROL_SHADOW_DY: f32 = 1.0
 pub const SHADOW_BLUR: f32 = 24.0
 pub const SHADOW_DY: f32 = 10.0
 pub const SHADOW_ALPHA: f32 = 0.35
-
-// --- Music ---
 
 /// Song row horizontal inset, gap between columns and fixed column widths. A row sits
 /// [[PANEL_MARGIN]] inside the panel, so its content starts on [[PAGE_EDGE]].

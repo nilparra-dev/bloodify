@@ -6,7 +6,7 @@ namespace music.product
 pub const NAME: str = "Bloodify"
 
 /// The app version shown in settings. Kept equal to `apps/desktop/package.blood`.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 /// Windows AppUserModelID used for taskbar grouping, notifications and the tray.
 pub const APP_ID: str = "Bloodify.Desktop"
@@ -15,6 +15,8 @@ pub const APP_ID: str = "Bloodify.Desktop"
 pub const DATA_DIR_NAME: str = "Bloodify"
 pub const SETTINGS_FILE: str = "settings.json"
 pub const LIBRARY_CACHE_FILE: str = "library.cache"
+/// Wall-clock deadline of the last long Spotify rate limit or quota wait, so a restart keeps it.
+pub const RATE_GATE_FILE: str = "rate-gate"
 pub const ARTWORK_DIR: str = "artwork"
 
 /// Credential Manager target holding the Spotify tokens. The Soloist API key is not ours to

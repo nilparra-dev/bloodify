@@ -15,6 +15,7 @@ pub shareable extern service NativeSys {
 
     // Http
     fn wh_http_reserve(req: u64) -> u32 = "wh_http_reserve"
+    fn wh_http_active() -> u32 = "wh_http_active"
     fn wh_http_cancel(req: u64) -> u32 = "wh_http_cancel"
     fn wh_http_cancel_all() = "wh_http_cancel_all"
     fn wh_http_is_cancelled(req: u64) -> u32 = "wh_http_is_cancelled"
@@ -43,6 +44,7 @@ pub shareable extern service NativeSys {
 
     // Desktop, tray, media
     fn wh_desktop_system_prefers_dark() -> u32 = "wh_desktop_system_prefers_dark"
+    fn wh_desktop_system_is_spanish() -> u32 = "wh_desktop_system_is_spanish"
     fn wh_desktop_open_url(url: [u8]) -> u32 = "wh_desktop_open_url"
     fn wh_desktop_open_spotify() -> u32 = "wh_desktop_open_spotify"
     fn wh_desktop_spotify_installed() -> u32 = "wh_desktop_spotify_installed"
@@ -60,6 +62,7 @@ pub shareable extern service NativeSys {
     fn wh_desktop_clear_media() = "wh_desktop_clear_media"
     fn wh_desktop_monitor_work_areas(mut out: [i64], max_monitors: u64) -> u64 = "wh_desktop_monitor_work_areas"
     fn wh_desktop_window_geometry(handle: u64, mut out: [i64]) -> u64 = "wh_desktop_window_geometry"
+    fn wh_desktop_place_on_open(x: i64, y: i64, width: i64, height: i64) = "wh_desktop_place_on_open"
     fn wh_desktop_place_window(handle: u64, x: i64, y: i64, width: i64, height: i64) -> u64 = "wh_desktop_place_window"
     fn wh_desktop_set_titlebar_controls(window: u64, x: f32, y: f32, w: f32, h: f32) -> u32 = "wh_desktop_set_titlebar_controls"
     fn wh_desktop_input_state(mut presses: u32) -> u32 = "wh_desktop_input_state"

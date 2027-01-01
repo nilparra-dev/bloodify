@@ -141,6 +141,7 @@ test "settings round trip, sanitize on write and recover a damaged file with def
             window_w: 200u32
             window_placed: true
             theme: .Dark
+            language: .Spanish
             client_id: "client-123"
         }
         let _ = music.Settings.save(owner, wanted)
@@ -152,7 +153,7 @@ test "settings round trip, sanitize on write and recover a damaged file with def
                     assert outcome is .Ok(())
                     assert settings.volume == 100u8 && settings.cache_limit_mb == 64u64
                     assert settings.window_w == 880u32 && !settings.window_placed
-                    assert settings.theme is .Dark && settings.client_id == "client-123"
+                    assert settings.theme is .Dark && settings.language is .Spanish && settings.client_id == "client-123"
                 }
                 _ => assert false
             }
@@ -161,8 +162,10 @@ test "settings round trip, sanitize on write and recover a damaged file with def
         assert std.sys.Fs.exists(file)?
         let _ = music.Settings.load(owner)
         for ev in wait_settings(1u64) {
-            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.client_id == "client-123"
+            assert ev is .Loaded { outcome: .Ok(p), .. } && p.volume == 100u8 && p.cache_limit_mb == 64u64 && p.language is .Spanish && p.client_id == "client-123"
         }
+
+        assert storage.saved_preferences() is .Some(p) && p.volume == 100u8 && p.language is .Spanish
 
         // A damaged file is moved to settings.json.bad and defaults replace it.
         std.sys.Fs.write_atomic(file, std.bytes.of_str("{ damaged"))?
@@ -208,6 +211,15 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
             recent_lists: [music.RecentList { name: "Liked Songs" }, music.RecentList { uri: .Some(music.Uri.trusted(.Playlist, "friends")), name: "A friend's mix" }]
             last_played: .Some(music.LastPlayed { track: track.clone(), context: .Some(music.Uri.trusted(.Album, "al1")), position_ms: 42_000u64 })
             song_releases: [music.SongRelease { video: music.Uri.trusted(.Track, "video1"), album_name: "Record", album_uri: .Some(music.Uri.trusted(.Album, "al1")), artwork: track.artwork.clone() }]
+            recent_plays: [music.RecentPlay { track: track.clone(), from: .Context(music.Uri.trusted(.Playlist, "friends")) }, music.RecentPlay { track: track.clone(), from: .LikedSongs }]
+            top_tracks: [track.clone()]
+            top_artists: [music.demo.build_library().artists[0].clone()]
+            recent_at_ms: 111u64
+            top_tracks_at_ms: 222u64
+            top_artists_at_ms: 333u64
+            playlists_at_ms: 444u64
+            saved_albums_at_ms: 555u64
+            followed_artists_at_ms: 666u64
             ..music.demo.cached_library(music.demo.build_library())
         }
         let _ = music.LibraryCache.store(owner, source)
@@ -223,7 +235,17 @@ test "library cache round trips, stamps version and rejects stale, damaged or fo
         for ev in loaded {
             match ev {
                 .Loaded { outcome, .. } => match outcome {
-                    .Ok(slot) => assert slot is .Some(lib) && lib.version == music.CACHE_VERSION && lib.playlists.len() == 40u64 && lib.saved_at_ms == 1_700_000_000_000u64
+                    .Ok(slot) => match slot {
+                        .Some(lib) => {
+                            assert lib.version == music.CACHE_VERSION && lib.playlists.len() == 40u64 && lib.saved_at_ms == 1_700_000_000_000u64
+                            assert lib.recent_plays.len() == 2u64 && lib.recent_plays[1].from is .LikedSongs
+                            assert lib.top_tracks.len() == 1u64 && lib.top_tracks[0].uri == track.uri
+                            assert lib.top_artists.len() == 1u64 && lib.top_artists[0].uri == source.top_artists[0].uri
+                            assert lib.recent_at_ms == 111u64 && lib.top_tracks_at_ms == 222u64 && lib.top_artists_at_ms == 333u64
+                            assert lib.playlists_at_ms == 444u64 && lib.saved_albums_at_ms == 555u64 && lib.followed_artists_at_ms == 666u64
+                        }
+                        .None => assert false
+                    }
                     .Err(_) => assert false
                 }
                 _ => assert false
@@ -605,6 +627,21 @@ test "clear account removes library and artwork but keeps settings and log" {
         assert std.sys.Fs.exists(data)?
         // Clearing again when already clear succeeds.
         assert storage.clear_account() is .Ok(())
+    }
+}
+
+test "rate gate round trips until cleared and survives account cleanup" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("gate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        set_test_root(std.r#test.TempDir.path(temp))
+        assert storage.load_rate_gate() == 0u64
+        storage.save_rate_gate(1_700_000_000_000u64)
+        assert storage.load_rate_gate() == 1_700_000_000_000u64
+        assert storage.clear_account() is .Ok(())
+        assert storage.load_rate_gate() == 1_700_000_000_000u64
+        storage.clear_rate_gate()
+        assert storage.load_rate_gate() == 0u64
     }
 }
 

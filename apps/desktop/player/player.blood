@@ -251,8 +251,6 @@ pub fn State.new() -> State {
     }
 }
 
-// --- Drawing ---
-
 /// Draws the player bar across the bottom of the window. Its shortcuts are registered here
 /// because the bar is always drawn; the toolkit gives a focused text field or modal priority.
 pub fn draw_bar(state: State, pal: design.Palette, screen: desktop.shell.Screen, mut v: ui.View<desktop.Msg>) {
@@ -287,7 +285,7 @@ pub fn draw_devices(state: State, pal: design.Palette, mut v: ui.View<desktop.Ms
         items.push(design.MenuItem { label: device.name.clone(), icon: .Some(if device.active { .Check } else { .Devices }), disabled: !device.controllable })
     }
     if items.is_empty() {
-        let label = if state.devices_request is .Some(_) { desktop.text.player_devices_loading() } else { desktop.text.player_devices_none() }
+        let label = if state.devices_request is .Some(_) { desktop.text.player_devices_loading(pal.lang) } else { desktop.text.player_devices_none(pal.lang) }
         items.push(design.MenuItem { label, disabled: true })
     }
     design.menu(mut v, "devices_menu", true, items, .AbovePlayer, pal, |i| desktop.Msg.Player(Msg.PickDevice(i)), desktop.Msg.Player(Msg.ToggleDevices))
@@ -302,7 +300,7 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, win_h: f
     let nothing_style = v.style(ui.Style { font: title_font, color: .Some(pal.text_muted) })
     let meta_style = v.style(ui.Style { font: meta_font, color: .Some(pal.text_muted), hover_color: .Some(pal.text) })
     let has_track = state.playback.item is .Some(_)
-    let save_label = if state.saved { desktop.text.player_saved() } else { desktop.text.player_save() }
+    let save_label = if state.saved { desktop.text.player_saved(pal.lang) } else { desktop.text.player_save(pal.lang) }
     let save_icon: design.Icon = if state.saved { .HeartFilled } else { .Heart }
 
     v.row("now_playing", ui.Box { w: .Fixed { pt: now_w }, h: .Hug, align: .Center, gap: design.SPACE_3 }) { mut v =>
@@ -310,7 +308,7 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, win_h: f
             size: art_side
             large: false
             image: state.art_image
-            label: desktop.text.player_artwork()
+            label: desktop.text.player_artwork(pal.lang)
         }
         if has_track { draw_bar_cover(state, art_spec, pal, win_h, mut v) } else { design.artwork(mut v, "art", art_spec, pal) }
         v.col("meta", ui.Box { w: .Hug, max_w: meta_w, h: .Hug, gap: 0.0 }) { mut v =>
@@ -319,13 +317,13 @@ priv fn draw_now_playing(state: State, pal: design.Palette, now_w: f32, win_h: f
                     design.fitted_text_box(mut v, "title", track.name, title_font, meta_w, .Hug, title_style)
                     if track.album_uri is .Some(_) { v.on_click(desktop.Msg.Player(Msg.OpenAlbum)) }
                     v.describe_label(track.name)
-                    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist() }
+                    let artist = if track.artist_names.len() > 0u64 { track.artist_names } else { desktop.text.player_unknown_artist(pal.lang) }
                     design.fitted_text_box(mut v, "artist", artist, meta_font, meta_w, .Hug, meta_style)
                     if !track.artist_uris.is_empty() { v.on_click(desktop.Msg.Player(Msg.OpenArtist)) }
                     v.describe_label(artist)
                 }
                 .None => {
-                    v.text("title", desktop.text.player_nothing(), nothing_style)
+                    v.text("title", desktop.text.player_nothing(pal.lang), nothing_style)
                 }
             }
         }
@@ -339,14 +337,14 @@ priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.
             draw_transport(state, pal, mut v)
             draw_seek(state, pal, center_w, mut v)
         } else {
-            let message = setup_message(state.setup)
+            let message = setup_message(pal.lang, state.setup)
             let msg_style = v.style(ui.Style {
                 font: design.font_aligned(design.TYPE_CONTROL, design.WEIGHT_REGULAR, .Center)
                 color: .Some(pal.text_muted)
             })
             design.fitted_text_box(mut v, "setup_message", message, design.font(design.TYPE_CONTROL, design.WEIGHT_REGULAR), center_w, .Fixed { pt: center_w }, msg_style)
             v.describe_label(message)
-            design.button(mut v, "setup_action", desktop.text.nav_setup(), design.ButtonSpec {}, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
+            design.button(mut v, "setup_action", desktop.text.nav_setup(pal.lang), design.ButtonSpec {}, pal, desktop.Msg.Shell(desktop.ShellMsg.Go(desktop.shell.Route.Setup)))
         }
     }
 }
@@ -354,21 +352,21 @@ priv fn draw_center(state: State, pal: design.Palette, center_w: f32, mut v: ui.
 priv fn draw_transport(state: State, pal: design.Palette, mut v: ui.View<desktop.Msg>) {
     let playing = state.playback.status == .Playing
     let can_play = if playing { state.playback.actions.pause } else { state.playback.actions.play }
-    let play_label = if playing { desktop.text.player_pause() } else { desktop.text.player_play() }
+    let play_label = if playing { desktop.text.player_pause(pal.lang) } else { desktop.text.player_play(pal.lang) }
     let shuffle_on = state.playback.shuffle
-    let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on() } else { desktop.text.player_shuffle_off() }
+    let shuffle_label = if shuffle_on { desktop.text.player_shuffle_on(pal.lang) } else { desktop.text.player_shuffle_off(pal.lang) }
     let repeat_label = match state.playback.repeat {
-        .Off => desktop.text.player_repeat_off()
-        .Context => desktop.text.player_repeat_context()
-        .Track => desktop.text.player_repeat_track()
+        .Off => desktop.text.player_repeat_off(pal.lang)
+        .Context => desktop.text.player_repeat_context(pal.lang)
+        .Track => desktop.text.player_repeat_track(pal.lang)
     }
     let repeat_icon: design.Icon = if state.playback.repeat is .Track { .RepeatOne } else { .Repeat }
     let repeat_on = !(state.playback.repeat is .Off)
     v.row("transport", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: design.SPACE_3 }) { mut v =>
         design.icon_button(mut v, "shuffle", shuffle_label, .Shuffle, design.IconButtonSpec { active: shuffle_on, disabled: !state.playback.actions.set_shuffle }, pal, desktop.Msg.Player(Msg.ToggleShuffle))
-        design.icon_button(mut v, "prev", desktop.text.player_prev(), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
+        design.icon_button(mut v, "prev", desktop.text.player_prev(pal.lang), .Previous, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_prev }, pal, desktop.Msg.Player(Msg.Prev))
         design.play_button(mut v, "play_pause", play_label, design.PlaySpec { size: design.PLAY_BAR, playing, disabled: !can_play, tone: .Ink }, pal, desktop.Msg.Player(Msg.PlayPause))
-        design.icon_button(mut v, "next", desktop.text.player_next(), .Next, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
+        design.icon_button(mut v, "next", desktop.text.player_next(pal.lang), .Next, design.IconButtonSpec { kind: .Ghost, size: .Lg, disabled: !state.playback.actions.skip_next }, pal, desktop.Msg.Player(Msg.Next))
         design.icon_button(mut v, "repeat", repeat_label, repeat_icon, design.IconButtonSpec { active: repeat_on, disabled: !state.playback.actions.set_repeat }, pal, desktop.Msg.Player(Msg.CycleRepeat))
     }
 }
@@ -392,7 +390,7 @@ priv fn draw_seek(state: State, pal: design.Palette, center_w: f32, mut v: ui.Vi
     let total = if duration > 0u64 { music.format_duration(duration) } else { "" }
     v.row("seek_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: design.SPACE_2 }) { mut v =>
         v.text_box("elapsed", elapsed, .Fixed { pt: TIME_W }, .Hug, elapsed_st)
-        design.seek_bar(mut v, "seek", desktop.text.player_seek(), spec, pal, |ev| desktop.Msg.Player(Msg.Seek(ev)))
+        design.seek_bar(mut v, "seek", desktop.text.player_seek(pal.lang), spec, pal, |ev| desktop.Msg.Player(Msg.Seek(ev)))
         v.text_box("total", total, .Fixed { pt: TIME_W }, .Hug, total_st)
     }
 }
@@ -409,16 +407,16 @@ priv fn draw_right(state: State, pal: design.Palette, right_w: f32, mut v: ui.Vi
         } else if plays_elsewhere(state) {
             let device_font = design.font(design.TYPE_XS, design.WEIGHT_REGULAR)
             let device_st = v.style(ui.Style { font: device_font, color: .Some(pal.text_muted) })
-            let device = desktop.text.player_device_named(state.playback.device_name)
+            let device = desktop.text.player_device_named(pal.lang, state.playback.device_name)
             design.fitted_text_box(mut v, "device", device, device_font, line_w, .Hug, device_st)
             v.describe_label(device)
         }
-        design.icon_button(mut v, "devices", desktop.text.player_devices(), .Devices, design.IconButtonSpec { accent: plays_elsewhere(state) }, pal, desktop.Msg.Player(Msg.ToggleDevices))
-        design.icon_button(mut v, "queue", desktop.text.player_queue(), .Queue, design.IconButtonSpec {}, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
+        design.icon_button(mut v, "devices", desktop.text.player_devices(pal.lang), .Devices, design.IconButtonSpec { accent: plays_elsewhere(state) }, pal, desktop.Msg.Player(Msg.ToggleDevices))
+        design.icon_button(mut v, "queue", desktop.text.player_queue(pal.lang), .Queue, design.IconButtonSpec {}, pal, desktop.Msg.Queue(desktop.queue.Msg.Toggle))
         if ready {
-            let mute_label = if volume_pct == 0u8 { desktop.text.player_unmute() } else { desktop.text.player_mute() }
+            let mute_label = if volume_pct == 0u8 { desktop.text.player_unmute(pal.lang) } else { desktop.text.player_mute(pal.lang) }
             design.icon_button(mut v, "mute", mute_label, volume_icon, design.IconButtonSpec { disabled: !state.playback.actions.set_volume, flipped: volume_pct == 0u8 }, pal, desktop.Msg.Player(Msg.ToggleMute))
-            design.volume_slider(mut v, "volume", desktop.text.player_volume(), design.VolumeSpec { value: volume_pct.to_f32() / 100.0, width: VOLUME_W, disabled: !state.playback.actions.set_volume }, pal, |changed| {
+            design.volume_slider(mut v, "volume", desktop.text.player_volume(pal.lang), design.VolumeSpec { value: volume_pct.to_f32() / 100.0, width: VOLUME_W, disabled: !state.playback.actions.set_volume }, pal, |changed| {
                 let clamped = design.volume_clamped(changed)
                 let pct = std.f32.round(clamped * 100.0).to_u64()
                 desktop.Msg.Player(Msg.Volume(if pct > 100u64 { 100u8 } else { pct.to_u8() }))
@@ -435,7 +433,7 @@ priv fn plays_elsewhere(state: State) -> bool {
 
 priv fn draw_notice(state: State, pal: design.Palette, width: f32, mut v: ui.View<desktop.Msg>) {
     let text = match state.notice {
-        .Some(problem) => desktop.text.problem_line(problem)
+        .Some(problem) => desktop.text.problem_line(pal.lang, problem)
         .None => ""
     }
     if text.len() == 0u64 || width <= 0.0 { return }
@@ -457,20 +455,18 @@ priv fn shown_position(state: State) -> u64 {
     if duration > 0u64 && ms > duration { duration } else { ms }
 }
 
-priv fn setup_message(setup: music.PlayerSetup) -> str {
+priv fn setup_message(lang: music.Language, setup: music.PlayerSetup) -> str {
     match setup {
-        .NotInstalled => desktop.text.player_setup_not_installed()
-        .Downloading { .. } => desktop.text.player_setup_downloading()
-        .NeedsKey => desktop.text.player_setup_needs_key()
-        .NeedsPairing { .. } => desktop.text.player_setup_needs_pairing()
-        .Starting => desktop.text.player_setup_starting()
+        .NotInstalled => desktop.text.player_setup_not_installed(lang)
+        .Downloading { .. } => desktop.text.player_setup_downloading(lang)
+        .NeedsKey => desktop.text.player_setup_needs_key(lang)
+        .NeedsPairing { .. } => desktop.text.player_setup_needs_pairing(lang)
+        .Starting => desktop.text.player_setup_starting(lang)
         .Ready => ""
-        .BuildExpired => desktop.text.player_setup_build_expired()
-        .Failed { problem } => desktop.text.problem_line(problem)
+        .BuildExpired => desktop.text.player_setup_build_expired(lang)
+        .Failed { problem } => desktop.text.problem_line(lang, problem)
     }
 }
-
-// --- Handling messages ---
 
 /// Handles a message; `Outcome.requests` counts the service requests submitted.
 pub fn on(mut state: State, move msg: Msg, ctx: desktop.shell.Ctx, mut cmds: ui.Cmds<desktop.Msg>) -> desktop.shell.Outcome needs { music.Player, music.Catalog, music.ArtworkStore } {

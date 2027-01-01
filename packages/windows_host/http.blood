@@ -42,9 +42,7 @@ priv struct HttpPool {
     worker_count: u64,
 }
 
-// ---------------------------------------------------------------------------
 // Request validation and response conversion
-// ---------------------------------------------------------------------------
 
 priv fn http_method_allowed(method: str) -> bool {
     match method {
@@ -233,9 +231,7 @@ priv fn execute_http(request: music.RequestId, payload: HttpPayload) -> Option<R
     }))
 }
 
-// ---------------------------------------------------------------------------
 // Worker pool
-// ---------------------------------------------------------------------------
 
 priv fn run_http_job(move job: HttpJob) needs { NativeSys } {
     let HttpJob { request, sink, payload, immediate } = move job
@@ -268,33 +264,32 @@ priv fn http_worker(move arg: HttpWorkerArg) -> () needs { NativeSys } {
     }
 }
 
-priv fn new_http_pool() -> HttpPool needs { NativeSys, std.sys.Threads } {
-    let jobs = std.sync.Channel.new<HttpJob>(HTTP_QUEUE_CAP)
-    let workers: Vec<std.sys.Thread<()>> = []
-    let started: u64 = 0u64
-    std.sync.Channel.with_receiver(jobs, { recv =>
-        let i: u64 = 0u64
-        while i < HTTP_WORKERS {
-            let child = std.sync.Receiver.share(recv)
-            let arg = HttpWorkerArg { recv: child }
-            let options = std.sys.Thread.Options { name: .Some("windows-host-http"), stack_bytes: .Some(HTTP_WORKER_STACK) }
-            match std.sys.Thread.spawn(move arg, options, http_worker) {
-                .Ok(handle) => {
-                    workers.push(handle)
-                    started += 1u64
-                }
-                .Err(err) => {
-                    let HttpWorkerArg { recv: returned } = move err.arg
-                    std.sync.Receiver.release(move returned)
-                }
-            }
-            i += 1u64
-        }
-    })
-    HttpPool { jobs, workers, worker_count: started }
+priv fn new_http_pool() -> HttpPool {
+    HttpPool { jobs: std.sync.Channel.new<HttpJob>(HTTP_QUEUE_CAP), workers: [], worker_count: 0u64 }
 }
 
-priv fn new_http_pool_mutex() -> Mutex<HttpPool> needs { NativeSys, std.sys.Threads } {
+/// Adds workers until there is one for each request in flight, up to [[HTTP_WORKERS]]. A thread
+/// costs a megabyte even when it waits, and most runs never need them all at once.
+priv fn grow_http_pool(mut pool: HttpPool, wanted: u64) needs { NativeSys, std.sys.Threads } {
+    let target = std.num.clamp<u64>(wanted, 1u64, HTTP_WORKERS)
+    while pool.worker_count < target {
+        let child = std.sync.Channel.with_receiver(pool.jobs, { recv => std.sync.Receiver.share(recv) })
+        let options = std.sys.Thread.Options { name: .Some("windows-host-http"), stack_bytes: .Some(HTTP_WORKER_STACK) }
+        match std.sys.Thread.spawn(HttpWorkerArg { recv: child }, options, http_worker) {
+            .Ok(handle) => {
+                pool.workers.push(handle)
+                pool.worker_count += 1u64
+            }
+            .Err(err) => {
+                let HttpWorkerArg { recv: returned } = move err.arg
+                std.sync.Receiver.release(move returned)
+                return
+            }
+        }
+    }
+}
+
+priv fn new_http_pool_mutex() -> Mutex<HttpPool> {
     Mutex.new(new_http_pool())
 }
 
@@ -336,7 +331,9 @@ priv fn deliver_http_immediate(move job: HttpJob) needs { NativeSys } {
     std.sync.Sink.release(move sink)
 }
 
-priv fn submit_http_job(pool: view Mutex<HttpPool>, move job: HttpJob) needs { NativeSys } {
+priv fn submit_http_job(pool: view Mutex<HttpPool>, move job: HttpJob) needs { NativeSys, std.sys.Threads } {
+    let wanted = NativeSys.wh_http_active().to_u64()
+    pool.with { mut p => grow_http_pool(mut p, wanted) }
     if pool.with({ p => p.worker_count == 0u64 }) {
         deliver_http_immediate(move job)
         return
@@ -353,7 +350,7 @@ priv fn submit_http_job(pool: view Mutex<HttpPool>, move job: HttpJob) needs { N
     }
 }
 
-/// WinHTTP over a fixed worker pool. The caller's sink receives one `HttpEvent` unless the request
+/// WinHTTP over a worker pool that grows with the requests in flight. The caller's sink receives one `HttpEvent` unless the request
 /// is cancelled first; `cancel` aborts the WinHTTP handle from the calling thread.
 pub layer Http.WinHttp: music.Http needs { NativeSys, std.sys.Threads } {
     let pool: Mutex<HttpPool> = new_http_pool_mutex()

@@ -7,8 +7,11 @@ The logo is a flat "B" set in Anton, in bone (`#f6e9da`) on black, with blood po
 | `logo/master.png` | The rendered logo at 2048 px; everything else comes from it |
 | `logo/logo.png` | 512 px, shown on the welcome screen and in Settings, and installed with the app |
 | `app.ico` | Windows icon from 16 to 256 px; copied to `apps/desktop/app.ico` for the executable and used by the installer |
-| `app-icon.png` | 256 px PNG for docs |
-| `make-icon.py` | Makes the three files above from the master |
+| `app-icon.png` | 256 px PNG of the icon |
+| `logo/name-dark.png`, `logo/name-light.png` | The name with the logo as its B, at the top of the README in each theme of GitHub |
+| `screenshot.png` | Home with the library of `--demo`, for the README |
+| `make-icon.py` | Makes `logo.png`, `app.ico` and `app-icon.png` from the master |
+| `logo/make-name.py` | Makes the two from the master; it says how to run it |
 | `logo/make-model.py`, `logo/make-render.py` | Model the blood and render the master with FrameForge |
 
 From 32 px up the icon is the logo itself. At 16, 20 and 24 px the blood turns to a blur, so `make-icon.py` holds a flat drawing for each of those sizes. After changing the master or a drawing, run from the repository root:
